@@ -12,7 +12,8 @@ the phone, with no accounts or servers.
 |---|---|
 | Core editing logic (`:core`) | **Done and unit-tested.** Plain Kotlin with no Android dependencies. |
 | App shell (`:app`) | **Done.** Home screen with recent projects and import, settings, project storage, theme, icon and navigation. |
-| Video editor, overlays, photo editor, export | **In progress.** Next up: Media3 preview and export. |
+| Media engine (Media3 preview and export) | **Built and unit-tested.** Its device tests are written and wait for a phone or the CI emulator. |
+| Video editor, overlays, photo editor, export screens | **In progress.** Next up: the video editor. |
 
 [docs/PLAN.md](docs/PLAN.md) has the full plan and the milestones.
 
@@ -63,6 +64,8 @@ core/                       Plain-Kotlin editing logic (JVM library)
 app/                        The Android app (Jetpack Compose)
   src/main/java/io/github/sophanitkeo/editingapp/
     data/                   Project and settings storage, media probing, file access
+    media/                  Media3 preview and export: compositions, effects, audio, frame grabs
+    render/                 Drawing shared by preview, export and photos
     feature/                Screens: home, video editor, photo editor, settings
     navigation/             Routes between screens
     ui/                     Theme and shared components

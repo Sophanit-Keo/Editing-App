@@ -11,8 +11,10 @@ import io.github.sophanitkeo.editingapp.core.model.FilterId
 import io.github.sophanitkeo.editingapp.core.model.FitMode
 import io.github.sophanitkeo.editingapp.core.model.FrameRateCap
 import io.github.sophanitkeo.editingapp.core.model.Look
+import io.github.sophanitkeo.editingapp.core.model.MediaInfo
 import io.github.sophanitkeo.editingapp.core.model.MediaKind
 import io.github.sophanitkeo.editingapp.core.model.MusicTrack
+import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
 import io.github.sophanitkeo.editingapp.core.model.Quality
 import io.github.sophanitkeo.editingapp.core.model.RectF
 import io.github.sophanitkeo.editingapp.core.model.Resolution
@@ -77,6 +79,26 @@ class RenderPlannerTest {
         assertEquals(4 * SEC, b.sourceDurationUs)
         // A still has no source length of its own, so its display time stands in.
         assertEquals(3 * SEC, c.sourceDurationUs)
+    }
+
+    @Test
+    fun `fitted clips report where the picture lands`() {
+        val landscape = video("a", 5).copy(media = MediaInfo(width = 1920, height = 1080))
+        // Phones store portrait video as rotated landscape.
+        val portrait = video("b", 5).copy(media = MediaInfo(width = 1920, height = 1080, rotationDegrees = 90))
+        val unknown = video("c", 5)
+        val fitted = project(landscape, portrait, unknown).copy(canvas = CanvasSpec(fit = FitMode.FIT))
+
+        val (a, b, c) = RenderPlanner.plan(fitted).segments
+        assertEquals(0f, a.contentRect.left, 1e-4f)
+        assertEquals(1f, a.contentRect.right, 1e-4f)
+        assertEquals(656.25f / 1920f, a.contentRect.top, 1e-4f)
+        assertEquals(1263.75f / 1920f, a.contentRect.bottom, 1e-4f)
+        assertEquals(NormalizedRect.FULL, b.contentRect)
+        assertEquals(NormalizedRect.FULL, c.contentRect)
+
+        val filled = fitted.copy(canvas = CanvasSpec(fit = FitMode.FILL))
+        assertTrue(RenderPlanner.plan(filled).segments.all { it.contentRect == NormalizedRect.FULL })
     }
 
     @Test
@@ -194,5 +216,82 @@ class ExportMathTest {
         // (8 Mbit/s video + 192 kbit/s audio) × 10 s ÷ 8 bits per byte.
         assertEquals(10_240_000L, ExportMath.estimatedFileSizeBytes(10 * SEC, 8_000_000))
         assertEquals(0L, ExportMath.estimatedFileSizeBytes(-SEC, 8_000_000))
+    }
+}
+
+class MusicPlanTest {
+    private fun plan(
+        sourceUs: Long = 60 * SEC,
+        offsetUs: Long = 0,
+        volume: Float = 1f,
+        fadeInUs: Long = 0,
+        fadeOutUs: Long = 0,
+        loop: Boolean = true,
+        durationUs: Long = 21 * SEC,
+    ) = MusicPlan("content://audio/song", sourceUs, offsetUs, volume, fadeInUs, fadeOutUs, loop, durationUs)
+
+    @Test
+    fun `a long enough song plays once from its start offset`() {
+        val music = plan(offsetUs = 5 * SEC)
+        assertEquals(listOf(MusicPiece(5 * SEC, 26 * SEC, 0)), music.pieces)
+        assertEquals(21 * SEC, music.playedUs)
+    }
+
+    @Test
+    fun `a short song repeats from its start offset to cover the timeline`() {
+        // 8 s of song for 21 s of video.
+        val music = plan(sourceUs = 10 * SEC, offsetUs = 2 * SEC)
+        assertEquals(
+            listOf(
+                MusicPiece(2 * SEC, 10 * SEC, 0),
+                MusicPiece(2 * SEC, 10 * SEC, 8 * SEC),
+                MusicPiece(2 * SEC, 7 * SEC, 16 * SEC),
+            ),
+            music.pieces,
+        )
+        assertEquals(21 * SEC, music.playedUs)
+    }
+
+    @Test
+    fun `a short song that doesn't loop ends early and fades out at its own end`() {
+        val music = plan(sourceUs = 8 * SEC, fadeOutUs = 2 * SEC, loop = false)
+        assertEquals(listOf(MusicPiece(0, 8 * SEC, 0)), music.pieces)
+        assertEquals(8 * SEC, music.playedUs)
+        assertEquals(0.5f, music.gainAt(7 * SEC), 1e-6f)
+        assertEquals(0f, music.gainAt(10 * SEC))
+    }
+
+    @Test
+    fun `slivers and very short songs make no extra pieces`() {
+        // Two plays of a 10.49 s song leave 20 ms of the 21 s timeline, too little for a third piece.
+        val sliver = plan(sourceUs = 10_490_000L)
+        assertEquals(2, sliver.pieces.size)
+        assertEquals(20_980_000L, sliver.playedUs)
+        // A half-second song plays once rather than 42 times.
+        assertEquals(1, plan(sourceUs = 500_000L).pieces.size)
+        assertTrue(plan(sourceUs = 5 * SEC, offsetUs = 5 * SEC).pieces.isEmpty())
+    }
+
+    @Test
+    fun `fades scale the volume and reach silence at the ends`() {
+        val music = plan(volume = 0.8f, fadeInUs = 2 * SEC, fadeOutUs = 4 * SEC)
+        assertEquals(0f, music.gainAt(0))
+        assertEquals(0.4f, music.gainAt(SEC), 1e-6f)
+        assertEquals(0.8f, music.gainAt(10 * SEC), 1e-6f)
+        // 3 s left of a 4 s fade.
+        assertEquals(0.6f, music.gainAt(18 * SEC), 1e-6f)
+        assertEquals(0f, music.gainAt(21 * SEC))
+    }
+
+    @Test
+    fun `full-volume stretches are reported so audio processing can skip them`() {
+        assertNull(plan(volume = 0.5f).unityUntilUs(5 * SEC))
+        assertEquals(Long.MAX_VALUE, plan().unityUntilUs(0))
+
+        val faded = plan(fadeInUs = 2 * SEC, fadeOutUs = 4 * SEC)
+        assertNull(faded.unityUntilUs(SEC))
+        assertEquals(17 * SEC + 1, faded.unityUntilUs(2 * SEC))
+        assertEquals(17 * SEC + 1, faded.unityUntilUs(17 * SEC))
+        assertNull(faded.unityUntilUs(17 * SEC + 1))
     }
 }

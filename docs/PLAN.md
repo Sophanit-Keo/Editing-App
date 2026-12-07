@@ -16,8 +16,9 @@ An Android app for editing videos and photos, built for sports.
 |---|---|
 | M1 Scaffold | **Done.** The `:app` module: home screen, settings, project storage, theme, launcher icon, navigation, and CI. |
 | M2 Core logic + tests | **Done.** The `:core` module and its JVM unit tests. |
-| M3 Media foundation | **Next.** |
-| M4–M9 | To do. |
+| M3 Media foundation | **Built and unit-tested; the device tests haven't run yet** (see below). |
+| M4 Video editor basics | **Next.** |
+| M5–M9 | To do. |
 
 ### What exists
 The plain-Kotlin core is its own Gradle module, `:core`, not packages inside `:app` as first sketched below. The
@@ -50,8 +51,31 @@ In `:app` (package `io.github.sophanitkeo.editingapp`):
 Checked before building on it: `ColorMatrix.toMedia3RgbMatrix()` matches how Media3's `RgbMatrix` shader applies the
 matrix (4×4, column-major, applied to `(r, g, b, 1)` in the input's own gamma-encoded colors, alpha kept).
 
-Still open: the M3 timestamp probe, which shows the presentation times Media3 passes to overlay effects for later
-clips and at changed speeds.
+The media layer (`media` package in `:app`), built in M3:
+
+| Part | What it does |
+|---|---|
+| `CompositionFactory` | Maps a `RenderPlan` onto a Media3 `Composition`, the same way for preview and export: clipping, speed, volume, scaling to the canvas, looks, bars and vignette, music, HDR to SDR, and a timeline overlay. |
+| `effects.FrameDecor` | A clip's bars in the background color, and its vignette, drawn once per clip. |
+| `effects.TimelineOverlay` | Draws a `TimelineLayer` (scores, clocks, text, from M6) over the finished frames. It redraws only when what's visible changes. |
+| `audio.ConstantGain`, `audio.MusicGain` | Clip volume, and music volume with fades that follow the timeline across repeats of the song. |
+| `PreviewController` | Wraps Media3's `CompositionPlayer` for the editor. |
+| `VideoExporter` | Runs Media3's `Transformer` with the plan's codec and bitrate, with progress and cancelling. |
+| `FrameGrabber` | Saves a video frame as a JPEG, for freeze frames. |
+
+Two things learned from the Media3 sources:
+- Media3's `DefaultGainProvider` replaces the base volume during a fade instead of scaling it, so music at half volume
+  would jump to full volume while fading. `MusicGain` scales instead, and the core's `MusicPlan` works out the
+  pieces and the volume at every moment.
+- Music plays as explicit back-to-back pieces of the song rather than a looping sequence, so that preview and export
+  match and the fade-out lands at the end of the video.
+
+**Waiting on a device:** the tests in `app/src/androidTest` (`TimestampProbeTest`, `ExportSmokeTest`,
+`FrameGrabberTest`, `MediaProbeDeviceTest`) need an emulator or a phone. The CI job runs them, but GitHub hasn't
+started any job for this repository yet: it reports that the account is locked because of a billing issue. Until
+then, `TimelineOverlay.timelineUsFor` assumes, from reading the Media3 sources, that effects on the whole composition
+see timeline time at any clip speed, in both preview and export. The probe checks exactly that; if it fails, that
+function is the one place to change.
 
 ### Build notes
 - Gradle 9.9.3 through the wrapper, with its checksum pinned. Android Gradle Plugin 9.5.3, which compiles Kotlin

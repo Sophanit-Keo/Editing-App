@@ -7,6 +7,7 @@ import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.ExportSettings
 import io.github.sophanitkeo.editingapp.core.model.FitMode
 import io.github.sophanitkeo.editingapp.core.model.MediaKind
+import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
 import io.github.sophanitkeo.editingapp.core.model.Quality
 import io.github.sophanitkeo.editingapp.core.model.RectF
 import io.github.sophanitkeo.editingapp.core.model.Rgba
@@ -53,6 +54,11 @@ data class RenderSegment(
     /** Color transform, or null when colors are unchanged. */
     val colorMatrix: ColorMatrix?,
     val vignette: Float,
+    /**
+     * Where the picture lands on the canvas, in canvas fractions. Smaller than the canvas when a clip is fitted
+     * with bars; the full canvas when it fills the frame or its size is unknown.
+     */
+    val contentRect: NormalizedRect,
     val timelineStartUs: Long,
     val timelineDurationUs: Long,
     val badge: Badge?,
@@ -63,6 +69,8 @@ data class RenderSegment(
 /** Background music laid under the whole timeline. */
 data class MusicPlan(
     val uri: String,
+    /** Full length of the song. */
+    val sourceDurationUs: Long,
     val startOffsetUs: Long,
     val volume: Float,
     val fadeInUs: Long,
@@ -70,7 +78,70 @@ data class MusicPlan(
     val loop: Boolean,
     /** How long the music must cover (the full timeline). */
     val durationUs: Long,
-)
+) {
+    /**
+     * The stretches of the song to play back to back from the start of the timeline: one when the song is long
+     * enough or doesn't loop, otherwise repeats from [startOffsetUs]. Explicit pieces, rather than a looping
+     * player, keep preview and export the same and let the fades follow the timeline.
+     */
+    val pieces: List<MusicPiece> by lazy(LazyThreadSafetyMode.PUBLICATION) { computePieces() }
+
+    /** How much of the timeline has music: all of it, unless a song that doesn't loop runs out first. */
+    val playedUs: Long get() = pieces.lastOrNull()?.let { it.timelineStartUs + it.durationUs } ?: 0L
+
+    /** The music's volume at a moment of the timeline, fades included. */
+    fun gainAt(timelineUs: Long): Float {
+        val end = playedUs
+        var gain = volume
+        if (fadeInUs > 0 && timelineUs < fadeInUs) {
+            gain *= timelineUs.coerceAtLeast(0L).toFloat() / fadeInUs
+        }
+        if (fadeOutUs > 0 && timelineUs > end - fadeOutUs) {
+            gain *= (end - timelineUs).coerceAtLeast(0L).toFloat() / fadeOutUs
+        }
+        return gain.coerceIn(0f, 1f)
+    }
+
+    /**
+     * Where the music stops playing at full volume, if it plays at full volume at [timelineUs]: the end of that
+     * stretch (exclusive), or [Long.MAX_VALUE] when it lasts to the end. Null when the volume isn't 1 there.
+     * Audio processing skips the samples in such a stretch.
+     */
+    fun unityUntilUs(timelineUs: Long): Long? {
+        if (gainAt(timelineUs) != 1f) return null
+        val fadeOutStart = playedUs - fadeOutUs
+        return if (fadeOutUs > 0 && timelineUs <= fadeOutStart) fadeOutStart + 1 else Long.MAX_VALUE
+    }
+
+    private fun computePieces(): List<MusicPiece> {
+        val available = sourceDurationUs - startOffsetUs
+        if (available <= 0 || durationUs <= 0) return emptyList()
+        val repeats = loop && available >= MIN_LOOP_US
+        val result = mutableListOf<MusicPiece>()
+        var timelineUs = 0L
+        while (timelineUs < durationUs) {
+            val length = min(available, durationUs - timelineUs)
+            // A sliver at the very end would be silent under the fade anyway, and players handle it poorly.
+            if (length < MIN_PIECE_US && result.isNotEmpty()) break
+            result += MusicPiece(sourceStartUs = startOffsetUs, sourceEndUs = startOffsetUs + length, timelineStartUs = timelineUs)
+            timelineUs += length
+            if (!repeats) break
+        }
+        return result
+    }
+
+    companion object {
+        /** Shorter songs don't repeat: thousands of repeats would overwhelm the player. */
+        const val MIN_LOOP_US: Long = 1_000_000L
+
+        const val MIN_PIECE_US: Long = 50_000L
+    }
+}
+
+/** One stretch of the song, from [sourceStartUs] to [sourceEndUs], placed at [timelineStartUs]. */
+data class MusicPiece(val sourceStartUs: Long, val sourceEndUs: Long, val timelineStartUs: Long) {
+    val durationUs: Long get() = sourceEndUs - sourceStartUs
+}
 
 object RenderPlanner {
 
@@ -80,6 +151,7 @@ object RenderPlanner {
      */
     fun plan(project: VideoProject, settings: ExportSettings = project.export, previewShortEdge: Int? = null): RenderPlan {
         val size = CanvasMath.outputSize(project.canvas.aspect, previewShortEdge ?: settings.resolution.shortEdge)
+        val fit = project.canvas.fit
         var timelineUs = 0L
         val segments = project.clips.map { clip ->
             val duration = TimelineMath.durationUs(clip)
@@ -95,6 +167,7 @@ object RenderPlanner {
                 volume = (clip.volume * project.clipAudioLevel).coerceIn(0f, 1f),
                 colorMatrix = matrix.takeUnless { it.isIdentity() },
                 vignette = clip.look.adjustments.vignette.coerceIn(0f, 1f),
+                contentRect = CanvasMath.contentRect(Size(clip.media.displayWidth, clip.media.displayHeight), size, fit),
                 timelineStartUs = timelineUs,
                 timelineDurationUs = duration,
                 badge = clip.badge,
@@ -106,6 +179,7 @@ object RenderPlanner {
             ?.let {
                 MusicPlan(
                     uri = it.uri,
+                    sourceDurationUs = it.sourceDurationUs,
                     startOffsetUs = it.startOffsetUs,
                     volume = it.volume.coerceIn(0f, 1f),
                     fadeInUs = min(it.fadeInUs, total / 2),
@@ -117,7 +191,7 @@ object RenderPlanner {
         return RenderPlan(
             width = size.width,
             height = size.height,
-            fit = project.canvas.fit,
+            fit = fit,
             background = project.canvas.background,
             segments = segments,
             music = music,
@@ -158,6 +232,21 @@ object CanvasMath {
         val left = (box.width - width) / 2f
         val top = (box.height - height) / 2f
         return RectF(left, top, left + width, top + height)
+    }
+
+    /**
+     * Where [content] lands inside a [canvas]-sized frame, in canvas fractions. Filling, or a content size that
+     * isn't known, covers the whole canvas.
+     */
+    fun contentRect(content: Size, canvas: Size, fit: FitMode): NormalizedRect {
+        if (fit == FitMode.FILL || content.width <= 0 || content.height <= 0) return NormalizedRect.FULL
+        val placed = placeContent(content, canvas, fit)
+        return NormalizedRect(
+            left = (placed.left / canvas.width).coerceIn(0f, 1f),
+            top = (placed.top / canvas.height).coerceIn(0f, 1f),
+            right = (placed.right / canvas.width).coerceIn(0f, 1f),
+            bottom = (placed.bottom / canvas.height).coerceIn(0f, 1f),
+        )
     }
 
     private fun even(value: Double): Int = max(2, (value / 2).roundToInt() * 2)
