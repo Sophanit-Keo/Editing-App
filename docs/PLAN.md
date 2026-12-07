@@ -17,8 +17,9 @@ An Android app for editing videos and photos, built for sports.
 | M1 Scaffold | **Done.** The `:app` module: home screen, settings, project storage, theme, launcher icon, navigation, and CI. |
 | M2 Core logic + tests | **Done.** The `:core` module and its JVM unit tests. |
 | M3 Media foundation | **Built and unit-tested; the device tests haven't run yet** (see below). |
-| M4 Video editor basics | **Next.** |
-| M5–M9 | To do. |
+| M4 Video editor basics | **Done; unit- and screenshot-tested.** Needs a try on a phone (see below). |
+| M5 Export end-to-end | **Next.** |
+| M6–M9 | To do. |
 
 ### What exists
 The plain-Kotlin core is its own Gradle module, `:core`, not packages inside `:app` as first sketched below. The
@@ -69,6 +70,20 @@ Two things learned from the Media3 sources:
   pieces and the volume at every moment.
 - Music plays as explicit back-to-back pieces of the song rather than a looping sequence, so that preview and export
   match and the fade-out lands at the end of the video.
+
+The video editor (`feature.videoeditor` in `:app`), built in M4:
+
+| Part | What it does |
+|---|---|
+| `VideoEditorViewModel` | Holds the project in an undo `History`. Each edit is a core `VideoEdits` function. Drags (trim handles, sliders) change the project live and become one undo step when the finger lifts. Saves 0.8 s after the last change and when the editor closes; reloads the preview 0.25 s after the last change, so a quick series of edits costs one reload. |
+| `media.ProjectPreview` | What the editor needs from the preview. `PlayerPreview` plans the project at 720p and plays it with `PreviewController`, reloading only when the plan changed. Tests use a fake. |
+| `timeline.Timeline` | A fixed playhead in the middle, a ruler, and thumbnails from Coil. Drag to scrub (with fling), pinch to zoom, tap the ruler to jump. Tap a clip to select it, drag its handles to trim, long-press and drag to reorder. Thumbnails are frames on a grid of round source times, so zooming and trimming reuse loaded frames; only tiles near the screen are composed. Playback moves the strip during drawing and layout, without recomposing it. |
+| `timeline.TimelineGeometry` | The timeline's pixel math, in plain Kotlin: positions, hit tests, thumbnail tiles, ruler steps, reorder slots. |
+| `SpeedPanel`, `VolumePanel` | Speed from 0.125× to 4× on a slider that works in doublings and snaps to 1×, presets, and how slow the footage stays smooth at its frame rate. Clip volume with mute. |
+| `EditorToolbar` | Add clips, split, replay and freeze frame; with a clip selected also speed, volume, duplicate and delete (the last clip can't be deleted). |
+
+Trimming a clip's start keeps the footage under the playhead still: the playhead moves back by as much as the clip
+got shorter, so the handle follows the finger and nothing else on screen moves.
 
 **Waiting on a device:** the tests in `app/src/androidTest` (`TimestampProbeTest`, `ExportSmokeTest`,
 `FrameGrabberTest`, `MediaProbeDeviceTest`) need an emulator or a phone. The CI job runs them, but GitHub hasn't

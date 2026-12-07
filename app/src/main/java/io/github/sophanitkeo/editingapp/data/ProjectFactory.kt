@@ -17,12 +17,7 @@ class ProjectFactory(
     /** A highlight video with the media as clips, in the order given. */
     fun videoProject(name: String, sport: Sport, media: List<ProbedMedia>): VideoProject {
         require(media.isNotEmpty()) { "A video project needs at least one clip" }
-        val clips = media.map { item ->
-            when (item.kind) {
-                MediaKind.VIDEO -> Clip.video(newId(), item.uri, item.durationUs, item.info, item.recordedAtEpochMs)
-                MediaKind.IMAGE -> Clip.image(newId(), item.uri, media = item.info)
-            }
-        }
+        val clips = clips(media)
         val time = now()
         return VideoProject(
             id = newId(),
@@ -32,6 +27,14 @@ class ProjectFactory(
             sport = sport,
             clips = clips,
         )
+    }
+
+    /** New clips for imported media, untrimmed and in the order given. */
+    fun clips(media: List<ProbedMedia>): List<Clip> = media.map { item ->
+        when (item.kind) {
+            MediaKind.VIDEO -> Clip.video(newId(), item.uri, item.durationUs, item.info, item.recordedAtEpochMs)
+            MediaKind.IMAGE -> Clip.image(newId(), item.uri, media = item.info)
+        }
     }
 
     /** A photo project for an image. Its size is stored as seen, after the EXIF orientation. */

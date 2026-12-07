@@ -46,10 +46,43 @@
     <string name="project_default_name">%1$s · %2$s</string>
 
     <!-- Editors -->
-    <string name="video_editor_title">Video editor</string>
     <string name="photo_editor_title">Photo editor</string>
     <string name="editor_not_ready">The editor arrives in a later update.</string>
     <string name="editor_missing_project">This project no longer exists.</string>
+
+    <!-- Video editor -->
+    <string name="action_undo">Undo</string>
+    <string name="action_redo">Redo</string>
+    <string name="action_play">Play</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_done">Done</string>
+    <string name="action_mute">Mute</string>
+    <string name="action_unmute">Unmute</string>
+    <string name="tool_add">Add</string>
+    <string name="tool_split">Split</string>
+    <string name="tool_speed">Speed</string>
+    <string name="tool_volume">Volume</string>
+    <string name="tool_replay">Replay</string>
+    <string name="tool_freeze">Freeze</string>
+    <string name="tool_duplicate">Duplicate</string>
+    <string name="tool_delete">Delete</string>
+    <string name="tool_close">Close</string>
+    <string name="timeline_description">Timeline. Drag to move through the video, pinch to zoom, tap a clip to select it.</string>
+    <string name="editor_time">%1$s / %2$s</string>
+    <string name="editor_preview_error">This part can\'t be played. The file may have been moved or deleted.</string>
+    <string name="editor_adding">Adding clips…</string>
+    <string name="editor_freezing">Grabbing the frame…</string>
+    <string name="panel_speed">Speed</string>
+    <string name="panel_volume">Clip sound</string>
+    <string name="speed_smooth_hint">Filmed at %1$s fps: stays smooth down to %2$s.</string>
+    <string name="speed_choppy_hint">Filmed at %1$s fps: slower than %2$s can look choppy.</string>
+    <string name="volume_percent">%d%%</string>
+    <string name="volume_no_audio">This clip has no sound.</string>
+    <string name="message_split_not_possible">Move the playhead inside a clip, away from its edges, to split it.</string>
+    <string name="message_replay_not_possible">A replay repeats the moments before the playhead. Move it a little further into a video clip.</string>
+    <string name="message_freeze_not_possible">Move the playhead onto a video clip to freeze a frame.</string>
+    <string name="message_freeze_failed">Couldn\'t grab this frame.</string>
+    <string name="message_save_failed">Couldn\'t save your changes. Check that your phone has free space.</string>
 
     <!-- Settings -->
     <string name="settings_title">Settings</string>

@@ -1,0 +1,561 @@
+package io.github.sophanitkeo.editingapp.feature.videoeditor
+
+import android.net.Uri
+import android.util.Log
+import androidx.core.net.toUri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.media3.common.Player
+import io.github.sophanitkeo.editingapp.core.model.Clip
+import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import io.github.sophanitkeo.editingapp.core.timeline.History
+import io.github.sophanitkeo.editingapp.core.timeline.TimelineMath
+import io.github.sophanitkeo.editingapp.core.timeline.VideoEdits
+import io.github.sophanitkeo.editingapp.core.timeline.durationUs
+import io.github.sophanitkeo.editingapp.data.ProbedMedia
+import io.github.sophanitkeo.editingapp.data.ProjectFactory
+import io.github.sophanitkeo.editingapp.data.ProjectRepository
+import io.github.sophanitkeo.editingapp.media.PreviewState
+import io.github.sophanitkeo.editingapp.media.ProjectPreview
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import java.io.File
+import java.io.IOException
+
+/** A panel that takes the tool bar's place while it's open. Both act on the selected clip. */
+enum class EditorPanel { SPEED, VOLUME }
+
+/** Slow work that blocks other edits until it's done. */
+enum class EditorWork { ADDING_MEDIA, FREEZING_FRAME }
+
+/** Which end of a clip a trim handle moves. */
+enum class TrimEdge { START, END }
+
+data class VideoEditorUiState(
+    val loading: Boolean = true,
+    /** The project was deleted or can't be read. */
+    val missing: Boolean = false,
+    val project: VideoProject? = null,
+    val selectedClipId: String? = null,
+    val panel: EditorPanel? = null,
+    val work: EditorWork? = null,
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
+) {
+    val selectedClip: Clip? get() = selectedClipId?.let { id -> project?.clips?.firstOrNull { it.id == id } }
+
+    val durationUs: Long get() = project?.durationUs ?: 0L
+
+    /** A project keeps at least one clip. */
+    val canDeleteSelected: Boolean get() = selectedClip != null && (project?.clips?.size ?: 0) > 1
+}
+
+/** Short messages for the snackbar. */
+sealed interface EditorMessage {
+    data object SplitNotPossible : EditorMessage
+
+    data object ReplayNotPossible : EditorMessage
+
+    data object FreezeNotPossible : EditorMessage
+
+    data object FreezeFailed : EditorMessage
+
+    data object AddFailed : EditorMessage
+
+    data class AddSkipped(val count: Int) : EditorMessage
+
+    data object SaveFailed : EditorMessage
+}
+
+/**
+ * The video editor's state and edits. Every edit is one of the core's pure [VideoEdits] functions applied to the
+ * present project in an undo [History]. Changes are saved shortly after they happen, and the preview reloads once
+ * the user pauses, so a quick series of edits costs one reload.
+ *
+ * Edits made with a finger on the screen (trim handles, sliders) are continuous: they change the project live and
+ * become one undo step when [finishContinuousEdit] is called.
+ */
+class VideoEditorViewModel(
+    private val projectId: String,
+    private val projects: ProjectRepository,
+    private val preview: ProjectPreview,
+    private val factory: ProjectFactory,
+    private val probe: suspend (Uri) -> ProbedMedia?,
+    /** Keeps access to a picked file after the app restarts. */
+    private val keepAccess: (Uri) -> Unit,
+    /** Saves the frame of the video at the given source time as a JPEG file. Throws IOException on failure. */
+    private val grabFrame: suspend (uri: String, sourceUs: Long, target: File) -> Unit,
+    /** For the last save, which must finish after the editor has closed. */
+    private val saveScope: CoroutineScope,
+    private val now: () -> Long = System::currentTimeMillis,
+) : ViewModel() {
+
+    private var history: History<VideoProject>? = null
+    private val present: VideoProject? get() = history?.present
+
+    /** The history before the continuous edit in progress, or null when there's none. */
+    private var continuousBase: History<VideoProject>? = null
+    private var continuousBasePlayheadUs = 0L
+
+    private val _uiState = MutableStateFlow(VideoEditorUiState())
+    val uiState: StateFlow<VideoEditorUiState> = _uiState.asStateFlow()
+
+    private val _playheadUs = MutableStateFlow(0L)
+
+    /** Where the timeline's playhead is, in timeline microseconds. Changes every frame during playback. */
+    val playheadUs: StateFlow<Long> = _playheadUs.asStateFlow()
+
+    val previewState: StateFlow<PreviewState> get() = preview.state
+
+    /** The player to show on screen. */
+    val player: Player? get() = preview.player
+
+    private val messages = Channel<EditorMessage>(Channel.BUFFERED)
+
+    /** One-time messages for the snackbar. */
+    val messageFlow: Flow<EditorMessage> = messages.receiveAsFlow()
+
+    private var scrubbing = false
+    private var reloadJob: Job? = null
+    private var saveJob: Job? = null
+    private val saveLock = Mutex()
+    private var lastSaved: VideoProject? = null
+
+    init {
+        viewModelScope.launch { load() }
+        viewModelScope.launch {
+            // When playback stops on its own (at the end), the playhead stays where it stopped.
+            var wasPlaying = false
+            preview.state.collect { state ->
+                if (wasPlaying && !state.isPlaying && !scrubbing) syncPlayheadWithPlayback()
+                wasPlaying = state.isPlaying
+            }
+        }
+    }
+
+    private suspend fun load() {
+        val project = try {
+            projects.load(projectId) as? VideoProject
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Couldn't read project $projectId", e)
+            null
+        }
+        if (project == null) {
+            _uiState.value = VideoEditorUiState(loading = false, missing = true)
+            return
+        }
+        history = History.of(project)
+        lastSaved = project
+        publish()
+        preview.show(project, 0)
+    }
+
+    // ---- Playback -------------------------------------------------------------------------------
+
+    fun togglePlayback() = if (preview.state.value.playWhenReady) pause() else play()
+
+    fun play() {
+        val durationUs = _uiState.value.durationUs
+        if (present == null || durationUs <= 0) return
+        finishContinuousEdit()
+        if (_playheadUs.value >= durationUs - END_TOLERANCE_US) {
+            // At the end, play starts over.
+            _playheadUs.value = 0
+            preview.seekTo(0)
+        }
+        flushReload()
+        preview.play()
+    }
+
+    fun pause() {
+        val wasPlaying = preview.state.value.isPlaying
+        preview.pause()
+        // Only a playing preview has moved on from the playhead.
+        if (wasPlaying) syncPlayheadWithPlayback()
+    }
+
+    /** Moves the playhead along with playback. The screen calls this on every frame while the preview plays. */
+    fun onPlaybackFrame() {
+        if (!scrubbing) syncPlayheadWithPlayback()
+    }
+
+    fun startScrubbing() {
+        if (scrubbing) return
+        if (preview.state.value.playWhenReady) preview.pause()
+        scrubbing = true
+        preview.setScrubbing(true)
+    }
+
+    fun scrubTo(timelineUs: Long) {
+        val clamped = timelineUs.coerceIn(0, _uiState.value.durationUs)
+        if (clamped == _playheadUs.value) return
+        _playheadUs.value = clamped
+        preview.seekTo(clamped)
+    }
+
+    fun finishScrubbing() {
+        if (!scrubbing) return
+        scrubbing = false
+        preview.setScrubbing(false)
+        // Land exactly on the playhead: scrubbing may have shown a nearby frame.
+        preview.seekTo(_playheadUs.value)
+    }
+
+    private fun syncPlayheadWithPlayback() {
+        _playheadUs.value = preview.positionUs.coerceIn(0, _uiState.value.durationUs)
+    }
+
+    // ---- Selection and panels -------------------------------------------------------------------
+
+    fun selectClip(clipId: String?) {
+        finishContinuousEdit()
+        _uiState.update { state ->
+            val id = clipId?.takeIf { id -> state.project?.clips?.any { it.id == id } == true }
+            state.copy(selectedClipId = id, panel = if (id == null) null else state.panel)
+        }
+    }
+
+    fun openPanel(panel: EditorPanel) {
+        if (_uiState.value.selectedClip == null) return
+        finishContinuousEdit()
+        _uiState.update { it.copy(panel = panel) }
+    }
+
+    fun closePanel() {
+        finishContinuousEdit()
+        _uiState.update { it.copy(panel = null) }
+    }
+
+    // ---- Clip edits -----------------------------------------------------------------------------
+
+    /** Splits the clip under the playhead. A selected clip stays selected on the part after the playhead. */
+    fun split() {
+        val project = present ?: return
+        val at = _playheadUs.value
+        val splitClipId = TimelineMath.locate(project.clips, at)?.clip?.id
+        val newId = factory.id()
+        if (!edit { VideoEdits.splitAt(it, at, newId) }) {
+            messages.trySend(EditorMessage.SplitNotPossible)
+            return
+        }
+        if (splitClipId != null && splitClipId == _uiState.value.selectedClipId) selectClip(newId)
+    }
+
+    fun duplicateSelected() {
+        val clipId = _uiState.value.selectedClipId ?: return
+        val newId = factory.id()
+        if (edit { VideoEdits.duplicateClip(it, clipId, newId) }) selectClip(newId)
+    }
+
+    fun deleteSelected() {
+        val state = _uiState.value
+        if (!state.canDeleteSelected) return
+        val clipId = state.selectedClipId ?: return
+        edit { VideoEdits.removeClip(it, clipId) }
+        selectClip(null)
+    }
+
+    fun moveClip(fromIndex: Int, toIndex: Int) {
+        edit { VideoEdits.moveClip(it, fromIndex, toIndex) }
+    }
+
+    /**
+     * Continuous trim of one [edge] of a clip, to the source range [startUs]..[endUs] (for images only the length
+     * counts). Callers compute both ends from the clip as it was when the drag began.
+     */
+    fun trimClip(clipId: String, edge: TrimEdge, startUs: Long, endUs: Long) {
+        editContinuously { VideoEdits.trimClip(it, clipId, startUs, endUs) }
+        if (edge == TrimEdge.START) {
+            // A clip's start stays put on the timeline, so trimming its start slides all later footage. Moving
+            // the playhead by the same amount keeps that footage still on screen while the edge follows the finger.
+            val before = continuousBase?.present?.clip(clipId) ?: return
+            val after = present?.clip(clipId) ?: return
+            val shiftUs = TimelineMath.durationUs(before) - TimelineMath.durationUs(after)
+            _playheadUs.value = (continuousBasePlayheadUs - shiftUs).coerceIn(0, _uiState.value.durationUs)
+        }
+    }
+
+    /** Sets the selected clip's speed. Continuous unless [final], as for a tap on a preset. */
+    fun setSpeed(speed: Float, final: Boolean = false) {
+        val clipId = _uiState.value.selectedClipId ?: return
+        editContinuously { VideoEdits.setSpeed(it, clipId, speed) }
+        if (final) finishContinuousEdit()
+    }
+
+    /** Sets the selected clip's volume, 0 to 1. Continuous unless [final]. */
+    fun setVolume(volume: Float, final: Boolean = false) {
+        val clipId = _uiState.value.selectedClipId ?: return
+        editContinuously { VideoEdits.setVolume(it, clipId, volume) }
+        if (final) finishContinuousEdit()
+    }
+
+    fun toggleMute() {
+        val clip = _uiState.value.selectedClip ?: return
+        edit { VideoEdits.setVolume(it, clip.id, if (clip.volume > 0f) 0f else 1f) }
+    }
+
+    /** Instant replay of the moments before the playhead, selected and ready to watch. */
+    fun insertReplay() {
+        val at = _playheadUs.value
+        val replayId = factory.id()
+        val splitId = factory.id()
+        if (!edit { VideoEdits.insertReplay(it, at, replayId, splitId) }) {
+            messages.trySend(EditorMessage.ReplayNotPossible)
+            return
+        }
+        selectClip(replayId)
+        moveTo(replayId)
+    }
+
+    /** Holds the frame under the playhead as a still. Grabbing the frame takes a moment. */
+    fun insertFreezeFrame() {
+        val project = present ?: return
+        if (_uiState.value.work != null) return
+        val at = _playheadUs.value
+        val source = VideoEdits.freezeFrameSource(project, at)
+        if (source == null) {
+            messages.trySend(EditorMessage.FreezeNotPossible)
+            return
+        }
+        finishContinuousEdit()
+        val frameId = factory.id()
+        _uiState.update { it.copy(work = EditorWork.FREEZING_FRAME) }
+        viewModelScope.launch {
+            try {
+                val file = File(File(projects.projectDir(projectId), FRAMES_DIR), "$frameId.jpg")
+                grabFrame(source.uri, source.sourceUs, file)
+                val splitId = factory.id()
+                if (edit { VideoEdits.insertFreezeFrame(it, at, Uri.fromFile(file).toString(), frameId, splitId) }) {
+                    selectClip(frameId)
+                    moveTo(frameId)
+                }
+            } catch (e: IOException) {
+                Log.w(TAG, "Couldn't grab the frame at ${source.sourceUs} µs", e)
+                messages.trySend(EditorMessage.FreezeFailed)
+            } finally {
+                _uiState.update { it.copy(work = null) }
+            }
+        }
+    }
+
+    /** Adds picked videos and photos at the end, in the order picked, and shows the first one. */
+    fun addMedia(uris: List<Uri>) {
+        if (uris.isEmpty() || present == null || _uiState.value.work != null) return
+        finishContinuousEdit()
+        _uiState.update { it.copy(work = EditorWork.ADDING_MEDIA) }
+        viewModelScope.launch {
+            try {
+                val limit = Semaphore(PROBE_PARALLELISM)
+                val media = uris.map { uri -> async { limit.withPermit { probe(uri) } } }.awaitAll().filterNotNull()
+                if (media.isEmpty()) {
+                    messages.trySend(EditorMessage.AddFailed)
+                    return@launch
+                }
+                media.forEach { keepAccess(it.uri.toUri()) }
+                val clips = factory.clips(media)
+                if (edit { VideoEdits.addClips(it, clips) }) {
+                    selectClip(clips.first().id)
+                    moveTo(clips.first().id)
+                }
+                val skipped = uris.size - media.size
+                if (skipped > 0) messages.trySend(EditorMessage.AddSkipped(skipped))
+            } finally {
+                _uiState.update { it.copy(work = null) }
+            }
+        }
+    }
+
+    // ---- Undo and redo --------------------------------------------------------------------------
+
+    fun undo() {
+        finishContinuousEdit()
+        val current = history ?: return
+        if (!current.canUndo) return
+        history = current.undo()
+        onProjectChanged(Reload.SOON)
+    }
+
+    fun redo() {
+        finishContinuousEdit()
+        val current = history ?: return
+        if (!current.canRedo) return
+        history = current.redo()
+        onProjectChanged(Reload.SOON)
+    }
+
+    // ---- Saving ---------------------------------------------------------------------------------
+
+    /** Saves right away, for example when the app goes to the background. */
+    fun saveNow() {
+        saveJob?.cancel()
+        saveJob = viewModelScope.launch { save() }
+    }
+
+    private fun scheduleSave() {
+        saveJob?.cancel()
+        saveJob = viewModelScope.launch {
+            delay(SAVE_DELAY_MS)
+            save()
+        }
+    }
+
+    private suspend fun save() = saveLock.withLock {
+        val project = present ?: return@withLock
+        if (project == lastSaved) return@withLock
+        try {
+            projects.save(project.copy(updatedAtEpochMs = now()))
+            lastSaved = project
+        } catch (e: IOException) {
+            Log.w(TAG, "Couldn't save project $projectId", e)
+            messages.trySend(EditorMessage.SaveFailed)
+        }
+    }
+
+    override fun onCleared() {
+        val project = present
+        if (project != null && project != lastSaved) {
+            saveScope.launch {
+                saveLock.withLock {
+                    try {
+                        projects.save(project.copy(updatedAtEpochMs = now()))
+                    } catch (e: IOException) {
+                        Log.w(TAG, "Couldn't save project $projectId on close", e)
+                    }
+                }
+            }
+        }
+        preview.release()
+    }
+
+    // ---- Internals ------------------------------------------------------------------------------
+
+    private enum class Reload { SOON, NOW, LATER }
+
+    /** Applies a one-step edit. False when it changed nothing. */
+    private fun edit(change: (VideoProject) -> VideoProject): Boolean {
+        finishContinuousEdit()
+        val current = history ?: return false
+        val updated = change(current.present)
+        if (updated == current.present) return false
+        history = current.push(updated)
+        onProjectChanged(Reload.SOON)
+        return true
+    }
+
+    /**
+     * Applies one step of a continuous edit. The whole gesture becomes a single undo step on top of the history as
+     * it was when the gesture began; the preview reloads when it ends.
+     */
+    private fun editContinuously(change: (VideoProject) -> VideoProject) {
+        val current = history ?: return
+        val base = continuousBase ?: current.also {
+            continuousBase = it
+            continuousBasePlayheadUs = _playheadUs.value
+        }
+        val updated = change(current.present)
+        if (updated == current.present) return
+        history = base.push(updated)
+        onProjectChanged(Reload.LATER)
+    }
+
+    /** Ends the continuous edit in progress, if any, and shows its result. */
+    fun finishContinuousEdit() {
+        if (continuousBase == null) return
+        continuousBase = null
+        onProjectChanged(Reload.NOW)
+    }
+
+    private fun onProjectChanged(reload: Reload) {
+        publish()
+        _playheadUs.update { it.coerceIn(0, _uiState.value.durationUs) }
+        scheduleSave()
+        when (reload) {
+            Reload.SOON -> scheduleReload(RELOAD_DELAY_MS)
+            Reload.NOW -> scheduleReload(0)
+            // Mid-gesture: wait for the finger to lift rather than reloading the player on every move.
+            Reload.LATER -> reloadJob?.cancel()
+        }
+    }
+
+    private fun publish() {
+        val current = history ?: return
+        _uiState.update { state ->
+            val project = current.present
+            val selected = state.selectedClipId?.takeIf { id -> project.clips.any { it.id == id } }
+            state.copy(
+                loading = false,
+                missing = false,
+                project = project,
+                selectedClipId = selected,
+                panel = if (selected == null) null else state.panel,
+                // Mid-gesture the history is provisional: undo waits until the gesture ends.
+                canUndo = current.canUndo && continuousBase == null,
+                canRedo = current.canRedo && continuousBase == null,
+            )
+        }
+    }
+
+    private fun scheduleReload(delayMs: Long) {
+        reloadJob?.cancel()
+        reloadJob = viewModelScope.launch {
+            if (delayMs > 0) delay(delayMs)
+            showPresent()
+        }
+    }
+
+    /** Reloads now if a reload is waiting, so playback starts with the latest edit. */
+    private fun flushReload() {
+        if (reloadJob?.isActive == true) {
+            reloadJob?.cancel()
+            showPresent()
+        }
+    }
+
+    private fun showPresent() {
+        present?.let { preview.show(it, _playheadUs.value) }
+    }
+
+    /** Puts the playhead at the start of a clip, for example one just added. */
+    private fun moveTo(clipId: String) {
+        val start = present?.let { TimelineMath.clipStartUs(it.clips, clipId) } ?: return
+        _playheadUs.value = start
+    }
+
+    private fun VideoProject.clip(id: String): Clip? = clips.firstOrNull { it.id == id }
+
+    companion object {
+        private const val TAG = "VideoEditorViewModel"
+
+        /** Folder inside the project's folder for freeze-frame stills. */
+        const val FRAMES_DIR: String = "frames"
+
+        /** Wait after the last change before saving. */
+        const val SAVE_DELAY_MS: Long = 800L
+
+        /** Wait after the last change before reloading the preview, so quick edits cost one reload. */
+        const val RELOAD_DELAY_MS: Long = 250L
+
+        private const val PROBE_PARALLELISM = 3
+
+        /** A playhead this close to the end counts as at the end. */
+        private const val END_TOLERANCE_US = 50_000L
+    }
+}

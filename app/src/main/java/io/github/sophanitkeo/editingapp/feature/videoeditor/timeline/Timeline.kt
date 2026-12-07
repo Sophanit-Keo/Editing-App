@@ -1,0 +1,661 @@
+package io.github.sophanitkeo.editingapp.feature.videoeditor.timeline
+
+import androidx.compose.animation.core.AnimationState
+import androidx.compose.animation.core.DecayAnimationSpec
+import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.rememberSplineBasedDecay
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.video.videoFrameMicros
+import io.github.sophanitkeo.editingapp.R
+import io.github.sophanitkeo.editingapp.core.model.Badge
+import io.github.sophanitkeo.editingapp.core.model.Clip
+import io.github.sophanitkeo.editingapp.core.sports.DurationFormat
+import io.github.sophanitkeo.editingapp.feature.videoeditor.TrimEdge
+import io.github.sophanitkeo.editingapp.ui.theme.BrandColors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.floor
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
+
+/** Height of the whole timeline: ruler on top, clip strip below. */
+val TimelineHeight: Dp = 100.dp
+
+private val RulerHeight = 24.dp
+private val TrackTop = 30.dp
+private val TrackHeight = 60.dp
+private val ClipGap = 1.dp
+private val HandleWidth = 14.dp
+private val HandleSlop = 12.dp
+private val MinTileWidth = 40.dp
+private val ThumbnailSize = 96.dp
+private val MinLabelSpacing = 72.dp
+private val ReorderSlot = 64.dp
+private val ReorderGap = 8.dp
+
+/** Slowest finger speed, per second, that still flings the strip. */
+private val MinFlingVelocity = 120.dp
+
+/** Zoom, in dp per second of timeline. */
+private const val DEFAULT_DP_PER_SECOND = 48f
+private const val MIN_DP_PER_SECOND = 2f
+private const val MAX_DP_PER_SECOND = 800f
+
+/**
+ * The editor's timeline: a strip of clip thumbnails under a fixed playhead in the middle.
+ *
+ * - Drag to scrub (with fling), pinch to zoom, tap the ruler to jump there.
+ * - Tap a clip to select it; tap empty space to deselect.
+ * - Drag the handles of the selected clip to trim it.
+ * - Long-press a clip, then drag, to move it.
+ *
+ * [playheadUs] is read while drawing and placing, so playback moves the strip without recomposing it.
+ */
+@Composable
+fun Timeline(
+    clips: List<Clip>,
+    playheadUs: () -> Long,
+    selectedClipId: String?,
+    enabled: Boolean,
+    onScrubStart: () -> Unit,
+    onScrub: (Long) -> Unit,
+    onScrubEnd: () -> Unit,
+    onSelectClip: (String?) -> Unit,
+    onTrim: (clipId: String, edge: TrimEdge, startUs: Long, endUs: Long) -> Unit,
+    onTrimEnd: () -> Unit,
+    onMoveClip: (fromIndex: Int, toIndex: Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    var dpPerSecond by rememberSaveable { mutableFloatStateOf(DEFAULT_DP_PER_SECOND) }
+    var reorder by remember { mutableStateOf<ReorderLayout?>(null) }
+    val description = stringResource(R.string.timeline_description)
+
+    BoxWithConstraints(
+        modifier
+            .fillMaxWidth()
+            .height(TimelineHeight)
+            .clipToBounds()
+            .semantics { contentDescription = description },
+    ) {
+        val widthPx = constraints.maxWidth.toFloat()
+        val pxPerUs = with(density) { dpPerSecond.dp.toPx() } / 1_000_000f
+        val geometry = remember(clips, pxPerUs, widthPx) { TimelineGeometry(clips, pxPerUs, widthPx) }
+
+        val gestures = rememberTimelineGestures(
+            geometry = geometry,
+            playheadUs = playheadUs,
+            selectedClipId = selectedClipId,
+            onScrubStart = onScrubStart,
+            onScrub = onScrub,
+            onScrubEnd = onScrubEnd,
+            onSelectClip = onSelectClip,
+            onTrim = onTrim,
+            onTrimEnd = onTrimEnd,
+            onMoveClip = onMoveClip,
+            onZoom = { factor -> dpPerSecond = (dpPerSecond * factor).coerceIn(MIN_DP_PER_SECOND, MAX_DP_PER_SECOND) },
+            onReorder = { reorder = it },
+        )
+
+        Box(
+            Modifier
+                .fillMaxSize()
+                .pointerInput(enabled) {
+                    if (enabled) gestures.handle(this)
+                },
+        ) {
+            val reorderNow = reorder
+            TimelineBackground(geometry, playheadUs, showClips = reorderNow == null)
+            if (reorderNow == null) {
+                ThumbnailStrip(geometry, playheadUs)
+                TimelineForeground(geometry, playheadUs, selectedClipId)
+            } else {
+                ReorderStrip(clips, reorderNow)
+            }
+            Playhead()
+        }
+    }
+}
+
+// ---- Drawing --------------------------------------------------------------------------------------
+
+@Composable
+private fun TimelineBackground(geometry: TimelineGeometry, playheadUs: () -> Long, showClips: Boolean) {
+    val textMeasurer = rememberTextMeasurer()
+    val tickColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val clipColor = MaterialTheme.colorScheme.surfaceVariant
+    val labelStyle = MaterialTheme.typography.labelSmall.copy(color = tickColor, fontSize = 10.sp)
+    Canvas(Modifier.fillMaxSize()) {
+        val playhead = playheadUs()
+        drawRuler(geometry, playhead, textMeasurer, labelStyle, tickColor)
+        if (!showClips) return@Canvas
+        val top = TrackTop.toPx()
+        val height = TrackHeight.toPx()
+        val gap = ClipGap.toPx()
+        geometry.clips.indices.forEach { index ->
+            val left = geometry.xOf(geometry.startsUs[index], playhead) + gap
+            val right = geometry.xOf(geometry.endUs(index), playhead) - gap
+            if (right < 0 || left > size.width || right <= left) return@forEach
+            val clippedLeft = left.coerceAtLeast(-gap)
+            val clippedRight = right.coerceAtMost(size.width + gap)
+            drawRect(clipColor, Offset(clippedLeft, top), Size(clippedRight - clippedLeft, height))
+        }
+    }
+}
+
+private fun DrawScope.drawRuler(
+    geometry: TimelineGeometry,
+    playheadUs: Long,
+    textMeasurer: TextMeasurer,
+    labelStyle: TextStyle,
+    tickColor: Color,
+) {
+    val step = Ruler.labelStepUs(geometry.pxPerUs, MinLabelSpacing.toPx())
+    val from = geometry.timeAt(-MinLabelSpacing.toPx(), playheadUs)
+    val to = minOf(geometry.timeAt(size.width, playheadUs), geometry.totalUs)
+    val baseline = RulerHeight.toPx()
+    Ruler.labelTimes(from, to, step).forEach { t ->
+        val x = geometry.xOf(t, playheadUs)
+        drawLine(tickColor, Offset(x, baseline - 6.dp.toPx()), Offset(x, baseline), strokeWidth = 1.dp.toPx())
+        val label = DurationFormat.formatUs(t, showTenths = step < 1_000_000)
+        drawText(textMeasurer, label, Offset(x + 3.dp.toPx(), 2.dp.toPx()), labelStyle)
+        // A dot halfway to the next label.
+        val mid = geometry.xOf(t + step / 2, playheadUs)
+        if (t + step / 2 <= geometry.totalUs) {
+            drawCircle(tickColor, radius = 1.dp.toPx(), center = Offset(mid, baseline - 3.dp.toPx()))
+        }
+    }
+}
+
+/** Thumbnails of the visible part of the strip. Only tiles near the screen are composed. */
+@Composable
+private fun ThumbnailStrip(geometry: TimelineGeometry, playheadUs: () -> Long) {
+    val density = LocalDensity.current
+    val minTilePx = with(density) { MinTileWidth.toPx() }
+    // Recompose only when the playhead has moved a quarter of the view since the tiles were picked.
+    val quarterUs = (geometry.viewWidthPx / 4f / geometry.pxPerUs).toLong().coerceAtLeast(1L)
+    val window by remember(geometry) { derivedStateOf { floor(playheadUs().toDouble() / quarterUs).toLong() } }
+    val tiles = remember(geometry, window) {
+        val center = window * quarterUs
+        val reach = 4 * quarterUs
+        geometry.tiles(center - reach, center + reach, minTilePx)
+    }
+    tiles.forEach { tile ->
+        key(tile.key) { ThumbnailImage(tile, geometry, playheadUs) }
+    }
+}
+
+@Composable
+private fun ThumbnailImage(tile: ThumbnailTile, geometry: TimelineGeometry, playheadUs: () -> Long) {
+    val context = LocalPlatformContext.current
+    val density = LocalDensity.current
+    val request = remember(tile.uri, tile.frameUs, tile.isImage) {
+        val sizePx = with(density) { ThumbnailSize.roundToPx() }
+        ImageRequest.Builder(context)
+            .data(tile.uri)
+            .apply { if (!tile.isImage) videoFrameMicros(tile.frameUs) }
+            // One size at every zoom level, so loaded thumbnails are reused.
+            .size(sizePx, sizePx)
+            .build()
+    }
+    val gapPx = with(density) { ClipGap.toPx() }
+    val leftInset = if (tile.atClipStart) gapPx else 0f
+    val rightInset = if (tile.atClipEnd) gapPx else 0f
+    val widthPx = ((tile.endUs - tile.startUs) * geometry.pxPerUs - leftInset - rightInset).coerceAtLeast(1f)
+    AsyncImage(
+        model = request,
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = Modifier
+            .offset {
+                IntOffset((geometry.xOf(tile.startUs, playheadUs()) + leftInset).roundToInt(), TrackTop.roundToPx())
+            }
+            .size(with(density) { widthPx.toDp() }, TrackHeight),
+    )
+}
+
+/** Speed and badge labels, the mute mark, and the selected clip's frame and trim handles. */
+@Composable
+private fun TimelineForeground(geometry: TimelineGeometry, playheadUs: () -> Long, selectedClipId: String?) {
+    val textMeasurer = rememberTextMeasurer()
+    val mutedIcon = rememberVectorPainter(Icons.AutoMirrored.Filled.VolumeOff)
+    val accent = MaterialTheme.colorScheme.primary
+    val onAccent = MaterialTheme.colorScheme.onPrimary
+    val labelStyle = TextStyle(color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+    Canvas(Modifier.fillMaxSize()) {
+        val playhead = playheadUs()
+        val top = TrackTop.toPx()
+        val height = TrackHeight.toPx()
+        val pad = 4.dp.toPx()
+        geometry.clips.forEachIndexed { index, clip ->
+            val left = geometry.xOf(geometry.startsUs[index], playhead)
+            val right = geometry.xOf(geometry.endUs(index), playhead)
+            if (right < 0 || left > size.width) return@forEachIndexed
+            val label = clipLabel(clip)
+            if (label != null) {
+                val layout = textMeasurer.measure(label, labelStyle)
+                val boxWidth = layout.size.width + 2 * pad
+                if (right - left > boxWidth + 2 * pad) {
+                    val x = maxOf(left, 0f) + pad
+                    drawRoundRect(
+                        Color.Black.copy(alpha = 0.6f),
+                        Offset(x, top + pad),
+                        Size(boxWidth, layout.size.height + pad),
+                        CornerRadius(pad),
+                    )
+                    drawText(layout, topLeft = Offset(x + pad, top + pad * 1.5f))
+                }
+            }
+            if (!clip.isImage && clip.volume <= 0f && right - left > 32.dp.toPx()) {
+                val iconSize = 14.dp.toPx()
+                translate(minOf(right, size.width) - iconSize - pad, top + height - iconSize - pad) {
+                    with(mutedIcon) { draw(Size(iconSize, iconSize), colorFilter = ColorFilter.tint(Color.White)) }
+                }
+            }
+        }
+        val selectedIndex = geometry.clips.indexOfFirst { it.id == selectedClipId }
+        if (selectedIndex >= 0) {
+            val left = geometry.xOf(geometry.startsUs[selectedIndex], playhead)
+            val right = geometry.xOf(geometry.endUs(selectedIndex), playhead)
+            val stroke = 2.dp.toPx()
+            drawRect(accent, Offset(left, top + stroke / 2), Size(right - left, height - stroke), style = Stroke(stroke))
+            val handle = HandleWidth.toPx()
+            val radius = CornerRadius(4.dp.toPx())
+            drawRoundRect(accent, Offset(left - handle, top), Size(handle, height), radius)
+            drawRoundRect(accent, Offset(right, top), Size(handle, height), radius)
+            val grip = 16.dp.toPx()
+            listOf(left - handle / 2, right + handle / 2).forEach { x ->
+                drawLine(onAccent, Offset(x, top + (height - grip) / 2), Offset(x, top + (height + grip) / 2), 2.dp.toPx())
+            }
+        }
+    }
+}
+
+private fun clipLabel(clip: Clip): String? {
+    val parts = buildList {
+        clip.badge?.let { add(badgeLabel(it)) }
+        if (!clip.isImage && clip.speed != 1f) add(speedLabel(clip.speed))
+    }
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+}
+
+private fun badgeLabel(badge: Badge): String = when (badge) {
+    Badge.REPLAY -> "REPLAY"
+    Badge.SLOW_MO -> "SLOW-MO"
+    Badge.PB -> "PB"
+    Badge.FINISH -> "FINISH"
+    Badge.WIN -> "WIN"
+}
+
+/** `0.5×`, `2×`, `0.125×`: as few digits as the speed needs. */
+fun speedLabel(speed: Float): String {
+    val text = String.format(Locale.ROOT, "%.3f", speed).trimEnd('0').trimEnd('.')
+    return "$text×"
+}
+
+@Composable
+private fun Playhead() {
+    Canvas(Modifier.fillMaxSize()) {
+        val x = size.width / 2
+        val width = 2.dp.toPx()
+        drawLine(Color.White, Offset(x, RulerHeight.toPx() - 4.dp.toPx()), Offset(x, size.height), width)
+        val tip = 6.dp.toPx()
+        val top = RulerHeight.toPx() - 4.dp.toPx()
+        val path = Path().apply {
+            moveTo(x - tip, top - tip)
+            lineTo(x + tip, top - tip)
+            lineTo(x, top)
+            close()
+        }
+        drawPath(path, Color.White)
+    }
+}
+
+@Composable
+private fun ReorderStrip(clips: List<Clip>, layout: ReorderLayout) {
+    val slots = layout.slots()
+    val density = LocalDensity.current
+    val slotPx = layout.slotPx
+    val itemPx = with(density) { ReorderSlot.toPx() }
+    val context = LocalPlatformContext.current
+    clips.forEachIndexed { index, clip ->
+        key(clip.id) {
+            val dragged = index == layout.fromIndex
+            val targetX = if (dragged) layout.fingerX - itemPx / 2 else layout.originX + slots[index] * slotPx
+            val x by animateFloatAsState(targetX, label = "reorder")
+            val request = remember(clip.uri, clip.trimStartUs, clip.isImage) {
+                ImageRequest.Builder(context)
+                    .data(clip.uri)
+                    .apply { if (!clip.isImage) videoFrameMicros(clip.trimStartUs) }
+                    .build()
+            }
+            AsyncImage(
+                model = request,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .offset { IntOffset((if (dragged) targetX else x).roundToInt(), (TrackTop - 2.dp).roundToPx()) }
+                    .size(ReorderSlot)
+                    .graphicsLayer {
+                        val scale = if (dragged) 1.08f else 1f
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                    .clip(RoundedCornerShape(8.dp))
+                    .then(
+                        if (dragged) Modifier.border(2.dp, BrandColors.Volt, RoundedCornerShape(8.dp)) else Modifier,
+                    ),
+            )
+        }
+    }
+}
+
+// ---- Gestures -------------------------------------------------------------------------------------
+
+private enum class GestureKind { TAP, LONG_PRESS, DRAG }
+
+@Composable
+private fun rememberTimelineGestures(
+    geometry: TimelineGeometry,
+    playheadUs: () -> Long,
+    selectedClipId: String?,
+    onScrubStart: () -> Unit,
+    onScrub: (Long) -> Unit,
+    onScrubEnd: () -> Unit,
+    onSelectClip: (String?) -> Unit,
+    onTrim: (clipId: String, edge: TrimEdge, startUs: Long, endUs: Long) -> Unit,
+    onTrimEnd: () -> Unit,
+    onMoveClip: (fromIndex: Int, toIndex: Int) -> Unit,
+    onZoom: (Float) -> Unit,
+    onReorder: (ReorderLayout?) -> Unit,
+): TimelineGestures {
+    val scope = rememberCoroutineScope()
+    val decay = rememberSplineBasedDecay<Float>()
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val state = TimelineGestureState(
+        geometry = geometry,
+        playheadUs = playheadUs,
+        selectedClipId = selectedClipId,
+        onScrubStart = onScrubStart,
+        onScrub = onScrub,
+        onScrubEnd = onScrubEnd,
+        onSelectClip = onSelectClip,
+        onTrim = onTrim,
+        onTrimEnd = onTrimEnd,
+        onMoveClip = onMoveClip,
+        onZoom = onZoom,
+        onReorder = onReorder,
+        onLongPress = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
+    )
+    val latest by rememberUpdatedState(state)
+    return remember(scope, decay, density) {
+        TimelineGestures(scope, decay, density.density) { latest }
+    }
+}
+
+/** What the gesture handler needs from the latest composition. */
+private class TimelineGestureState(
+    val geometry: TimelineGeometry,
+    val playheadUs: () -> Long,
+    val selectedClipId: String?,
+    val onScrubStart: () -> Unit,
+    val onScrub: (Long) -> Unit,
+    val onScrubEnd: () -> Unit,
+    val onSelectClip: (String?) -> Unit,
+    val onTrim: (clipId: String, edge: TrimEdge, startUs: Long, endUs: Long) -> Unit,
+    val onTrimEnd: () -> Unit,
+    val onMoveClip: (fromIndex: Int, toIndex: Int) -> Unit,
+    val onZoom: (Float) -> Unit,
+    val onReorder: (ReorderLayout?) -> Unit,
+    val onLongPress: () -> Unit,
+)
+
+/**
+ * One gesture handler for the whole timeline, so a touch is exactly one of: trim, tap, reorder or scrub/zoom.
+ * Positions are measured in the timeline's own coordinates, which don't move while the strip does.
+ */
+private class TimelineGestures(
+    private val scope: CoroutineScope,
+    private val decay: DecayAnimationSpec<Float>,
+    private val density: Float,
+    private val current: () -> TimelineGestureState,
+) {
+    private var scrubbing = false
+    private var flingJob: Job? = null
+
+    private fun Dp.px(): Float = value * density
+
+    suspend fun handle(pointerScope: PointerInputScope) = pointerScope.awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        // A touch stops a fling; whatever this touch turns out to be decides whether scrubbing goes on.
+        flingJob?.cancel()
+        flingJob = null
+        val state = current()
+        val geometry = state.geometry
+        val playhead = state.playheadUs()
+        val inTrack = down.position.y >= TrackTop.px() - HandleSlop.px()
+        val selectedIndex = geometry.clips.indexOfFirst { it.id == state.selectedClipId }.takeIf { it >= 0 }
+        val edge = if (inTrack) {
+            geometry.handleAt(down.position.x, playhead, selectedIndex, HandleWidth.px(), HandleSlop.px())
+        } else {
+            null
+        }
+        if (edge != null && selectedIndex != null) {
+            endScrub()
+            trim(down, geometry.clips[selectedIndex], edge, geometry.pxPerUs)
+            return@awaitEachGesture
+        }
+        when (awaitGestureKind(down)) {
+            GestureKind.TAP -> {
+                endScrub()
+                if (inTrack) {
+                    val index = geometry.clipIndexAt(down.position.x, playhead)
+                    state.onSelectClip(index?.let { geometry.clips[it].id })
+                } else {
+                    // A tap on the ruler jumps there.
+                    state.onScrubStart()
+                    state.onScrub(geometry.timeAt(down.position.x, playhead).coerceIn(0, geometry.totalUs))
+                    state.onScrubEnd()
+                }
+            }
+            GestureKind.LONG_PRESS -> {
+                val index = if (inTrack) geometry.clipIndexAt(down.position.x, playhead) else null
+                if (index != null && geometry.clips.size > 1) {
+                    endScrub()
+                    reorder(down, index, geometry)
+                } else {
+                    scrubAndZoom(down)
+                }
+            }
+            GestureKind.DRAG -> scrubAndZoom(down)
+        }
+    }
+
+    /** Waits to see whether the touch is a tap, a long press or a drag. */
+    private suspend fun AwaitPointerEventScope.awaitGestureKind(down: PointerInputChange): GestureKind {
+        val slop = viewConfiguration.touchSlop
+        return withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+            var kind: GestureKind? = null
+            while (kind == null) {
+                val event = awaitPointerEvent()
+                val change = event.changes.firstOrNull { it.id == down.id }
+                kind = when {
+                    event.changes.count { it.pressed } > 1 -> GestureKind.DRAG
+                    change == null -> GestureKind.DRAG
+                    change.changedToUp() -> GestureKind.TAP.also { change.consume() }
+                    (change.position - down.position).getDistance() > slop -> GestureKind.DRAG
+                    else -> null
+                }
+            }
+            kind
+        } ?: GestureKind.LONG_PRESS
+    }
+
+    private suspend fun AwaitPointerEventScope.trim(down: PointerInputChange, clip: Clip, edge: TrimEdge, pxPerUs: Float) {
+        down.consume()
+        var lastDeltaUs = 0L
+        while (true) {
+            val event = awaitPointerEvent()
+            val change = event.changes.firstOrNull { it.id == down.id }
+            if (change == null || !change.pressed) break
+            val deltaUs = ((change.position.x - down.position.x) / pxPerUs * clip.speed).roundToLong()
+            if (deltaUs != lastDeltaUs) {
+                lastDeltaUs = deltaUs
+                when (edge) {
+                    TrimEdge.START -> current().onTrim(clip.id, edge, clip.trimStartUs + deltaUs, clip.trimEndUs)
+                    TrimEdge.END -> current().onTrim(clip.id, edge, clip.trimStartUs, clip.trimEndUs + deltaUs)
+                }
+            }
+            change.consume()
+        }
+        current().onTrimEnd()
+    }
+
+    private suspend fun AwaitPointerEventScope.reorder(down: PointerInputChange, index: Int, geometry: TimelineGeometry) {
+        current().onLongPress()
+        var layout = ReorderLayout.start(
+            fromIndex = index,
+            count = geometry.clips.size,
+            fingerX = down.position.x,
+            slotPx = (ReorderSlot + ReorderGap).px(),
+            viewWidthPx = geometry.viewWidthPx,
+        )
+        current().onReorder(layout)
+        while (true) {
+            val event = awaitPointerEvent()
+            val change = event.changes.firstOrNull { it.id == down.id }
+            if (change == null || !change.pressed) break
+            layout = layout.copy(fingerX = change.position.x)
+            current().onReorder(layout)
+            change.consume()
+        }
+        current().onReorder(null)
+        if (layout.targetIndex != index) current().onMoveClip(index, layout.targetIndex)
+    }
+
+    private suspend fun AwaitPointerEventScope.scrubAndZoom(down: PointerInputChange) {
+        beginScrub()
+        val tracker = VelocityTracker()
+        var pointerId = down.id
+        // The gesture keeps its own playhead: the screen's copy may lag behind fast events.
+        var target = current().playheadUs()
+        while (true) {
+            val event = awaitPointerEvent()
+            val pressed = event.changes.filter { it.pressed }
+            if (pressed.isEmpty()) break
+            val geometry = current().geometry
+            val zoom = event.calculateZoom()
+            if (zoom != 1f) current().onZoom(zoom)
+            val panX = event.calculatePan().x
+            if (panX != 0f) {
+                target = (target - (panX / geometry.pxPerUs).roundToLong()).coerceIn(0, geometry.totalUs)
+                current().onScrub(target)
+            }
+            val primary = pressed.firstOrNull { it.id == pointerId } ?: pressed.first().also {
+                pointerId = it.id
+                tracker.resetTracking()
+            }
+            tracker.addPosition(primary.uptimeMillis, primary.position)
+            event.changes.forEach { if (it.positionChange() != Offset.Zero) it.consume() }
+        }
+        val velocity = tracker.calculateVelocity().x
+        if (abs(velocity) > MinFlingVelocity.px()) fling(target, velocity) else endScrub()
+    }
+
+    private fun fling(fromUs: Long, velocityPxPerSecond: Float) {
+        flingJob = scope.launch {
+            AnimationState(initialValue = 0f, initialVelocity = velocityPxPerSecond).animateDecay(decay) {
+                val geometry = current().geometry
+                val t = (fromUs - (value / geometry.pxPerUs).roundToLong()).coerceIn(0, geometry.totalUs)
+                current().onScrub(t)
+                if (t == 0L || t == geometry.totalUs) cancelAnimation()
+            }
+            // Only a fling that ran its course ends scrubbing; a touch that stopped it decides for itself.
+            endScrub()
+        }
+    }
+
+    private fun beginScrub() {
+        if (scrubbing) return
+        scrubbing = true
+        current().onScrubStart()
+    }
+
+    private fun endScrub() {
+        if (!scrubbing) return
+        scrubbing = false
+        current().onScrubEnd()
+    }
+}

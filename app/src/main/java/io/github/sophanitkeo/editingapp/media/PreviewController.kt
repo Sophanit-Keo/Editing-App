@@ -15,7 +15,10 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /** What the preview is doing, for the play button and error messages. */
 data class PreviewState(
+    /** Frames are moving right now. */
     val isPlaying: Boolean = false,
+    /** The user asked to play: true while waiting for the player too, which is what the play button should show. */
+    val playWhenReady: Boolean = false,
     val isReady: Boolean = false,
     val hasEnded: Boolean = false,
     val error: PlaybackException? = null,
@@ -42,6 +45,7 @@ class PreviewController(context: Context) {
         override fun onEvents(player: Player, events: Player.Events) {
             _state.value = PreviewState(
                 isPlaying = player.isPlaying,
+                playWhenReady = player.playWhenReady,
                 isReady = player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_ENDED,
                 hasEnded = player.playbackState == Player.STATE_ENDED,
                 error = player.playerError,

@@ -13,7 +13,8 @@ the phone, with no accounts or servers.
 | Core editing logic (`:core`) | **Done and unit-tested.** Plain Kotlin with no Android dependencies. |
 | App shell (`:app`) | **Done.** Home screen with recent projects and import, settings, project storage, theme, icon and navigation. |
 | Media engine (Media3 preview and export) | **Built and unit-tested.** Its device tests are written and wait for a phone or the CI emulator. |
-| Video editor, overlays, photo editor, export screens | **In progress.** Next up: the video editor. |
+| Video editor | **Basics done.** Live preview, timeline with thumbnails, trim, split, reorder, speed, volume, instant replay, freeze frame, undo and redo, autosave. |
+| Export screen, overlays, looks and music, photo editor | **To do.** Next up: export. |
 
 [docs/PLAN.md](docs/PLAN.md) has the full plan and the milestones.
 
