@@ -4,7 +4,7 @@ build/
 !gradle/wrapper/gradle-wrapper.jar
 .kotlin/
 
-# Android (the app module is added later)
+# Android
 local.properties
 *.apk
 *.aab

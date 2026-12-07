@@ -68,6 +68,18 @@ class RenderPlannerTest {
     }
 
     @Test
+    fun `segments keep the full source length for the player`() {
+        val trimmed = VideoEdits.trimClip(p, "a", 2 * SEC, 6 * SEC)
+        val (a, b, c) = RenderPlanner.plan(trimmed).segments
+        assertEquals(2 * SEC, a.clipStartUs)
+        assertEquals(6 * SEC, a.clipEndUs)
+        assertEquals(10 * SEC, a.sourceDurationUs)
+        assertEquals(4 * SEC, b.sourceDurationUs)
+        // A still has no source length of its own, so its display time stands in.
+        assertEquals(3 * SEC, c.sourceDurationUs)
+    }
+
+    @Test
     fun `muted clips drop their audio`() {
         val muted = VideoEdits.setClipAudioLevel(p, 0f)
         assertTrue(RenderPlanner.plan(muted).segments.all { it.removeAudio })

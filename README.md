@@ -11,9 +11,10 @@ the phone, with no accounts or servers.
 | Part | State |
 |---|---|
 | Core editing logic (`:core`) | **Done and unit-tested.** Plain Kotlin with no Android dependencies. |
-| Android app: screens, Media3 playback and export, photo rendering | **Not started.** The build environment used so far could not download the Android SDK. |
+| App shell (`:app`) | **Done.** Home screen with recent projects and import, settings, project storage, theme, icon and navigation. |
+| Video editor, overlays, photo editor, export | **In progress.** Next up: Media3 preview and export. |
 
-[docs/PLAN.md](docs/PLAN.md) has the full plan, the milestones and how to pick the work up again.
+[docs/PLAN.md](docs/PLAN.md) has the full plan and the milestones.
 
 ## What the core does
 
@@ -59,22 +60,45 @@ core/                       Plain-Kotlin editing logic (JVM library)
     photo/                  Photo crop, rotation and export geometry
     store/                  Project files: JSON, migrations, atomic saves
   src/test/kotlin/...       JVM unit tests
+app/                        The Android app (Jetpack Compose)
+  src/main/java/io/github/sophanitkeo/editingapp/
+    data/                   Project and settings storage, media probing, file access
+    feature/                Screens: home, video editor, photo editor, settings
+    navigation/             Routes between screens
+    ui/                     Theme and shared components
+  src/test/...              Robolectric unit tests and Roborazzi screenshot tests
+  src/test/screenshots/     Reference screenshots
+  src/androidTest/...       Tests that run on a device or emulator
 docs/PLAN.md                Product plan, architecture, milestones and status
+.github/workflows/          CI: build, tests, lint, APK, and device tests on an emulator
 ```
 
 ## Building and testing
 
-You need JDK 17 or newer. The Gradle wrapper downloads Gradle itself.
+You need:
 
-```sh
-./gradlew :core:test
-```
+- JDK 17 or newer. The Gradle wrapper downloads Gradle itself.
+- For the app, the Android SDK with `platforms;android-37.2` and `build-tools;37.0.0`. Android Studio installs these
+  for you; otherwise set `ANDROID_HOME`, or write `sdk.dir=/path/to/sdk` to `local.properties`.
 
-The test report is written to `core/build/reports/tests/test/index.html`.
+| Command | What it does |
+|---|---|
+| `./gradlew :core:test` | Core unit tests. Needs only the JDK. |
+| `./gradlew :app:testDebugUnitTest` | App unit tests, on the JVM with Robolectric. |
+| `./gradlew :app:verifyRoborazziDebug` | The same tests, also comparing screens with the reference screenshots. |
+| `./gradlew :app:recordRoborazziDebug` | Updates the reference screenshots after an intended UI change. |
+| `./gradlew :app:lintDebug` | Android lint. Any error fails the build. |
+| `./gradlew :app:assembleDebug` | Builds `app/build/outputs/apk/debug/app-debug.apk`. |
+| `./gradlew :app:connectedDebugAndroidTest` | Tests on a connected phone or a running emulator. |
 
-Conventions in the core:
+Every push runs all of these on GitHub Actions, including the device tests on an emulator. Each run keeps the debug
+APK as a downloadable artifact named `app-debug-apk`.
+
+Conventions:
 
 - Media times are microseconds in a `Long`, as in Media3, with names ending in `Us`.
 - The model is immutable. Every edit is a pure function that returns a new project, which keeps undo simple and
   makes the edits easy to test.
-- Compiler warnings fail the build.
+- Compiler warnings fail the build, in both modules.
+- `:core` has no Android code, and `:app` holds no editing logic: its screens and media code translate the core's
+  decisions to Android.

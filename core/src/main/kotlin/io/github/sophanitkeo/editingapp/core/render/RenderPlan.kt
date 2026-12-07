@@ -42,6 +42,8 @@ data class RenderSegment(
     val clipId: String,
     val uri: String,
     val kind: MediaKind,
+    /** Full length of the source video, before trimming. For images, the display duration. */
+    val sourceDurationUs: Long,
     /** Source range to play (videos). For images, 0 until the display duration. */
     val clipStartUs: Long,
     val clipEndUs: Long,
@@ -86,6 +88,7 @@ object RenderPlanner {
                 clipId = clip.id,
                 uri = clip.uri,
                 kind = clip.kind,
+                sourceDurationUs = if (clip.isImage) clip.trimEndUs else clip.sourceDurationUs,
                 clipStartUs = clip.trimStartUs,
                 clipEndUs = clip.trimEndUs,
                 speed = clip.speed,

@@ -14,13 +14,15 @@ An Android app for editing videos and photos, built for sports.
 
 | Milestone | State |
 |---|---|
+| M1 Scaffold | **Done.** The `:app` module: home screen, settings, project storage, theme, launcher icon, navigation, and CI. |
 | M2 Core logic + tests | **Done.** The `:core` module and its JVM unit tests. |
-| M1, M3–M9 (everything Android) | **Paused.** The build environment couldn't reach `dl.google.com`, where the Android SDK and Google's Maven repository live, so no Android code can be compiled there yet. |
+| M3 Media foundation | **Next.** |
+| M4–M9 | To do. |
 
 ### What exists
 The plain-Kotlin core is its own Gradle module, `:core`, not packages inside `:app` as first sketched below. The
-Android `:app` module will depend on it with `implementation(project(":core"))`. Some components were renamed while
-they were built:
+Android `:app` module depends on it with `implementation(project(":core"))`. Some components were renamed while they
+were built:
 
 | Planned | Built (package `io.github.sophanitkeo.editingapp.core`) |
 |---|---|
@@ -36,34 +38,38 @@ they were built:
 | (new) | `render.RenderPlanner`: the project-to-composition decisions, ready for `CompositionFactory` to map onto Media3 |
 | Photo geometry | `photo.PhotoGeometry`, `photo.PhotoEdits` |
 
-Still to build, all on Android: `MediaProbe`, `SettingsRepository`, `OverlayRenderer` with fonts and icons, the
-`CompositionFactory` and the preview and export pipeline, `PhotoDecoder`, `PhotoRenderer` and `SubjectMasker`, and all
-the screens.
+In `:app` (package `io.github.sophanitkeo.editingapp`):
 
-### How to resume
-1. **Make the Android SDK reachable.** For the cloud environment, that means allowing `dl.google.com`
-   (`maven.google.com` redirects there). Otherwise, build on a machine with Android Studio.
-2. **Install the SDK packages** `platform-tools`, `platforms;android-36` and `build-tools;36.x`. Write their location
-   to `local.properties`, which is gitignored.
-3. **Set up the app module:**
-   - Add `google()` to both repository blocks in `settings.gradle.kts`.
-   - Add AGP, the Compose BOM, Media3, WorkManager, Coil, ML Kit, Robolectric and Roborazzi to
-     `gradle/libs.versions.toml`, at their latest stable versions.
-   - Create `:app` and include it in `settings.gradle.kts`.
-4. **Check two things before building on them:**
-   - `ColorMatrix.toMedia3RgbMatrix()` assumes Media3's `RgbMatrix` is a 4×4 column-major matrix applied to normalized
-     `(r, g, b, 1)`, with the offsets in the fourth column. Confirm this against the Media3 sources.
-   - Run the M3 timestamp probe: which presentation times Media3 passes to overlay effects for later clips and at
-     changed speeds.
-5. **Continue** with M1 and then M3 to M9 below.
+| Part | Built |
+|---|---|
+| App shell | `EditingApp`, `AppContainer` (hand-written dependencies), `MainActivity`, `navigation.AppNavigation` (Navigation 3) |
+| Data | `data.ProjectRepository` (wraps `ProjectStore`), `SettingsRepository` (DataStore), `MediaProbe`, `MediaAccess` (persisted file access), `ProjectFactory`, `ProjectNames` |
+| Screens | `feature.home` (import, recent projects, rename, delete, sport choice), `feature.settings` (units, default sport, about), and placeholder editors |
+| Theme | `ui.theme`: an always-dark Material 3 theme with the volt accent, and sport icons in `ui.SportUi` |
+
+Checked before building on it: `ColorMatrix.toMedia3RgbMatrix()` matches how Media3's `RgbMatrix` shader applies the
+matrix (4×4, column-major, applied to `(r, g, b, 1)` in the input's own gamma-encoded colors, alpha kept).
+
+Still open: the M3 timestamp probe, which shows the presentation times Media3 passes to overlay effects for later
+clips and at changed speeds.
 
 ### Build notes
-- Gradle 9.9.3 through the wrapper, with its checksum pinned. Kotlin 2.5.0, kotlinx.serialization 1.13.0, JVM
-  target 17. Compiler warnings fail the build.
-- Run the tests with `./gradlew :core:test`.
+- Gradle 9.9.3 through the wrapper, with its checksum pinned. Android Gradle Plugin 9.5.3, which compiles Kotlin
+  itself (no separate `kotlin-android` plugin). Kotlin 2.5.0 and JVM target 17. Compiler warnings fail the build.
+- SDK levels: `minSdk` 26, `targetSdk` 36, and `compileSdk` 37 with minor version 2, because the latest AndroidX
+  libraries (Compose UI 1.13, for example) need the Android 17 QPR2 SDK to compile against.
+- Main libraries: Compose BOM 2026.12.00, Media3 1.11.1, Navigation 3 1.2.2, Lifecycle 2.11.1, DataStore 1.3.0,
+  WorkManager 2.12.0, Coil 3.6.3, ML Kit subject segmentation 16.0.0-beta1. Tests: Robolectric 4.18.1 and Roborazzi
+  1.81.0. All versions live in `gradle/libs.versions.toml`.
+- SDK packages: `platforms;android-37.2` and `build-tools;37.0.0`. Without Android Studio, the `android` command-line
+  tool installs them: `android sdk install platform-tools platforms/android-37.2 build-tools/37.0.0`. Then point
+  `sdk.dir` in `local.properties` (gitignored) or `ANDROID_HOME` at the SDK.
+- Screenshot tests render with Robolectric's native graphics. After an intended UI change, run
+  `./gradlew :app:recordRoborazziDebug`, look at the new images in `app/src/test/screenshots/`, and commit them. CI
+  runs `verifyRoborazziDebug`, which fails when a screen no longer matches its image, and uploads the comparison.
 - In the cloud environment used so far, Maven Central sometimes answers HTTP 429 because many users share one IP
-  address. Running the build again is enough: Gradle caches every successful download, so each run gets further. Once
-  everything is cached, `--offline` skips the network entirely.
+  address. Running the build again is enough: Gradle caches every successful download, so each run gets further. If
+  one file keeps failing, stop the Gradle daemon (`./gradlew --stop`) before trying again.
 
 ---
 
@@ -77,7 +83,7 @@ the screens.
 | Structure | A plain-Kotlin `:core` module with all the editing logic, unit-tested on the JVM, and an `:app` module organized by feature. |
 | Storage | One JSON file per project (kotlinx.serialization) in app storage, with a `schemaVersion`. Settings in DataStore. |
 | Dependency injection and background work | A hand-written `AppContainer` instead of Hilt. Export runs in a WorkManager foreground worker with a progress notification. |
-| SDK levels | minSdk 26 (Android 8.0). Target and compile SDK 36, as Google Play requires in 2026. |
+| SDK levels | minSdk 26 (Android 8.0). Target SDK 36, as Google Play requires from August 2026. Compile SDK 37.2, which the latest AndroidX libraries need. |
 | Identity (placeholders) | App name "Editing App" and application ID `io.github.sophanitkeo.editingapp`. Both can change any time before the first Play Store release. |
 
 ## MVP features
@@ -144,10 +150,11 @@ the screens.
 core/   (Gradle module, plain Kotlin; done)
   model/  timeline/  sports/  look/  render/  photo/  store/
 
-app/src/main/java/io/github/sophanitkeo/editingapp/   (Android; to do)
-  EditingApp.kt · AppContainer.kt · MainActivity.kt · AppNavHost.kt
+app/src/main/java/io/github/sophanitkeo/editingapp/   (Android; M1 done, the rest to do)
+  EditingApp.kt · AppContainer.kt · MainActivity.kt · navigation/AppNavigation.kt
   data/      ProjectRepository (wraps core's ProjectStore; filesDir/projects/<id>/project.json + cover.jpg),
-             SettingsRepository, MediaProbe (duration, size, rotation, fps, audio, HDR, recording time)
+             SettingsRepository, MediaProbe (duration, size, rotation, fps, audio, HDR, recording time),
+             MediaAccess, ProjectFactory, ProjectNames
   render/    OverlayRenderer (Android Canvas), FontRegistry, IconRenderer
   media/     CompositionFactory, PreviewController (CompositionPlayer), ThumbnailLoader, FrameGrabber,
              effects/ (TimelineOverlay, LiveLookMatrix)
@@ -187,12 +194,13 @@ Design rules:
 ## Milestones
 After each milestone, `assembleDebug`, the unit tests and lint must pass before the work is committed.
 
-- **M1 Scaffold:**
+- **M1 Scaffold:** done (see Status).
   - Build: the app module.
   - App shell: theme, adaptive launcher icon and navigation.
   - Home screen: new video, new photo, recent projects, and sport chips (Running, Cycling, Tennis, Other).
   - A settings stub.
-  - A CI workflow for build, unit tests and lint, with the APK as a downloadable artifact.
+  - A CI workflow for build, unit tests, screenshots and lint, with the APK as a downloadable artifact, plus device
+    tests on an emulator.
 - **M2 Core logic + tests:** done (see Status).
 - **M3 Media foundation:**
   - `MediaProbe`, `ThumbnailLoader`, `FrameGrabber`, `CompositionFactory` and `PreviewController`.
