@@ -73,14 +73,25 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.compose.ContentFrame
 import io.github.sophanitkeo.editingapp.LocalAppContainer
 import io.github.sophanitkeo.editingapp.R
+import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.sports.DurationFormat
 import io.github.sophanitkeo.editingapp.export.ExportStatus
 import io.github.sophanitkeo.editingapp.export.SavedVideo
 import io.github.sophanitkeo.editingapp.export.VideoIntents
+import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayLayer
+import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayPanel
+import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayPanelActions
+import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayPlacer
+import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.StickerSheetContent
+import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.TextInputDialog
+import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.OverlayBarActions
 import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.Timeline
+import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.rememberOverlayBars
 import io.github.sophanitkeo.editingapp.media.FrameGrabber
 import io.github.sophanitkeo.editingapp.media.PlayerPreview
 import io.github.sophanitkeo.editingapp.media.PreviewState
+import io.github.sophanitkeo.editingapp.render.OverlayRenderer
+import kotlinx.coroutines.flow.first
 
 private const val MAX_ADDED_ITEMS = 50
 
@@ -92,6 +103,7 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
     val viewModel: VideoEditorViewModel = viewModel {
         val appContext = context.applicationContext
         val grabber = FrameGrabber(appContext)
+        val placer = OverlayPlacer(container.overlayRenderer())
         VideoEditorViewModel(
             projectId = projectId,
             projects = container.projectRepository,
@@ -103,14 +115,19 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
             saveScope = container.appScope,
             exportQueue = container.exportQueue,
             exportChoices = container.videoEncoders::choicesFor,
+            placeNew = placer::place,
+            statsUnits = { container.settingsRepository.settings.first().units },
         )
     }
+    val overlayRenderer = remember(container) { container.overlayRenderer() }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val exportState by viewModel.exportState.collectAsStateWithLifecycle()
     val previewState by viewModel.previewState.collectAsStateWithLifecycle()
     val playhead = viewModel.playheadUs.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val resources = LocalResources.current
+    var addingText by rememberSaveable { mutableStateOf(false) }
+    var pickingSticker by rememberSaveable { mutableStateOf(false) }
 
     val pickMedia = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(MAX_ADDED_ITEMS),
@@ -149,6 +166,7 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
                 is EditorMessage.AddSkipped ->
                     resources.getQuantityString(R.plurals.home_import_skipped, message.count, message.count)
                 EditorMessage.SaveFailed -> resources.getString(R.string.message_save_failed)
+                EditorMessage.ClockNotPossible -> resources.getString(R.string.message_clock_not_possible)
             }
             snackbarHostState.showSnackbar(text)
         }
@@ -164,8 +182,12 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
         viewModel.pause()
         viewModel.saveNow()
     }
-    BackHandler(enabled = state.panel != null || state.selectedClipId != null) {
-        if (state.panel != null) viewModel.closePanel() else viewModel.selectClip(null)
+    BackHandler(enabled = state.panel != null || state.selectedClipId != null || state.selectedOverlayId != null) {
+        when {
+            state.panel != null -> viewModel.closePanel()
+            state.selectedOverlayId != null -> viewModel.selectOverlay(null)
+            else -> viewModel.selectClip(null)
+        }
     }
 
     val project = state.project
@@ -186,6 +208,35 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
                     onOpen = { video -> context.open(video) },
                     onClose = viewModel::closeExport,
                 ),
+            )
+        }
+    }
+
+    if (addingText) {
+        TextInputDialog(
+            title = R.string.dialog_add_text,
+            initial = "",
+            confirm = R.string.action_add,
+            onConfirm = {
+                viewModel.addText(it)
+                addingText = false
+            },
+            onDismiss = { addingText = false },
+            hint = R.string.dialog_text_hint,
+            singleLine = false,
+        )
+    }
+    if (pickingSticker) {
+        ModalBottomSheet(onDismissRequest = { pickingSticker = false }) {
+            StickerSheetContent(
+                onBadge = {
+                    viewModel.addBadge(it)
+                    pickingSticker = false
+                },
+                onSticker = {
+                    viewModel.addSticker(it)
+                    pickingSticker = false
+                },
             )
         }
     }
@@ -221,6 +272,11 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
                 onDuplicate = viewModel::duplicateSelected,
                 onDelete = viewModel::deleteSelected,
                 onDeselect = { viewModel.selectClip(null) },
+                onText = { addingText = true },
+                onScore = viewModel::addScoreboard,
+                onStats = viewModel::addStats,
+                onClock = viewModel::addRaceClock,
+                onStickers = { pickingSticker = true },
             ),
             onSpeedChange = { viewModel.setSpeed(it) },
             onSpeedPreset = { viewModel.setSpeed(it, final = true) },
@@ -228,8 +284,26 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
             onToggleMute = viewModel::toggleMute,
             onContinuousChangeFinished = viewModel::finishContinuousEdit,
             onClosePanel = viewModel::closePanel,
+            onSelectOverlay = { viewModel.selectOverlay(it) },
+            onTransformOverlay = viewModel::transformOverlay,
+            onTransformOverlayEnd = viewModel::finishContinuousEdit,
+            overlayBars = OverlayBarActions(
+                onSelect = { viewModel.selectOverlay(it) },
+                onGrab = { viewModel.selectOverlay(it, showAtPlayhead = false) },
+                onTiming = viewModel::setOverlayTiming,
+                onTimingEnd = viewModel::finishContinuousEdit,
+            ),
+            overlayPanel = OverlayPanelActions(
+                onUpdate = viewModel::updateOverlay,
+                onDelete = viewModel::deleteSelectedOverlay,
+                onDone = { viewModel.selectOverlay(null) },
+                onScorePoint = { viewModel.scorePoint(it) },
+                onUndoPoint = viewModel::undoPoint,
+                onSetClock = viewModel::setRaceClock,
+            ),
         ),
         preview = { modifier -> PlayerView(viewModel.player, modifier) },
+        overlayRenderer = overlayRenderer,
     )
 }
 
@@ -280,6 +354,13 @@ class VideoEditorActions(
     val onToggleMute: () -> Unit = {},
     val onContinuousChangeFinished: () -> Unit = {},
     val onClosePanel: () -> Unit = {},
+    /** A tap on an overlay in the preview, or on nothing (null). */
+    val onSelectOverlay: (String?) -> Unit = {},
+    /** An overlay dragged, pinched or turned on the preview. Continuous, until [onTransformOverlayEnd]. */
+    val onTransformOverlay: (overlayId: String, transform: Transform) -> Unit = { _, _ -> },
+    val onTransformOverlayEnd: () -> Unit = {},
+    val overlayBars: OverlayBarActions = OverlayBarActions(),
+    val overlayPanel: OverlayPanelActions = OverlayPanelActions(),
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -292,6 +373,8 @@ fun VideoEditorContent(
     actions: VideoEditorActions,
     preview: @Composable (Modifier) -> Unit,
     exportStatus: ExportStatus = ExportStatus.Idle,
+    /** Draws the overlays over the preview. Without one, the preview shows the video alone. */
+    overlayRenderer: OverlayRenderer? = null,
 ) {
     Scaffold(
         topBar = {
@@ -341,6 +424,21 @@ fun VideoEditorContent(
                     aspect = project.canvas.aspect.value,
                     previewState = previewState,
                     preview = preview,
+                    overlays = overlayRenderer?.let { renderer ->
+                        { modifier ->
+                            OverlayLayer(
+                                project = project,
+                                playheadUs = playheadUs,
+                                selectedOverlayId = state.selectedOverlayId,
+                                renderer = renderer,
+                                enabled = state.work == null,
+                                onSelect = actions.onSelectOverlay,
+                                onTransform = actions.onTransformOverlay,
+                                onTransformEnd = actions.onTransformOverlayEnd,
+                                modifier = modifier,
+                            )
+                        }
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
@@ -363,9 +461,12 @@ fun VideoEditorContent(
                     onTrim = actions.onTrim,
                     onTrimEnd = actions.onTrimEnd,
                     onMoveClip = actions.onMoveClip,
+                    overlayBars = rememberOverlayBars(project),
+                    selectedOverlayId = state.selectedOverlayId,
+                    overlayActions = actions.overlayBars,
                 )
                 WorkIndicator(state.work)
-                BottomTools(state, project.export.frameRate.fps, actions)
+                BottomTools(state, playheadUs, actions)
             }
         }
     }
@@ -376,6 +477,7 @@ private fun PreviewArea(
     aspect: Float,
     previewState: PreviewState,
     preview: @Composable (Modifier) -> Unit,
+    overlays: (@Composable (Modifier) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     Box(modifier.padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
@@ -384,6 +486,7 @@ private fun PreviewArea(
             contentAlignment = Alignment.Center,
         ) {
             preview(Modifier.fillMaxSize())
+            overlays?.invoke(Modifier.fillMaxSize())
             when {
                 previewState.error != null -> Box(
                     Modifier
@@ -463,8 +566,11 @@ private fun WorkIndicator(work: EditorWork?) {
 }
 
 @Composable
-private fun BottomTools(state: VideoEditorUiState, outputFps: Int, actions: VideoEditorActions) {
+private fun BottomTools(state: VideoEditorUiState, playheadUs: () -> Long, actions: VideoEditorActions) {
+    val project = state.project ?: return
+    val outputFps = project.export.frameRate.fps
     val clip = state.selectedClip
+    val overlay = state.selectedOverlay
     Box(
         Modifier
             .fillMaxWidth()
@@ -487,6 +593,7 @@ private fun BottomTools(state: VideoEditorUiState, outputFps: Int, actions: Vide
                 onToggleMute = actions.onToggleMute,
                 onDone = actions.onClosePanel,
             )
+            overlay != null -> OverlayPanel(overlay, project, playheadUs, actions.overlayPanel)
             else -> EditorToolbar(state, actions.tools)
         }
     }

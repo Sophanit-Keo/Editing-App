@@ -1,5 +1,6 @@
 package io.github.sophanitkeo.editingapp.feature.videoeditor.timeline
 
+import androidx.compose.ui.graphics.Color
 import io.github.sophanitkeo.editingapp.core.model.Clip
 import io.github.sophanitkeo.editingapp.feature.videoeditor.SpeedScale
 import io.github.sophanitkeo.editingapp.feature.videoeditor.TrimEdge
@@ -53,6 +54,50 @@ class TimelineGeometryTest {
         val far = TimelineGeometry(listOf(a, b, c), 2f / 1_000_000, viewWidthPx = 1000f)
         assertEquals(TrimEdge.START, far.handleAt(492f, playhead, 1, 20f, 10f))
         assertEquals(TrimEdge.END, far.handleAt(508f, playhead, 1, 20f, 10f))
+    }
+
+    // Two lanes of overlay bars, from y = 100: lane 0 is 100..117, lane 1 is 120..137.
+    private val lanes = LaneLayout(count = 2, topPx = 100f, pitchPx = 20f, barHeightPx = 17f)
+    private val text = OverlayBar("t", 1_000_000, 4_000_000, lane = 0, label = "GO", color = Color.Blue)
+    private val score = OverlayBar("s", 0, 15_000_000, lane = 1, label = "A · B", color = Color.Red)
+    private val badge = OverlayBar("b", 4_000_000, 4_050_000, lane = 0, label = "PB", color = Color.Magenta)
+    private val bars = listOf(text, score, badge)
+
+    @Test
+    fun `overlay lanes are found by height`() {
+        // The gap above each lane counts for it; below the last lane, the last one answers.
+        assertNull(lanes.laneAt(96f))
+        assertEquals(0, lanes.laneAt(98f))
+        assertEquals(0, lanes.laneAt(116f))
+        assertEquals(1, lanes.laneAt(118f))
+        assertEquals(1, lanes.laneAt(400f))
+        assertNull(LaneLayout(count = 0, topPx = 100f, pitchPx = 20f, barHeightPx = 17f).laneAt(110f))
+    }
+
+    @Test
+    fun `overlay bars are found in their lanes, and short ones are easier to hit`() {
+        // With the playhead at 5 s, the text spans x = 100..400 and the badge x = 400..405.
+        val playhead = 5_000_000L
+        fun bar(x: Float, y: Float) = lanes.barAt(bars, geometry, x, y, playhead, minWidthPx = 24f)?.id
+        assertEquals("t", bar(250f, 105f))
+        assertEquals("s", bar(250f, 125f))
+        assertNull(bar(600f, 105f))
+        // The badge answers as if 24 px wide, and on top of the text where they meet.
+        assertEquals("b", bar(412f, 105f))
+        assertEquals("b", bar(398f, 105f))
+        assertEquals("t", bar(380f, 105f))
+    }
+
+    @Test
+    fun `overlay handles sit just outside the selected bar, in its lane`() {
+        val playhead = 5_000_000L
+        fun handle(x: Float, y: Float) = lanes.handleAt(text, geometry, x, y, playhead, handlePx = 20f, slopPx = 10f)
+        assertEquals(TrimEdge.START, handle(85f, 108f))
+        assertEquals(TrimEdge.END, handle(415f, 108f))
+        assertNull(handle(250f, 108f))
+        // A little above or below the bar still counts; the next lane down doesn't.
+        assertEquals(TrimEdge.START, handle(85f, 92f))
+        assertNull(handle(85f, 131f))
     }
 
     @Test

@@ -30,6 +30,10 @@ object ScoreTimeline {
             .map { TimedScoreEvent(it.first, it.third) }
             .toList()
 
+    /** The latest point counted at [timelineUs]: the last one recorded at or before it, or null if there's none. */
+    fun lastEventAt(project: VideoProject, scoreboardId: String, timelineUs: Long): ScoreEvent? =
+        timedEvents(project, scoreboardId).lastOrNull { it.timelineUs <= timelineUs }?.event
+
     /** The tennis score shown at [timelineUs]: every point recorded at or before it has been played. */
     fun tennisScoreAt(project: VideoProject, scoreboard: ScoreboardOverlay, timelineUs: Long): TennisScore {
         var score = TennisScore.start(scoreboard.config.tennis, scoreboard.config.firstServer)

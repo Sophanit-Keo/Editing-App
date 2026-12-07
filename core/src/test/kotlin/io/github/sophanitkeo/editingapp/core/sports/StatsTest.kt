@@ -162,4 +162,26 @@ class StatMathTest {
         // Every one-tap preset is a speed a clip can actually be set to.
         assertTrue(SlowMotion.SPEED_PRESETS.all { it in VideoEdits.MIN_SPEED..VideoEdits.MAX_SPEED })
     }
+
+    @Test
+    fun `stats show in text fields the way people type them, and read back`() {
+        val distance = StatField(StatType.DISTANCE, 10_000.0)
+        assertEquals("10", StatInput.text(distance, UnitSystem.METRIC))
+        assertEquals("6.21", StatInput.text(distance, UnitSystem.IMPERIAL))
+        assertEquals("45:12", StatInput.text(StatField(StatType.TIME, 2_712.0), UnitSystem.METRIC))
+        assertEquals("4:31", StatInput.text(StatField(StatType.PACE, 271.0), UnitSystem.METRIC))
+        assertEquals("33.84", StatInput.text(StatField(StatType.SPEED, 9.4), UnitSystem.METRIC))
+        assertEquals("2664", StatInput.text(StatField(StatType.ELEVATION_GAIN, 812.0), UnitSystem.IMPERIAL))
+        assertEquals("158", StatInput.text(StatField(StatType.HEART_RATE, 158.2), UnitSystem.METRIC))
+        assertEquals("", StatInput.text(StatField(StatType.POWER), UnitSystem.METRIC))
+        assertEquals("ACES 12", StatInput.text(StatField(StatType.CUSTOM, text = "ACES 12"), UnitSystem.METRIC))
+
+        assertEquals(10_000.0, StatInput.parse(StatType.DISTANCE, "10", UnitSystem.METRIC)!!, 1e-9)
+        assertEquals(2_712.0, StatInput.parse(StatType.TIME, "45:12", UnitSystem.METRIC)!!, 1e-9)
+        assertEquals(271.0, StatInput.parse(StatType.PACE, "4:31", UnitSystem.METRIC)!!, 1e-9)
+        assertEquals(812.0, StatInput.parse(StatType.ELEVATION_GAIN, "2664", UnitSystem.IMPERIAL)!!, 0.1)
+        assertEquals(null, StatInput.parse(StatType.HEART_RATE, "-3", UnitSystem.METRIC))
+        assertEquals(null, StatInput.parse(StatType.TIME, "soon", UnitSystem.METRIC))
+        assertEquals(null, StatInput.parse(StatType.CUSTOM, "text", UnitSystem.METRIC))
+    }
 }

@@ -182,6 +182,44 @@ object StatParser {
     }
 }
 
+/** Stats as people type them into a text field, and back. Text uses a period for decimals. */
+object StatInput {
+
+    /** [field]'s value as it would be typed: "10" for 10 km, "45:12" for a time, "4:31" for a pace; empty if unset. */
+    fun text(field: StatField, units: UnitSystem): String {
+        if (field.stat == StatType.CUSTOM) return field.text.orEmpty()
+        val value = field.value ?: return ""
+        val formatter = StatFormatter(units)
+        return when (field.stat) {
+            StatType.DISTANCE ->
+                plain(value / if (units == UnitSystem.METRIC) Units.METERS_PER_KM else Units.METERS_PER_MILE)
+            StatType.TIME -> DurationFormat.formatSeconds(value)
+            StatType.PACE -> formatter.pace(value).value
+            StatType.SPEED -> plain(value * if (units == UnitSystem.METRIC) Units.KMH_PER_MPS else Units.MPH_PER_MPS)
+            StatType.ELEVATION_GAIN -> plain(if (units == UnitSystem.METRIC) value else value * Units.FEET_PER_METER, 0)
+            StatType.HEART_RATE, StatType.POWER, StatType.CADENCE -> plain(value, 0)
+            StatType.CUSTOM -> error("handled above")
+        }
+    }
+
+    /** What was typed for [stat], in the stored base units, or null when it isn't a valid value. */
+    fun parse(stat: StatType, text: String, units: UnitSystem): Double? = when (stat) {
+        StatType.DISTANCE -> StatParser.parseDistanceMeters(text, units)
+        StatType.TIME -> StatParser.parseDuration(text)
+        StatType.PACE -> StatParser.parsePace(text, units)
+        StatType.SPEED -> StatParser.parseSpeedMetersPerSecond(text, units)
+        StatType.ELEVATION_GAIN -> StatParser.parseElevationMeters(text, units)?.takeIf { it >= 0 }
+        StatType.HEART_RATE, StatType.POWER, StatType.CADENCE -> StatParser.parseNumber(text)?.takeIf { it >= 0 }
+        StatType.CUSTOM -> null
+    }
+
+    /** Up to [digits] decimals, without trailing zeros. */
+    private fun plain(value: Double, digits: Int = 2): String {
+        val text = String.format(Locale.ROOT, "%.${digits}f", value)
+        return if (digits == 0) text else text.trimEnd('0').trimEnd('.')
+    }
+}
+
 object StatMath {
     /** Average pace in seconds per km, or null without a positive distance and time. */
     fun paceSecondsPerKm(distanceMeters: Double, durationSeconds: Double): Double? =

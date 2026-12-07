@@ -9,13 +9,27 @@ import androidx.media3.common.Player
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.Clip
+import io.github.sophanitkeo.editingapp.core.model.ClipTime
 import io.github.sophanitkeo.editingapp.core.model.ExportSettings
 import io.github.sophanitkeo.editingapp.core.model.FrameRateCap
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
 import io.github.sophanitkeo.editingapp.core.model.MediaKind
+import io.github.sophanitkeo.editingapp.core.model.OverlayItem
+import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
+import io.github.sophanitkeo.editingapp.core.model.ScoreEvent
+import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
+import io.github.sophanitkeo.editingapp.core.model.SportIcon
+import io.github.sophanitkeo.editingapp.core.model.StatsOverlay
+import io.github.sophanitkeo.editingapp.core.model.StickerOverlay
+import io.github.sophanitkeo.editingapp.core.model.TextOverlay
+import io.github.sophanitkeo.editingapp.core.model.Transform
+import io.github.sophanitkeo.editingapp.core.model.UnitSystem
+import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
+import io.github.sophanitkeo.editingapp.core.render.OverlayPlacement
 import io.github.sophanitkeo.editingapp.core.model.Resolution
 import io.github.sophanitkeo.editingapp.core.model.VideoCodec
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import io.github.sophanitkeo.editingapp.core.model.Player as Side
 import io.github.sophanitkeo.editingapp.core.store.ProjectStore
 import io.github.sophanitkeo.editingapp.data.ProbedMedia
 import io.github.sophanitkeo.editingapp.data.ProjectFactory
@@ -162,7 +176,11 @@ class VideoEditorViewModelTest {
         saveScope.cancel()
     }
 
-    private suspend fun TestScope.editor(saved: VideoProject? = project): VideoEditorViewModel {
+    private suspend fun TestScope.editor(
+        saved: VideoProject? = project,
+        placeNew: (VideoProject, OverlayItem) -> OverlayItem = { _, overlay -> overlay },
+        statsUnits: UnitSystem = UnitSystem.METRIC,
+    ): VideoEditorViewModel {
         if (saved != null) projects.save(saved)
         val factory = viewModelFactory {
             initializer {
@@ -182,6 +200,8 @@ class VideoEditorViewModelTest {
                     saveScope = saveScope,
                     exportQueue = exportQueue,
                     exportChoices = { choices },
+                    placeNew = placeNew,
+                    statsUnits = { statsUnits },
                     now = { 5_000L },
                 )
             }
@@ -194,6 +214,12 @@ class VideoEditorViewModelTest {
     private val VideoEditorViewModel.clips: List<Clip> get() = uiState.value.project!!.clips
 
     private fun VideoEditorViewModel.clip(id: String): Clip = clips.first { it.id == id }
+
+    private val VideoEditorViewModel.overlays: List<OverlayItem> get() = uiState.value.project!!.overlays
+
+    private val VideoEditorViewModel.scoreEvents: List<ScoreEvent> get() = uiState.value.project!!.scoreEvents
+
+    private fun OverlayItem.timing(): Pair<Long, Long> = startUs to endUs
 
     private fun VideoEditorViewModel.moveTo(timelineUs: Long) {
         startScrubbing()
@@ -701,5 +727,190 @@ class VideoEditorViewModelTest {
         assertEquals(ExportStatus.Running(), vm.exportState.value.status)
         advanceUntilIdle()
         assertEquals(listOf("p1"), exportQueue.started)
+    }
+
+    // ---- Overlays -------------------------------------------------------------------------------
+
+    @Test
+    fun `added text starts at the playhead, is placed first, and is selected`() = runTest(dispatcher) {
+        val placed = mutableListOf<String>()
+        val vm = editor(placeNew = { _, overlay ->
+            placed += overlay.id
+            overlay.withTransform(overlay.transform.copy(centerX = 0.3f))
+        })
+        vm.selectClip("a")
+        vm.moveTo(2_000_000)
+
+        vm.addText("  Final lap  ")
+
+        val text = vm.overlays.single() as TextOverlay
+        assertEquals("Final lap", text.text)
+        assertEquals(2_000_000L to 5_000_000L, text.timing())
+        // Placed before it was added, so it arrives where it fits in one undo step.
+        assertEquals(listOf(text.id), placed)
+        assertEquals(0.3f, text.transform.centerX)
+        assertEquals(text.id, vm.uiState.value.selectedOverlayId)
+        assertNull(vm.uiState.value.selectedClipId)
+
+        vm.undo()
+        assertTrue(vm.overlays.isEmpty())
+        assertNull(vm.uiState.value.selectedOverlayId)
+    }
+
+    @Test
+    fun `blank text adds nothing`() = runTest(dispatcher) {
+        val vm = editor()
+
+        vm.addText("   ")
+
+        assertTrue(vm.overlays.isEmpty())
+        assertFalse(vm.uiState.value.canUndo)
+    }
+
+    @Test
+    fun `scores, stats and clocks cover the video, and badges and stickers fit in after the playhead`() = runTest(dispatcher) {
+        val vm = editor(statsUnits = UnitSystem.IMPERIAL)
+
+        vm.addScoreboard()
+        vm.addStats()
+        advanceUntilIdle()
+        vm.addRaceClock()
+        vm.moveTo(15_000_000)
+        vm.addBadge(Badge.PB)
+        vm.addSticker(SportIcon.TROPHY)
+
+        val overlays = vm.overlays
+        assertTrue(overlays[0] is ScoreboardOverlay)
+        assertEquals(UnitSystem.IMPERIAL, (overlays[1] as StatsOverlay).units)
+        assertTrue(overlays[2] is RaceClockOverlay)
+        overlays.take(3).forEach { assertEquals(0L to 17_000_000L, it.timing()) }
+        // Three seconds don't fit after 15 s, so they end with the video instead.
+        assertEquals(Badge.PB, (overlays[3] as BadgeOverlay).badge)
+        assertEquals(SportIcon.TROPHY, (overlays[4] as StickerOverlay).icon)
+        overlays.drop(3).forEach { assertEquals(14_000_000L to 17_000_000L, it.timing()) }
+        assertEquals(overlays[4].id, vm.uiState.value.selectedOverlayId)
+    }
+
+    @Test
+    fun `selecting an overlay brings the playhead to it, unless its bar is being dragged`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.moveTo(2_000_000)
+        vm.addText("Go")
+        val id = vm.overlays.single().id
+
+        // A clip and an overlay are never selected together.
+        vm.selectClip("b")
+        assertNull(vm.uiState.value.selectedOverlayId)
+        vm.moveTo(12_000_000)
+        vm.selectOverlay(id)
+        assertNull(vm.uiState.value.selectedClipId)
+        assertEquals(2_000_000L, vm.playheadUs.value)
+        assertEquals(2_000_000L, preview.positionUs)
+
+        vm.selectOverlay(null)
+        vm.moveTo(12_000_000)
+        vm.selectOverlay(id, showAtPlayhead = false)
+        assertEquals(id, vm.uiState.value.selectedOverlayId)
+        assertEquals(12_000_000L, vm.playheadUs.value)
+    }
+
+    @Test
+    fun `moving an overlay with a finger is one undo step, and it stays on the canvas`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.addText("Go")
+        val id = vm.overlays.single().id
+
+        vm.transformOverlay(id, Transform(centerX = 0.6f))
+        vm.transformOverlay(id, Transform(centerX = 1.7f, centerY = 0.4f, scale = 9f, rotationDegrees = 270f))
+        // Mid-gesture, undo waits for the finger to lift.
+        assertFalse(vm.uiState.value.canUndo)
+        vm.finishContinuousEdit()
+
+        val expected = Transform(centerX = 1f, centerY = 0.4f, scale = OverlayPlacement.MAX_SCALE, rotationDegrees = -90f)
+        assertEquals(expected, vm.overlays.single().transform)
+        vm.undo()
+        assertEquals(Transform(), vm.overlays.single().transform)
+    }
+
+    @Test
+    fun `dragging an overlay's ends keeps it inside the video, one undo step per drag`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.moveTo(2_000_000)
+        vm.addText("Go")
+        val id = vm.overlays.single().id
+
+        vm.setOverlayTiming(id, 1_000_000, 5_000_000)
+        vm.setOverlayTiming(id, -3_000_000, 5_000_000)
+        vm.finishContinuousEdit()
+        assertEquals(0L to 5_000_000L, vm.overlays.single().timing())
+
+        vm.setOverlayTiming(id, 0, 30_000_000)
+        vm.finishContinuousEdit()
+        assertEquals(0L to 17_000_000L, vm.overlays.single().timing())
+
+        vm.undo()
+        assertEquals(0L to 5_000_000L, vm.overlays.single().timing())
+        vm.undo()
+        assertEquals(2_000_000L to 5_000_000L, vm.overlays.single().timing())
+    }
+
+    @Test
+    fun `deleting the selected overlay lets go of it, and undo brings it back`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.addBadge(Badge.FINISH)
+        val badge = vm.overlays.single()
+
+        vm.deleteSelectedOverlay()
+
+        assertTrue(vm.overlays.isEmpty())
+        assertNull(vm.uiState.value.selectedOverlayId)
+        vm.undo()
+        assertEquals(listOf(badge), vm.overlays)
+    }
+
+    @Test
+    fun `points are scored on the footage at the playhead and taken back latest first`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.addScoreboard()
+        val board = vm.overlays.single()
+
+        vm.moveTo(3_000_000)
+        vm.scorePoint(Side.A)
+        vm.moveTo(11_000_000)
+        vm.scorePoint(Side.B)
+
+        assertEquals(
+            listOf(Side.A to ClipTime("a", 3_000_000), Side.B to ClipTime("b", 1_000_000)),
+            vm.scoreEvents.map { it.player to it.at },
+        )
+        assertTrue(vm.scoreEvents.all { it.scoreboardId == board.id })
+
+        // Undo point takes back the latest point at or before the playhead, not a later one.
+        vm.moveTo(5_000_000)
+        vm.undoPoint()
+        assertEquals(listOf(Side.B), vm.scoreEvents.map { it.player })
+
+        // Points need a scoreboard selected.
+        vm.selectOverlay(null)
+        vm.scorePoint(Side.A)
+        assertEquals(1, vm.scoreEvents.size)
+    }
+
+    @Test
+    fun `the race clock is set to read a time at the playhead, but not on a photo`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.addRaceClock()
+
+        vm.moveTo(2_000_000)
+        vm.setRaceClock(62_000_000)
+
+        val clock = (vm.overlays.single() as RaceClockOverlay).clock
+        // Clip a's footage starts 60 s into the race.
+        assertEquals(mapOf("content://media/a" to 60_000_000L), clock.anchorsUs)
+
+        vm.moveTo(15_000_000)
+        vm.setRaceClock(90_000_000)
+        assertEquals(EditorMessage.ClockNotPossible, vm.messageFlow.first())
+        assertEquals(clock, (vm.overlays.single() as RaceClockOverlay).clock)
     }
 }

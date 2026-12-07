@@ -96,4 +96,12 @@ class ScoreTimelineTest {
         assertEquals(mapOf(Player.A to 3, Player.B to 1), ScoreTimeline.pointsAt(p, "pb", 5 * SEC))
         assertEquals(mapOf(Player.A to 0, Player.B to 1), ScoreTimeline.pointsAt(p, "pb", 7 * SEC))
     }
+
+    @Test
+    fun `the latest point counted is the last one at or before the playhead`() {
+        val p = base.point(2 * SEC, Player.A, "e1").point(5 * SEC, Player.B, "e2")
+        assertEquals(null, ScoreTimeline.lastEventAt(p, "sb", 2 * SEC - 1))
+        assertEquals("e1", ScoreTimeline.lastEventAt(p, "sb", 2 * SEC)?.id)
+        assertEquals("e2", ScoreTimeline.lastEventAt(p, "sb", 20 * SEC)?.id)
+    }
 }

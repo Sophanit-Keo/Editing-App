@@ -1,0 +1,201 @@
+package io.github.sophanitkeo.editingapp.feature.videoeditor.overlay
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateRotation
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.dp
+import io.github.sophanitkeo.editingapp.core.model.OverlayItem
+import io.github.sophanitkeo.editingapp.core.model.Transform
+import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import io.github.sophanitkeo.editingapp.core.render.OverlayPlacement
+import io.github.sophanitkeo.editingapp.core.render.OverlayTimeline
+import io.github.sophanitkeo.editingapp.core.timeline.durationUs
+import io.github.sophanitkeo.editingapp.render.OverlayRenderer
+import io.github.sophanitkeo.editingapp.render.OverlayTarget
+
+/** Which middle lines an overlay being dragged has snapped to. */
+private data class Guides(val vertical: Boolean = false, val horizontal: Boolean = false)
+
+/**
+ * The overlays over the preview, drawn by the same renderer as the export, at the playhead.
+ *
+ * - Tap an overlay to select it; tap elsewhere to deselect.
+ * - Drag an overlay to move it; it snaps to the middle lines.
+ * - Pinch and turn with two fingers to scale and turn the selected overlay; turns snap to quarter turns.
+ *
+ * [playheadUs] is read while drawing, so playback redraws the overlays without recomposing.
+ */
+@Composable
+fun OverlayLayer(
+    project: VideoProject,
+    playheadUs: () -> Long,
+    selectedOverlayId: String?,
+    renderer: OverlayRenderer,
+    enabled: Boolean,
+    onSelect: (String?) -> Unit,
+    onTransform: (overlayId: String, transform: Transform) -> Unit,
+    onTransformEnd: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val timeline = remember(project) { OverlayTimeline(project) }
+    var guides by remember { mutableStateOf(Guides()) }
+    val haptics = LocalHapticFeedback.current
+    val frameColor = MaterialTheme.colorScheme.primary
+    val latest by rememberUpdatedState(
+        LayerState(project, timeline, playheadUs, selectedOverlayId, onSelect, onTransform, onTransformEnd),
+    )
+
+    Canvas(
+        modifier
+            .fillMaxSize()
+            .pointerInput(enabled, renderer) {
+                if (!enabled) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val state = latest
+                    val target = OverlayTarget(size.width, size.height, placeholders = true)
+                    if (target.width <= 0 || target.height <= 0) return@awaitEachGesture
+                    val time = shownTimeUs(state.playheadUs(), state.project.durationUs)
+                    val scene = state.timeline.sceneAt(time)
+                    val slop = 12.dp.toPx()
+                    val hit = scene.items.asReversed().firstOrNull {
+                        renderer.hitTest(it, scene.sport, target, down.position.x, down.position.y, slop)
+                    }?.overlay
+                    val selected = scene.items.firstOrNull { it.overlay.id == state.selectedOverlayId }?.overlay
+                    var moving: OverlayItem? = hit
+                    var start: Transform? = hit?.transform
+                    var rotation = hit?.transform?.rotationDegrees ?: 0f
+                    var dragging = false
+                    var travelled = Offset.Zero
+                    val snapX = 8.dp.toPx() / target.width
+                    val snapY = 8.dp.toPx() / target.height
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) break
+                        if (pressed.size > 1 && moving == null && selected != null) {
+                            // Two fingers anywhere work on the selected overlay, even a small one.
+                            moving = selected
+                            start = selected.transform
+                            rotation = selected.transform.rotationDegrees
+                        }
+                        val current = moving ?: continue
+                        travelled += event.calculatePan()
+                        if (!dragging && (pressed.size > 1 || travelled.getDistance() > viewConfiguration.touchSlop)) {
+                            dragging = true
+                            if (current.id != state.selectedOverlayId) state.onSelect(current.id)
+                        }
+                        if (!dragging) continue
+                        val base = start ?: current.transform
+                        val pan = event.calculatePan()
+                        rotation += event.calculateRotation()
+                        val rawX = base.centerX + pan.x / target.width
+                        val rawY = base.centerY + pan.y / target.height
+                        val next = OverlayPlacement.clamp(
+                            base.copy(
+                                centerX = rawX,
+                                centerY = rawY,
+                                scale = base.scale * event.calculateZoom(),
+                                rotationDegrees = rotation,
+                            ),
+                        )
+                        // The finger moves the raw position; what's shown snaps to the middle lines.
+                        start = next
+                        val snapped = next.copy(
+                            centerX = OverlayPlacement.snapToMiddle(next.centerX, snapX),
+                            centerY = OverlayPlacement.snapToMiddle(next.centerY, snapY),
+                            rotationDegrees = OverlayPlacement.snapRotation(next.rotationDegrees),
+                        )
+                        val nowGuides = Guides(vertical = snapped.centerX == 0.5f, horizontal = snapped.centerY == 0.5f)
+                        if (nowGuides != guides && (nowGuides.vertical || nowGuides.horizontal)) {
+                            haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        }
+                        guides = nowGuides
+                        state.onTransform(current.id, snapped)
+                        event.changes.forEach { if (it.positionChange() != Offset.Zero) it.consume() }
+                    }
+                    guides = Guides()
+                    when {
+                        dragging -> latest.onTransformEnd()
+                        hit != null -> state.onSelect(hit.id)
+                        state.selectedOverlayId != null -> state.onSelect(null)
+                    }
+                }
+            },
+    ) {
+        val target = OverlayTarget(size.width.toInt(), size.height.toInt(), placeholders = true)
+        if (target.width <= 0 || target.height <= 0) return@Canvas
+        val time = shownTimeUs(playheadUs(), project.durationUs)
+        val scene = timeline.sceneAt(time)
+        drawIntoCanvas { renderer.draw(it.nativeCanvas, scene, target) }
+        val selected = scene.items.firstOrNull { it.overlay.id == selectedOverlayId } ?: return@Canvas
+        renderer.corners(selected, scene.sport, target)?.let { drawSelection(it, frameColor) }
+        drawGuides(guides, frameColor)
+    }
+}
+
+private class LayerState(
+    val project: VideoProject,
+    val timeline: OverlayTimeline,
+    val playheadUs: () -> Long,
+    val selectedOverlayId: String?,
+    val onSelect: (String?) -> Unit,
+    val onTransform: (String, Transform) -> Unit,
+    val onTransformEnd: () -> Unit,
+)
+
+/** The moment to show: at the very end, the last frame's overlays stay rather than vanishing. */
+private fun shownTimeUs(playheadUs: Long, durationUs: Long): Long =
+    if (durationUs > 0) playheadUs.coerceIn(0, durationUs - 1) else 0
+
+private fun DrawScope.drawSelection(corners: FloatArray, color: Color) {
+    val path = Path().apply {
+        moveTo(corners[0], corners[1])
+        lineTo(corners[2], corners[3])
+        lineTo(corners[4], corners[5])
+        lineTo(corners[6], corners[7])
+        close()
+    }
+    drawPath(path, Color.Black.copy(alpha = 0.35f), style = Stroke(3.dp.toPx()))
+    drawPath(path, color, style = Stroke(1.5.dp.toPx()))
+    for (i in 0 until 4) {
+        val center = Offset(corners[2 * i], corners[2 * i + 1])
+        drawCircle(Color.Black.copy(alpha = 0.35f), radius = 5.dp.toPx(), center = center)
+        drawCircle(color, radius = 4.dp.toPx(), center = center)
+    }
+}
+
+private fun DrawScope.drawGuides(guides: Guides, color: Color) {
+    val dash = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))
+    val width = 1.dp.toPx()
+    if (guides.vertical) {
+        drawLine(color, Offset(size.width / 2, 0f), Offset(size.width / 2, size.height), width, pathEffect = dash)
+    }
+    if (guides.horizontal) {
+        drawLine(color, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), width, pathEffect = dash)
+    }
+}

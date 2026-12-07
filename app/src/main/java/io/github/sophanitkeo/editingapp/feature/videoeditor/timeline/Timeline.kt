@@ -3,6 +3,7 @@ package io.github.sophanitkeo.editingapp.feature.videoeditor.timeline
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.DecayAnimationSpec
 import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.Canvas
@@ -43,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -89,12 +91,24 @@ import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
-/** Height of the whole timeline: ruler on top, clip strip below. */
+/** Height of the timeline without overlays: ruler on top, clip strip below. */
 val TimelineHeight: Dp = 100.dp
 
 private val RulerHeight = 24.dp
 private val TrackTop = 30.dp
 private val TrackHeight = 60.dp
+private val LanesTop = TrackTop + TrackHeight + 6.dp
+private val LanePitch = 20.dp
+private val LaneGap = 3.dp
+private val LanesBottomPadding = 6.dp
+
+/** Beyond four lanes, lanes get thinner rather than the timeline taller. */
+private val LanesMaxHeight = LanePitch * 4
+private val BarHandleWidth = 12.dp
+private val MinBarTouchWidth = 24.dp
+
+/** How close to the playhead a dragged overlay end snaps to it. */
+private val SnapDistance = 8.dp
 private val ClipGap = 1.dp
 private val HandleWidth = 14.dp
 private val HandleSlop = 12.dp
@@ -113,12 +127,14 @@ private const val MIN_DP_PER_SECOND = 2f
 private const val MAX_DP_PER_SECOND = 800f
 
 /**
- * The editor's timeline: a strip of clip thumbnails under a fixed playhead in the middle.
+ * The editor's timeline: a strip of clip thumbnails under a fixed playhead in the middle, and below it a lane or
+ * more of overlay bars.
  *
  * - Drag to scrub (with fling), pinch to zoom, tap the ruler to jump there.
- * - Tap a clip to select it; tap empty space to deselect.
- * - Drag the handles of the selected clip to trim it.
- * - Long-press a clip, then drag, to move it.
+ * - Tap a clip or an overlay to select it; tap empty space to deselect.
+ * - Drag the handles of the selected clip to trim it, or of the selected overlay to change when it shows. Overlay
+ *   ends snap to the playhead.
+ * - Long-press a clip, then drag, to move it; long-press an overlay, then drag, to move it in time.
  *
  * [playheadUs] is read while drawing and placing, so playback moves the strip without recomposing it.
  */
@@ -136,16 +152,27 @@ fun Timeline(
     onTrimEnd: () -> Unit,
     onMoveClip: (fromIndex: Int, toIndex: Int) -> Unit,
     modifier: Modifier = Modifier,
+    overlayBars: List<OverlayBar> = emptyList(),
+    selectedOverlayId: String? = null,
+    overlayActions: OverlayBarActions = OverlayBarActions(),
 ) {
     val density = LocalDensity.current
     var dpPerSecond by rememberSaveable { mutableFloatStateOf(DEFAULT_DP_PER_SECOND) }
     var reorder by remember { mutableStateOf<ReorderLayout?>(null) }
     val description = stringResource(R.string.timeline_description)
+    val laneCount = remember(overlayBars) { overlayBars.maxOfOrNull { it.lane + 1 } ?: 0 }
+    val height by animateDpAsState(timelineHeight(laneCount), label = "timeline height")
+    val lanes = remember(laneCount, density) {
+        with(density) {
+            val pitch = lanePitch(laneCount)
+            LaneLayout(laneCount, LanesTop.toPx(), pitch.toPx(), (pitch - LaneGap).toPx())
+        }
+    }
 
     BoxWithConstraints(
         modifier
             .fillMaxWidth()
-            .height(TimelineHeight)
+            .height(height)
             .clipToBounds()
             .semantics { contentDescription = description },
     ) {
@@ -166,6 +193,10 @@ fun Timeline(
             onMoveClip = onMoveClip,
             onZoom = { factor -> dpPerSecond = (dpPerSecond * factor).coerceIn(MIN_DP_PER_SECOND, MAX_DP_PER_SECOND) },
             onReorder = { reorder = it },
+            bars = overlayBars,
+            lanes = lanes,
+            selectedOverlayId = selectedOverlayId,
+            overlayActions = overlayActions,
         )
 
         Box(
@@ -180,6 +211,7 @@ fun Timeline(
             if (reorderNow == null) {
                 ThumbnailStrip(geometry, playheadUs)
                 TimelineForeground(geometry, playheadUs, selectedClipId)
+                if (lanes.count > 0) OverlayLanes(geometry, overlayBars, lanes, playheadUs, selectedOverlayId)
             } else {
                 ReorderStrip(clips, reorderNow)
             }
@@ -187,6 +219,24 @@ fun Timeline(
         }
     }
 }
+
+/** What the overlay bars on the timeline can ask for. Defaults do nothing. */
+class OverlayBarActions(
+    /** A tap on a bar, or on empty lane space (null). */
+    val onSelect: (String?) -> Unit = {},
+    /** A long press on a bar, before dragging it in time: selects it where it is. */
+    val onGrab: (String) -> Unit = {},
+    /** A dragged bar or handle: when the overlay should now show. Continuous, until [onTimingEnd]. */
+    val onTiming: (overlayId: String, startUs: Long, endUs: Long) -> Unit = { _, _, _ -> },
+    val onTimingEnd: () -> Unit = {},
+)
+
+/** How far apart lanes are: their full pitch, unless that many lanes would make the timeline too tall. */
+private fun lanePitch(count: Int): Dp = if (count <= 0) LanePitch else minOf(LanePitch, LanesMaxHeight / count)
+
+/** Height of the timeline with [laneCount] overlay lanes. */
+fun timelineHeight(laneCount: Int): Dp =
+    if (laneCount <= 0) TimelineHeight else LanesTop + lanePitch(laneCount) * laneCount + LanesBottomPadding
 
 // ---- Drawing --------------------------------------------------------------------------------------
 
@@ -342,6 +392,89 @@ private fun TimelineForeground(geometry: TimelineGeometry, playheadUs: () -> Lon
     }
 }
 
+/** The overlay bars: faint lanes along the video, a bar per overlay, and the selected one's frame and handles. */
+@Composable
+private fun OverlayLanes(
+    geometry: TimelineGeometry,
+    bars: List<OverlayBar>,
+    lanes: LaneLayout,
+    playheadUs: () -> Long,
+    selectedOverlayId: String?,
+) {
+    val textMeasurer = rememberTextMeasurer()
+    val laneColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    val accent = MaterialTheme.colorScheme.primary
+    val onAccent = MaterialTheme.colorScheme.onPrimary
+    val labelStyle = TextStyle(color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+    // Labels are measured once, not on every frame of playback.
+    val labels = remember(bars, labelStyle, textMeasurer) {
+        bars.associate { it.id to textMeasurer.measure(it.label, labelStyle, maxLines = 1, softWrap = false) }
+    }
+    Canvas(Modifier.fillMaxSize()) {
+        val playhead = playheadUs()
+        val barHeight = lanes.barHeightPx
+        val radius = CornerRadius(3.dp.toPx())
+        val videoLeft = geometry.xOf(0, playhead).coerceAtLeast(0f)
+        val videoRight = geometry.xOf(geometry.totalUs, playhead).coerceAtMost(size.width)
+        if (videoRight > videoLeft) {
+            for (lane in 0 until lanes.count) {
+                drawRoundRect(laneColor, Offset(videoLeft, lanes.top(lane)), Size(videoRight - videoLeft, barHeight), radius)
+            }
+        }
+        val pad = 4.dp.toPx()
+        val shown = bars.filter { bar ->
+            bar.lane < lanes.count &&
+                geometry.xOf(bar.endUs, playhead) >= 0 &&
+                geometry.xOf(bar.startUs, playhead) <= size.width
+        }
+        shown.forEach { bar ->
+            val left = geometry.xOf(bar.startUs, playhead)
+            val right = geometry.xOf(bar.endUs, playhead)
+            val top = lanes.top(bar.lane)
+            val selected = bar.id == selectedOverlayId
+            val width = (right - left).coerceAtLeast(2.dp.toPx())
+            drawRoundRect(bar.color.copy(alpha = if (selected) 0.75f else 0.5f), Offset(left, top), Size(width, barHeight), radius)
+            drawRoundRect(bar.color, Offset(left, top), Size(width, barHeight), radius, style = Stroke(1.dp.toPx()))
+            val label = labels[bar.id]
+            if (label != null && label.size.height <= barHeight) {
+                // The label stays in view while the bar's start scrolls off to the left.
+                val visibleLeft = maxOf(left, 0f)
+                clipRect(visibleLeft, top, minOf(right, size.width), top + barHeight) {
+                    drawText(label, topLeft = Offset(visibleLeft + pad, top + (barHeight - label.size.height) / 2))
+                }
+            }
+        }
+        shown.firstOrNull { it.id == selectedOverlayId }?.let { selected ->
+            val left = geometry.xOf(selected.startUs, playhead)
+            val right = geometry.xOf(selected.endUs, playhead)
+            val top = lanes.top(selected.lane)
+            val stroke = 2.dp.toPx()
+            drawRect(accent, Offset(left, top + stroke / 2), Size(right - left, barHeight - stroke), style = Stroke(stroke))
+            val handle = BarHandleWidth.toPx()
+            drawRoundRect(accent, Offset(left - handle, top), Size(handle, barHeight), radius)
+            drawRoundRect(accent, Offset(right, top), Size(handle, barHeight), radius)
+            val grip = barHeight / 2
+            listOf(left - handle / 2, right + handle / 2).forEach { x ->
+                drawLine(onAccent, Offset(x, top + (barHeight - grip) / 2), Offset(x, top + (barHeight + grip) / 2), 1.5.dp.toPx())
+            }
+        }
+        // Points sit on the bottom edge of their bar, under its label and into the gap below, on top of everything:
+        // they're what scoring is about.
+        val markRadius = 2.25.dp.toPx()
+        // A dark ring fills the rest of the gap, so a point reads on any bar color without touching the next lane.
+        val ring = (lanes.pitchPx - barHeight - markRadius).coerceAtLeast(0.5.dp.toPx())
+        shown.forEach { bar ->
+            val bottom = lanes.top(bar.lane) + barHeight
+            bar.marks.forEach { mark ->
+                val x = geometry.xOf(mark.timelineUs, playhead)
+                if (x < -markRadius || x > size.width + markRadius) return@forEach
+                drawCircle(Color.Black.copy(alpha = 0.7f), radius = markRadius + ring, center = Offset(x, bottom))
+                drawCircle(mark.color, radius = markRadius, center = Offset(x, bottom))
+            }
+        }
+    }
+}
+
 private fun clipLabel(clip: Clip): String? {
     val parts = buildList {
         clip.badge?.let { add(badgeLabel(it)) }
@@ -425,6 +558,9 @@ private fun ReorderStrip(clips: List<Clip>, layout: ReorderLayout) {
 
 private enum class GestureKind { TAP, LONG_PRESS, DRAG }
 
+/** The parts of the timeline, top to bottom. */
+private enum class Region { RULER, CLIPS, LANES }
+
 @Composable
 private fun rememberTimelineGestures(
     geometry: TimelineGeometry,
@@ -439,6 +575,10 @@ private fun rememberTimelineGestures(
     onMoveClip: (fromIndex: Int, toIndex: Int) -> Unit,
     onZoom: (Float) -> Unit,
     onReorder: (ReorderLayout?) -> Unit,
+    bars: List<OverlayBar>,
+    lanes: LaneLayout,
+    selectedOverlayId: String?,
+    overlayActions: OverlayBarActions,
 ): TimelineGestures {
     val scope = rememberCoroutineScope()
     val decay = rememberSplineBasedDecay<Float>()
@@ -458,6 +598,11 @@ private fun rememberTimelineGestures(
         onZoom = onZoom,
         onReorder = onReorder,
         onLongPress = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
+        bars = bars,
+        lanes = lanes,
+        selectedOverlayId = selectedOverlayId,
+        overlay = overlayActions,
+        onSnap = { haptics.performHapticFeedback(HapticFeedbackType.SegmentTick) },
     )
     val latest by rememberUpdatedState(state)
     return remember(scope, decay, density) {
@@ -480,11 +625,16 @@ private class TimelineGestureState(
     val onZoom: (Float) -> Unit,
     val onReorder: (ReorderLayout?) -> Unit,
     val onLongPress: () -> Unit,
+    val bars: List<OverlayBar>,
+    val lanes: LaneLayout,
+    val selectedOverlayId: String?,
+    val overlay: OverlayBarActions,
+    val onSnap: () -> Unit,
 )
 
 /**
- * One gesture handler for the whole timeline, so a touch is exactly one of: trim, tap, reorder or scrub/zoom.
- * Positions are measured in the timeline's own coordinates, which don't move while the strip does.
+ * One gesture handler for the whole timeline, so a touch is exactly one of: trim, tap, reorder, move an overlay or
+ * scrub/zoom. Positions are measured in the timeline's own coordinates, which don't move while the strip does.
  */
 private class TimelineGestures(
     private val scope: CoroutineScope,
@@ -505,38 +655,72 @@ private class TimelineGestures(
         val state = current()
         val geometry = state.geometry
         val playhead = state.playheadUs()
-        val inTrack = down.position.y >= TrackTop.px() - HandleSlop.px()
+        val (x, y) = down.position
+        val region = when {
+            state.lanes.laneAt(y) != null -> Region.LANES
+            y >= TrackTop.px() - HandleSlop.px() -> Region.CLIPS
+            else -> Region.RULER
+        }
+        // The selected clip's or overlay's handles come first: they reach a little past it.
         val selectedIndex = geometry.clips.indexOfFirst { it.id == state.selectedClipId }.takeIf { it >= 0 }
-        val edge = if (inTrack) {
-            geometry.handleAt(down.position.x, playhead, selectedIndex, HandleWidth.px(), HandleSlop.px())
+        val clipEdge = if (region == Region.CLIPS) {
+            geometry.handleAt(x, playhead, selectedIndex, HandleWidth.px(), HandleSlop.px())
         } else {
             null
         }
-        if (edge != null && selectedIndex != null) {
+        if (clipEdge != null && selectedIndex != null) {
             endScrub()
-            trim(down, geometry.clips[selectedIndex], edge, geometry.pxPerUs)
+            trim(down, geometry.clips[selectedIndex], clipEdge, geometry.pxPerUs)
             return@awaitEachGesture
+        }
+        val selectedBar = state.bars.firstOrNull { it.id == state.selectedOverlayId }
+        if (selectedBar != null) {
+            val barEdge = state.lanes.handleAt(selectedBar, geometry, x, y, playhead, BarHandleWidth.px(), HandleSlop.px())
+            if (barEdge != null) {
+                endScrub()
+                retimeBar(down, selectedBar, barEdge, geometry, playhead)
+                return@awaitEachGesture
+            }
+        }
+        val bar = if (region == Region.LANES) {
+            state.lanes.barAt(state.bars, geometry, x, y, playhead, MinBarTouchWidth.px())
+        } else {
+            null
         }
         when (awaitGestureKind(down)) {
             GestureKind.TAP -> {
                 endScrub()
-                if (inTrack) {
-                    val index = geometry.clipIndexAt(down.position.x, playhead)
-                    state.onSelectClip(index?.let { geometry.clips[it].id })
-                } else {
-                    // A tap on the ruler jumps there.
-                    state.onScrubStart()
-                    state.onScrub(geometry.timeAt(down.position.x, playhead).coerceIn(0, geometry.totalUs))
-                    state.onScrubEnd()
+                when (region) {
+                    Region.CLIPS -> {
+                        val index = geometry.clipIndexAt(x, playhead)
+                        state.onSelectClip(index?.let { geometry.clips[it].id })
+                    }
+                    Region.LANES -> if (bar != null) {
+                        state.overlay.onSelect(bar.id)
+                    } else {
+                        state.overlay.onSelect(null)
+                        state.onSelectClip(null)
+                    }
+                    Region.RULER -> {
+                        // A tap on the ruler jumps there.
+                        state.onScrubStart()
+                        state.onScrub(geometry.timeAt(x, playhead).coerceIn(0, geometry.totalUs))
+                        state.onScrubEnd()
+                    }
                 }
             }
             GestureKind.LONG_PRESS -> {
-                val index = if (inTrack) geometry.clipIndexAt(down.position.x, playhead) else null
-                if (index != null && geometry.clips.size > 1) {
-                    endScrub()
-                    reorder(down, index, geometry)
-                } else {
-                    scrubAndZoom(down)
+                val index = if (region == Region.CLIPS) geometry.clipIndexAt(x, playhead) else null
+                when {
+                    index != null && geometry.clips.size > 1 -> {
+                        endScrub()
+                        reorder(down, index, geometry)
+                    }
+                    bar != null -> {
+                        endScrub()
+                        moveBar(down, bar, geometry, playhead)
+                    }
+                    else -> scrubAndZoom(down)
                 }
             }
             GestureKind.DRAG -> scrubAndZoom(down)
@@ -581,6 +765,75 @@ private class TimelineGestures(
             change.consume()
         }
         current().onTrimEnd()
+    }
+
+    /** Drags one end of the selected overlay's bar. The end snaps to the playhead. */
+    private suspend fun AwaitPointerEventScope.retimeBar(
+        down: PointerInputChange,
+        bar: OverlayBar,
+        edge: TrimEdge,
+        geometry: TimelineGeometry,
+        playheadUs: Long,
+    ) {
+        down.consume()
+        val snapUs = (SnapDistance.px() / geometry.pxPerUs).roundToLong()
+        var snapped = false
+        var last: Pair<Long, Long>? = null
+        while (true) {
+            val event = awaitPointerEvent()
+            val change = event.changes.firstOrNull { it.id == down.id }
+            if (change == null || !change.pressed) break
+            val deltaUs = ((change.position.x - down.position.x) / geometry.pxPerUs).roundToLong()
+            val moved = (if (edge == TrimEdge.START) bar.startUs else bar.endUs) + deltaUs
+            val snapNow = abs(moved - playheadUs) <= snapUs
+            if (snapNow && !snapped) current().onSnap()
+            snapped = snapNow
+            val end = if (snapNow) playheadUs else moved
+            val timing = if (edge == TrimEdge.START) end to bar.endUs else bar.startUs to end
+            if (timing != last) {
+                last = timing
+                current().overlay.onTiming(bar.id, timing.first, timing.second)
+            }
+            change.consume()
+        }
+        current().overlay.onTimingEnd()
+    }
+
+    /** Moves an overlay's bar in time, keeping its length. Either end snaps to the playhead. */
+    private suspend fun AwaitPointerEventScope.moveBar(
+        down: PointerInputChange,
+        bar: OverlayBar,
+        geometry: TimelineGeometry,
+        playheadUs: Long,
+    ) {
+        current().onLongPress()
+        current().overlay.onGrab(bar.id)
+        val length = bar.endUs - bar.startUs
+        val latestStart = (geometry.totalUs - length).coerceAtLeast(0)
+        val snapUs = (SnapDistance.px() / geometry.pxPerUs).roundToLong()
+        var snapped = false
+        var last = bar.startUs
+        while (true) {
+            val event = awaitPointerEvent()
+            val change = event.changes.firstOrNull { it.id == down.id }
+            if (change == null || !change.pressed) break
+            val deltaUs = ((change.position.x - down.position.x) / geometry.pxPerUs).roundToLong()
+            val moved = bar.startUs + deltaUs
+            val start = when {
+                abs(moved - playheadUs) <= snapUs -> playheadUs
+                abs(moved + length - playheadUs) <= snapUs -> playheadUs - length
+                else -> moved
+            }.coerceIn(0, latestStart)
+            val snapNow = start == playheadUs || start + length == playheadUs
+            if (snapNow && !snapped) current().onSnap()
+            snapped = snapNow
+            if (start != last) {
+                last = start
+                current().overlay.onTiming(bar.id, start, start + length)
+            }
+            change.consume()
+        }
+        current().overlay.onTimingEnd()
     }
 
     private suspend fun AwaitPointerEventScope.reorder(down: PointerInputChange, index: Int, geometry: TimelineGeometry) {

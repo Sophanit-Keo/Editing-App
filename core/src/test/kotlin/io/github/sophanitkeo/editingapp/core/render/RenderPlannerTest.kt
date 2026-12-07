@@ -6,6 +6,7 @@ import io.github.sophanitkeo.editingapp.core.look.LookMatrix
 import io.github.sophanitkeo.editingapp.core.model.AspectRatio
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.CanvasSpec
+import io.github.sophanitkeo.editingapp.core.model.ClipTime
 import io.github.sophanitkeo.editingapp.core.model.ExportSettings
 import io.github.sophanitkeo.editingapp.core.model.FilterId
 import io.github.sophanitkeo.editingapp.core.model.FitMode
@@ -15,11 +16,15 @@ import io.github.sophanitkeo.editingapp.core.model.MediaInfo
 import io.github.sophanitkeo.editingapp.core.model.MediaKind
 import io.github.sophanitkeo.editingapp.core.model.MusicTrack
 import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
+import io.github.sophanitkeo.editingapp.core.model.Player
 import io.github.sophanitkeo.editingapp.core.model.Quality
 import io.github.sophanitkeo.editingapp.core.model.RectF
 import io.github.sophanitkeo.editingapp.core.model.Resolution
 import io.github.sophanitkeo.editingapp.core.model.Rgba
+import io.github.sophanitkeo.editingapp.core.model.ScoreEvent
+import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
 import io.github.sophanitkeo.editingapp.core.model.Size
+import io.github.sophanitkeo.editingapp.core.model.TextOverlay
 import io.github.sophanitkeo.editingapp.core.model.VideoCodec
 import io.github.sophanitkeo.editingapp.core.project
 import io.github.sophanitkeo.editingapp.core.timeline.VideoEdits
@@ -99,6 +104,19 @@ class RenderPlannerTest {
 
         val filled = fitted.copy(canvas = CanvasSpec(fit = FitMode.FILL))
         assertTrue(RenderPlanner.plan(filled).segments.all { it.contentRect == NormalizedRect.FULL })
+    }
+
+    @Test
+    fun `overlays are not part of the plan, so editing them never reloads the player`() {
+        val withOverlays = p.copy(
+            overlays = listOf(
+                TextOverlay("t", 0, 2 * SEC, text = "GO"),
+                ScoreboardOverlay("s", 0, 5 * SEC),
+            ),
+            scoreEvents = listOf(ScoreEvent("e", "s", ClipTime(p.clips.first().id, SEC), Player.A)),
+        )
+
+        assertEquals(RenderPlanner.plan(p), RenderPlanner.plan(withOverlays))
     }
 
     @Test

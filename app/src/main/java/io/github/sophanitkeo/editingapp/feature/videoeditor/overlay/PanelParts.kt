@@ -1,0 +1,218 @@
+package io.github.sophanitkeo.editingapp.feature.videoeditor.overlay
+
+import androidx.annotation.StringRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import io.github.sophanitkeo.editingapp.R
+import io.github.sophanitkeo.editingapp.core.model.Rgba
+import io.github.sophanitkeo.editingapp.ui.theme.toColor
+
+/** Colors offered for overlays, with their names for screen readers. */
+object OverlayPalette {
+    val RED: Rgba = Rgba.rgb(0xE5, 0x39, 0x35)
+    val YELLOW: Rgba = Rgba.rgb(0xFF, 0xD6, 0x00)
+    val GREEN: Rgba = Rgba.rgb(0x00, 0xC8, 0x53)
+    val PURPLE: Rgba = Rgba.rgb(0x8E, 0x5C, 0xFF)
+    val PINK: Rgba = Rgba.rgb(0xFF, 0x40, 0x81)
+
+    val colors: List<Pair<Rgba, Int>> = listOf(
+        Rgba.WHITE to R.string.color_white,
+        Rgba.BLACK to R.string.color_black,
+        Rgba.VOLT to R.string.color_volt,
+        Rgba.SIGNAL_ORANGE to R.string.color_orange,
+        Rgba.COURT_BLUE to R.string.color_blue,
+        RED to R.string.color_red,
+        YELLOW to R.string.color_yellow,
+        GREEN to R.string.color_green,
+        PURPLE to R.string.color_purple,
+        PINK to R.string.color_pink,
+    )
+}
+
+/**
+ * The frame of every overlay panel: tabs, Delete and Done on top, the chosen tab's tools below. The tools sit in
+ * one row that scrolls sideways, so the panel stays short and the preview stays big.
+ */
+@Composable
+internal fun OverlayPanelFrame(
+    @StringRes tabs: List<Int>,
+    tab: Int,
+    onTab: (Int) -> Unit,
+    onDelete: () -> Unit,
+    onDone: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Column(modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+                tabs.forEachIndexed { index, label -> PanelTab(stringResource(label), index == tab) { onTab(index) } }
+            }
+            IconButton(onClick = onDelete) {
+                Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_delete_overlay))
+            }
+            IconButton(onClick = onDone) {
+                Icon(Icons.Filled.Check, contentDescription = stringResource(R.string.action_done))
+            }
+        }
+        Box(Modifier.fillMaxWidth().heightIn(min = 64.dp), contentAlignment = Alignment.CenterStart) { content() }
+    }
+}
+
+@Composable
+private fun PanelTab(label: String, selected: Boolean, onClick: () -> Unit) {
+    val color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    Column(
+        Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(label, style = MaterialTheme.typography.titleSmall, color = color)
+        Spacer(Modifier.height(4.dp))
+        Box(
+            Modifier
+                .width(20.dp)
+                .height(2.dp)
+                .background(if (selected) color else Color.Transparent, RoundedCornerShape(1.dp)),
+        )
+    }
+}
+
+/** A row of tools that scrolls sideways. */
+@Composable
+internal fun ToolRow(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content,
+    )
+}
+
+/** A choice among a few, or an on/off setting: filled with the accent when on. */
+@Composable
+internal fun ChoiceChip(selected: Boolean, label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label) },
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.primary,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+        ),
+        modifier = modifier,
+    )
+}
+
+@Composable
+internal fun ChoiceChip(selected: Boolean, @StringRes label: Int, onClick: () -> Unit) =
+    ChoiceChip(selected, stringResource(label), onClick)
+
+/** A short vertical line between groups of tools. */
+@Composable
+internal fun ToolDivider() {
+    VerticalDivider(Modifier.height(24.dp), color = MaterialTheme.colorScheme.outlineVariant)
+}
+
+/** A small label in front of a group of tools. */
+@Composable
+internal fun GroupLabel(@StringRes label: Int) {
+    Text(
+        stringResource(label),
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+/** Round color swatches; the chosen one has a ring and a check mark. */
+@Composable
+internal fun ColorSwatches(
+    selected: Rgba,
+    onPick: (Rgba) -> Unit,
+    colors: List<Pair<Rgba, Int>> = OverlayPalette.colors,
+) {
+    colors.forEach { (rgba, name) ->
+        val isSelected = rgba.argb or ALPHA == selected.argb or ALPHA
+        val color = rgba.toColor()
+        val ring = MaterialTheme.colorScheme.primary
+        val description = stringResource(name)
+        Box(
+            Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .selectable(selected = isSelected, role = Role.RadioButton, onClick = { onPick(rgba) })
+                .semantics { contentDescription = description }
+                .border(if (isSelected) 2.dp else 1.dp, if (isSelected) ring else Color.White.copy(alpha = 0.3f), CircleShape)
+                .padding(if (isSelected) 4.dp else 0.dp)
+                .background(color, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (isSelected) {
+                Icon(
+                    Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = if (rgba.isLightColor) Color.Black else Color.White,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+private const val ALPHA = 0xFF000000.toInt()
+
+/** Whether dark marks read better than light ones on this color. */
+internal val Rgba.isLightColor: Boolean get() = 0.2126f * red + 0.7152f * green + 0.0722f * blue > 150f
+
+/** A dot in a competitor's or a stat's color. */
+@Composable
+internal fun ColorDot(color: Rgba, modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .size(10.dp)
+            .background(color.toColor(), CircleShape)
+            .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape),
+    )
+}

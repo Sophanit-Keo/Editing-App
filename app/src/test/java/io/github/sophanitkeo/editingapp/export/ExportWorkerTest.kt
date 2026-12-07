@@ -50,6 +50,7 @@ class ExportWorkerTest {
     private val galleryUri = "content://media/external/video/media/7"
 
     private var renderedPlan: RenderPlan? = null
+    private var renderedProject: VideoProject? = null
     private var renderedFile: File? = null
     private val progress = mutableListOf<Float>()
     private val saved = mutableListOf<Pair<String, String>>()
@@ -74,7 +75,8 @@ class ExportWorkerTest {
         freeSpaceBytes: Long = Long.MAX_VALUE,
     ) = ExportDependencies(
         loadProject = { id -> project.takeIf { it.id == id } },
-        render = { plan, output, onProgress ->
+        render = { project, plan, output, onProgress ->
+            renderedProject = project
             render(plan, output) {
                 progress += it
                 onProgress(it)
@@ -117,6 +119,8 @@ class ExportWorkerTest {
         assertEquals(1080 to 1920, plan.width to plan.height)
         assertEquals(30, plan.maxFrameRate)
         assertEquals(10_000_000L, plan.durationUs)
+        // The project goes along too, for the overlays drawn over the clips.
+        assertEquals(project, renderedProject)
         assertEquals(listOf(0.5f, 1f), progress)
         // The working copy is gone once the gallery has the video.
         assertFalse(renderedFile!!.exists())

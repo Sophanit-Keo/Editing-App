@@ -19,8 +19,9 @@ An Android app for editing videos and photos, built for sports.
 | M3 Media foundation | **Built and unit-tested; the device tests haven't run yet** (see below). |
 | M4 Video editor basics | **Done; unit- and screenshot-tested.** Needs a try on a phone (see below). |
 | M5 Export end-to-end | **Done; unit- and screenshot-tested.** The first debug APK went out for a try on a phone. |
-| M6 Sports overlays | **Next.** |
-| M7–M9 | To do. |
+| M6 Sports overlays | **Done; unit- and screenshot-tested.** Needs a try on a phone, and the device tests (see below). |
+| M7 Look, canvas and music | **Next.** |
+| M8–M9 | To do. |
 
 ### What exists
 The plain-Kotlin core is its own Gradle module, `:core`, not packages inside `:app` as first sketched below. The
@@ -101,6 +102,25 @@ Export settings belong to the project but aren't edits: changing them doesn't ad
 change them back (`History.map`). While the sheet shows a running export, the preview frees its decoders (phones have
 only a few, and 4K footage needs several); hiding the sheet brings the preview back. The preview also prepares the
 player again after a playback error, as Media3 requires, so removing a broken clip makes it play again.
+
+Sports overlays, built in M6:
+
+| Part | What it does |
+|---|---|
+| `core.render.OverlayTimeline`, `OverlayScene` | What shows over the video at any moment: the visible overlays, bottom to top, each with what changes in it (the score of a scoreboard, the time of a race clock), and the clip's badge. Two moments with equal scenes look the same, which is how preview and export know when to draw again. |
+| `core.render.OverlayPlacement` | Keeps overlays on the canvas and in a sensible size (center 0–1, scale 0.2× to 5×, any turn), snaps dragged overlays to the middle lines and turns to quarter turns, and moves a new overlay fully onto the canvas. |
+| `core.timeline.OverlayLanes` | Sorts overlays into timeline lanes, each in the first lane where it overlaps nothing. |
+| `render.OverlayRenderer` | Draws overlays with Android's canvas, at any canvas size: text (`TextLayout`), tennis and points scoreboards (`ScoreboardLayout`), stats as a bar, a card or one big number (`StatsLayout`), the race clock (`ClockLayout`), badges and stickers (`BadgeLayout`). Layouts are kept for the scenes drawn last, so playback doesn't lay out text on every frame. `OverlayFonts` loads the five bundled fonts; `OverlayIcons` turns Material icons into canvas paths; `OverlayStrings` holds the words drawn into videos, in the app's language. |
+| `feature.videoeditor.overlay.OverlayLayer` | The overlays over the preview, drawn by the same renderer at the playhead. Tap to select, drag to move, pinch and turn with two fingers; each gesture is one undo step. Playback redraws it without recomposing. |
+| `media.effects.OverlayTimelineLayer` | The overlays in an export, through M3's `TimelineOverlay`: the same renderer, drawing a frame again only when its scene changed. |
+| `OverlayPanel`, `OverlayDialogs` | A panel per kind of overlay in place of the tool bar. Text: words, font, color, outline, shadow, box, capitals, alignment. Scoreboard: +1 for either side at the playhead (playback can go on meanwhile), undo the last point, players' names and colors, tennis rules or a points board. Stats: values typed in the overlay's units and kept in metric, up to six stats, title, layout, units, accent. Race clock: "set the time here", a label, the format. Badges and stickers: which one, and its color. |
+| `timeline.OverlayBars`, `Timeline` | Overlay lanes under the clips, a colored bar per overlay with its name, and each point of a scoreboard as a dot in the color of the side that won it. Tap a bar to select it, drag the selected bar's ends to change when it shows, long-press to move it; ends snap to the playhead. Beyond four lanes, lanes get thinner rather than the timeline taller. |
+| `StickerSheetContent`, `OverlayPlacer` | The sheet of badges and sport icons, and the placement of new overlays: measured as a 1080p export draws them, then moved onto the canvas if they stick out. |
+
+Overlays aren't part of the `RenderPlan`, so editing them never reloads the player: the preview draws them in
+Compose over the video, and only export puts them into the Media3 composition. A race clock that can't know the race
+time (footage without a recording time, before it's set by hand) shows faded in the editor and is left out of videos.
+New text shows for a few seconds from the playhead; scoreboards, stats and race clocks cover the whole video.
 
 **Waiting on a device:** the tests in `app/src/androidTest` (`TimestampProbeTest`, `ExportSmokeTest`,
 `FrameGrabberTest`, `MediaProbeDeviceTest`, `GallerySaverTest`) need an emulator or a phone. The CI job runs them, but GitHub hasn't
@@ -274,7 +294,7 @@ After each milestone, `assembleDebug`, the unit tests and lint must pass before 
   - `Transformer` configuration, saving to MediaStore, and a result screen with sharing.
   - Asking for notification permission.
   - A first APK to try on a real phone.
-- **M6 Sports overlays:**
+- **M6 Sports overlays:** done (see Status).
   - `OverlayRenderer` and the fonts (OFL font files with their licenses bundled).
   - The preview layer with drag and pinch, and overlay lanes on the timeline.
   - Panels for text, the tennis and generic scoreboards, the stats card, the race clock and badges.

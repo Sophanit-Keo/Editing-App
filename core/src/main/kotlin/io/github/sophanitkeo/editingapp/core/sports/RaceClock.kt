@@ -42,6 +42,20 @@ object RaceClock {
         return config.copy(anchorsUs = config.anchorsUs + (moment.uri to raceTimeUs - moment.sourceUs))
     }
 
+    /**
+     * Returns [config] changed so the clock reads [raceTimeUs] at [timelineUs], or null if there is no video at that
+     * moment. The setting applies to every clip cut from the file playing there. When that file has a recording
+     * time, the race's start time is worked out from it too, so other clips with a recording time (usually: filmed
+     * on the same phone) follow, unless they were set by hand themselves.
+     */
+    fun calibrateAt(project: VideoProject, config: RaceClockConfig, timelineUs: Long, raceTimeUs: Long): RaceClockConfig? {
+        val moment = sourceMomentAt(project, timelineUs) ?: return null
+        val anchored = config.copy(anchorsUs = config.anchorsUs + (moment.uri to raceTimeUs - moment.sourceUs))
+        val recorded = moment.recordedAtEpochMs ?: return anchored
+        // race time = recording start + position - gun time, so gun time = recording start + position - race time.
+        return anchored.copy(gunTimeEpochMs = recorded + Math.floorDiv(moment.sourceUs - raceTimeUs, Time.US_PER_MS))
+    }
+
     /** Formats a race time. Times before the start show as zero. */
     fun format(raceTimeUs: Long, format: ClockFormat): String {
         val tenths = raceTimeUs.coerceAtLeast(0) / 100_000

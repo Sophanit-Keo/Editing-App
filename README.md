@@ -15,7 +15,8 @@ the phone, with no accounts or servers.
 | Media engine (Media3 preview and export) | **Built and unit-tested.** Its device tests are written and wait for a phone or the CI emulator. |
 | Video editor | **Basics done.** Live preview, timeline with thumbnails, trim, split, reorder, speed, volume, instant replay, freeze frame, undo and redo, autosave. |
 | Export | **Done.** 720p, 1080p or 4K, 30 or 60 fps, H.264 or HEVC, in the background with a progress notification. Saves to the gallery (`Movies/Editing App`), then share or open. |
-| Overlays, looks and music, photo editor | **To do.** Next up: sports overlays. |
+| Sports overlays | **Done.** Text in five sports fonts, tennis and points scoreboards scored at the playhead, stats cards, a race clock, badges and stickers. Drag, pinch and turn them on the preview, and set when they show on the timeline. Exports draw them with the same code as the preview. |
+| Looks and music, photo editor | **To do.** Next up: looks, canvas and music. |
 
 [docs/PLAN.md](docs/PLAN.md) has the full plan and the milestones.
 
@@ -28,7 +29,8 @@ the phone, with no accounts or servers.
   - *Freeze frame* holds the current frame as a still.
   - Undo and redo work through an immutable history.
 - **Overlays:** text, badges, stickers, scoreboards, stats cards and a race clock. Each has normalized placement and
-  its own timing on the timeline.
+  its own timing on the timeline. The core works out what every overlay shows at any moment (the score, the clock's
+  time), keeps overlays on the canvas, and sorts them into timeline lanes that never overlap.
 - **Tennis scoring:**
   - deuce and advantage, or no-ad;
   - 7-point tiebreaks, a 10-point final-set tiebreak or a match tiebreak;
@@ -59,7 +61,7 @@ core/                       Plain-Kotlin editing logic (JVM library)
     timeline/               Timeline math, video edits, undo history, overlay defaults
     sports/                 Tennis scoring, score timeline, race clock, stat formatting and parsing
     look/                   Color matrices for filters and adjustments
-    render/                 Render plan, canvas sizes, export bitrates
+    render/                 Render plan, canvas sizes, export bitrates, overlay scenes and placement
     photo/                  Photo crop, rotation and export geometry
     store/                  Project files: JSON, migrations, atomic saves
   src/test/kotlin/...       JVM unit tests
@@ -68,7 +70,7 @@ app/                        The Android app (Jetpack Compose)
     data/                   Project and settings storage, media probing, file access
     media/                  Media3 preview and export: compositions, effects, audio, frame grabs
     export/                 Background exports: the worker, the gallery, notifications, encoder choices
-    render/                 Drawing shared by preview, export and photos
+    render/                 Drawing shared by preview, export and photos: overlays, fonts, icons
     feature/                Screens: home, video editor, photo editor, settings
     navigation/             Routes between screens
     ui/                     Theme and shared components
@@ -108,3 +110,12 @@ Conventions:
 - Compiler warnings fail the build, in both modules.
 - `:core` has no Android code, and `:app` holds no editing logic: its screens and media code translate the core's
   decisions to Android.
+- Tests that type into a dialog run on Robolectric's default screen, not the Pixel 7 profile of the screenshot tests:
+  there, a dialog with a focused text field never lets a test go idle.
+
+## Fonts and licenses
+
+Overlays use five fonts under the SIL Open Font License 1.1: Bebas Neue, Oswald, Anton, Teko and Barlow Condensed,
+plus the phone's own font. Letters these fonts lack, such as Khmer or Thai ones, come from the phone's fonts. The font
+files are Google Fonts releases, taken from the `@expo-google-fonts` npm packages; they live in
+`app/src/main/res/font/`, and each font's license is in `app/src/main/assets/licenses/`.

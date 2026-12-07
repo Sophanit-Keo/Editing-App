@@ -8,6 +8,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.ExportException
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import io.github.sophanitkeo.editingapp.core.render.OverlayTimeline
 import io.github.sophanitkeo.editingapp.core.render.RenderPlan
 import io.github.sophanitkeo.editingapp.core.store.ProjectStore
 import io.github.sophanitkeo.editingapp.data.MediaAccess
@@ -26,6 +27,11 @@ import io.github.sophanitkeo.editingapp.export.WorkExportQueue
 import io.github.sophanitkeo.editingapp.media.CompositionFactory
 import io.github.sophanitkeo.editingapp.media.Purpose
 import io.github.sophanitkeo.editingapp.media.VideoExporter
+import io.github.sophanitkeo.editingapp.media.effects.OverlayTimelineLayer
+import io.github.sophanitkeo.editingapp.media.effects.TimelineLayer
+import io.github.sophanitkeo.editingapp.render.OverlayFonts
+import io.github.sophanitkeo.editingapp.render.OverlayRenderer
+import io.github.sophanitkeo.editingapp.render.OverlayStrings
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
@@ -59,6 +65,12 @@ class AppContainer(context: Context) {
 
     val videoEncoders = DeviceVideoEncoders()
 
+    /** Overlay fonts, loaded once and shared by every renderer. */
+    val overlayFonts: OverlayFonts by lazy { OverlayFonts(appContext) }
+
+    /** A renderer for one screen or one export. Renderers keep what they've laid out and aren't shared across threads. */
+    fun overlayRenderer(): OverlayRenderer = OverlayRenderer(overlayFonts, OverlayStrings.from(appContext.resources))
+
     /** Exports run in WorkManager, which starts on first use. */
     val exportQueue: ExportQueue by lazy { WorkExportQueue(appContext) }
 
@@ -66,7 +78,9 @@ class AppContainer(context: Context) {
         val exporter = VideoExporter(appContext)
         ExportDependencies(
             loadProject = { id -> projectRepository.load(id) as? VideoProject },
-            render = { plan, output, onProgress -> render(exporter, plan, output, onProgress) },
+            render = { project, plan, output, onProgress ->
+                render(exporter, plan, overlayLayer(project), output, onProgress)
+            },
             save = gallerySaver::saveVideo,
             workDir = workDir,
             freeSpaceBytes = { allocatableBytes(appContext, workDir) },
@@ -74,6 +88,12 @@ class AppContainer(context: Context) {
     }
 
     private val workDir = File(appContext.cacheDir, "exports")
+
+    /** What's drawn over an exported video, or null when there's nothing. */
+    private fun overlayLayer(project: VideoProject): TimelineLayer? {
+        val timeline = OverlayTimeline(project)
+        return if (timeline.hasContent) OverlayTimelineLayer(timeline, overlayRenderer()) else null
+    }
 
     val versionName: String = try {
         appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName.orEmpty()
@@ -96,11 +116,12 @@ private fun allocatableBytes(context: Context, dir: File): Long {
 private suspend fun render(
     exporter: VideoExporter,
     plan: RenderPlan,
+    overlays: TimelineLayer?,
     output: File,
     onProgress: (Float) -> Unit,
 ) {
     try {
-        exporter.export(CompositionFactory.create(plan, Purpose.EXPORT), plan, output, onProgress)
+        exporter.export(CompositionFactory.create(plan, Purpose.EXPORT, overlays), plan, output, onProgress)
     } catch (e: ExportException) {
         throw ExportError(ExportErrors.failureFor(e), e)
     }

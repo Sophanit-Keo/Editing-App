@@ -80,6 +80,39 @@ class RaceClockTest {
         assertEquals("1:05.4", RaceClock.format(65_470_000, ClockFormat.WITH_TENTHS))
         assertEquals("0:00", RaceClock.format(-3 * SEC, ClockFormat.AUTO))
     }
+
+    @Test
+    fun `setting the clock on a clip with a recording time sets the start time for the other clips too`() {
+        // Clips from one phone: a from 60 s into the race, c from 90 s.
+        val c = video("c", 10, uri = "cam1-c", recordedAtEpochMs = gun + 90_000)
+        val p = project(a, c)
+        // At 4 s into a, the race clock is set to 1:10, so the race started 6 s earlier than its recording time says.
+        val set = assertNotNull(RaceClock.calibrateAt(p, RaceClockConfig(), 4 * SEC, 70 * SEC))
+        assertEquals(gun - 6_000, set.gunTimeEpochMs)
+        assertEquals(70 * SEC, RaceClock.raceTimeUsAt(p, set, 4 * SEC))
+        assertEquals(66 * SEC, set.anchorsUs["cam1"])
+        // c follows: it started recording 1:30 after the old start time, so 1:36 into the race.
+        assertEquals(96 * SEC, RaceClock.raceTimeUsAt(p, set, 10 * SEC))
+    }
+
+    @Test
+    fun `clips set by hand keep their setting when another clip is set`() {
+        val p = project(a, b)
+        val first = assertNotNull(RaceClock.calibrateAt(p, config, 12 * SEC, 400 * SEC))
+        val second = assertNotNull(RaceClock.calibrateAt(p, first, 0, 0))
+        assertEquals(400 * SEC, RaceClock.raceTimeUsAt(p, second, 12 * SEC))
+        assertEquals(0L, RaceClock.raceTimeUsAt(p, second, 0))
+    }
+
+    @Test
+    fun `setting the clock without a recording time applies to that file only`() {
+        val plain = video("x", 10, uri = "cam3")
+        val p = project(plain)
+        val set = assertNotNull(RaceClock.calibrateAt(p, RaceClockConfig(), 2 * SEC, 30 * SEC))
+        assertNull(set.gunTimeEpochMs)
+        assertEquals(mapOf("cam3" to 28 * SEC), set.anchorsUs)
+        assertNull(RaceClock.calibrateAt(project(image("i")), RaceClockConfig(), 0, 0))
+    }
 }
 
 class DurationFormatTest {

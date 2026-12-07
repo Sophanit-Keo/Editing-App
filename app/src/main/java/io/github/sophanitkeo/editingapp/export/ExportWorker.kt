@@ -25,8 +25,11 @@ import kotlin.math.roundToInt
 /** What an export needs from the rest of the app. Tests pass stand-ins. */
 class ExportDependencies(
     val loadProject: suspend (projectId: String) -> VideoProject?,
-    /** Renders the plan to an MP4 file, reporting progress from 0 to 1. Throws [ExportError] when it can't. */
-    val render: suspend (plan: RenderPlan, output: File, onProgress: (Float) -> Unit) -> Unit,
+    /**
+     * Renders the project, as planned, to an MP4 file, reporting progress from 0 to 1. Throws [ExportError] when it
+     * can't. The plan covers the clips; the project also has the overlays drawn over them.
+     */
+    val render: suspend (project: VideoProject, plan: RenderPlan, output: File, onProgress: (Float) -> Unit) -> Unit,
     /** Copies the file into the gallery. Throws IOException when it can't. */
     val save: suspend (file: File, displayName: String) -> SavedVideo,
     /** Folder for the video while it's being made. */
@@ -83,7 +86,7 @@ class ExportWorker(
 
         val output = File(deps.workDir, "$id.mp4")
         try {
-            renderWithProgress(project.name, plan, output)
+            renderWithProgress(project, plan, output)
             val video = deps.save(output, ExportNames.video(project.name, deps.now()))
             notifications.showDone(projectId, project.name, video)
             return Result.success(workDataOf(KEY_URI to video.uri, KEY_NAME to video.displayName))
@@ -104,7 +107,7 @@ class ExportWorker(
     }
 
     /** Renders, passing progress to the app and the notification a few times a second. */
-    private suspend fun renderWithProgress(projectName: String, plan: RenderPlan, output: File) = coroutineScope {
+    private suspend fun renderWithProgress(project: VideoProject, plan: RenderPlan, output: File) = coroutineScope {
         val progress = MutableStateFlow<Float?>(null)
         val reporter = launch {
             var reported: Float? = null
@@ -113,13 +116,13 @@ class ExportWorker(
                 if (current != null && current != reported) {
                     reported = current
                     setProgress(workDataOf(KEY_PROGRESS to current))
-                    showProgress(projectName, (current * 100).roundToInt().coerceIn(0, 100))
+                    showProgress(project.name, (current * 100).roundToInt().coerceIn(0, 100))
                 }
                 delay(PROGRESS_INTERVAL_MS)
             }
         }
         try {
-            deps.render(plan, output) { progress.value = it.coerceIn(0f, 1f) }
+            deps.render(project, plan, output) { progress.value = it.coerceIn(0f, 1f) }
         } finally {
             reporter.cancel()
         }

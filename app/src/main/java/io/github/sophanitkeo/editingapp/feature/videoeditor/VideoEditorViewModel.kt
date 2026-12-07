@@ -5,11 +5,22 @@ import android.util.Log
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.media3.common.Player
+import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.Clip
 import io.github.sophanitkeo.editingapp.core.model.ExportSettings
+import io.github.sophanitkeo.editingapp.core.model.OverlayItem
+import io.github.sophanitkeo.editingapp.core.model.Player
+import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
+import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
+import io.github.sophanitkeo.editingapp.core.model.SportIcon
+import io.github.sophanitkeo.editingapp.core.model.Transform
+import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import io.github.sophanitkeo.editingapp.core.render.OverlayPlacement
+import io.github.sophanitkeo.editingapp.core.sports.RaceClock
+import io.github.sophanitkeo.editingapp.core.sports.ScoreTimeline
 import io.github.sophanitkeo.editingapp.core.timeline.History
+import io.github.sophanitkeo.editingapp.core.timeline.OverlayFactory
 import io.github.sophanitkeo.editingapp.core.timeline.TimelineMath
 import io.github.sophanitkeo.editingapp.core.timeline.VideoEdits
 import io.github.sophanitkeo.editingapp.core.timeline.durationUs
@@ -59,12 +70,16 @@ data class VideoEditorUiState(
     val missing: Boolean = false,
     val project: VideoProject? = null,
     val selectedClipId: String? = null,
+    /** At most one of a clip and an overlay is selected. */
+    val selectedOverlayId: String? = null,
     val panel: EditorPanel? = null,
     val work: EditorWork? = null,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
 ) {
     val selectedClip: Clip? get() = selectedClipId?.let { id -> project?.clips?.firstOrNull { it.id == id } }
+
+    val selectedOverlay: OverlayItem? get() = selectedOverlayId?.let { id -> project?.overlays?.firstOrNull { it.id == id } }
 
     val durationUs: Long get() = project?.durationUs ?: 0L
 
@@ -94,6 +109,9 @@ sealed interface EditorMessage {
     data class AddSkipped(val count: Int) : EditorMessage
 
     data object SaveFailed : EditorMessage
+
+    /** The race clock can only be set on video footage. */
+    data object ClockNotPossible : EditorMessage
 }
 
 /**
@@ -119,6 +137,10 @@ class VideoEditorViewModel(
     private val exportQueue: ExportQueue,
     /** What this phone can export the project as. May take a moment the first time. */
     private val exportChoices: suspend (VideoProject) -> ExportChoices,
+    /** A new overlay moved, if needed, so all of it is on the canvas. */
+    private val placeNew: (VideoProject, OverlayItem) -> OverlayItem = { _, overlay -> overlay },
+    /** The units new stats start in. */
+    private val statsUnits: suspend () -> UnitSystem = { UnitSystem.METRIC },
     private val now: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
@@ -140,7 +162,7 @@ class VideoEditorViewModel(
     val previewState: StateFlow<PreviewState> get() = preview.state
 
     /** The player to show on screen. */
-    val player: Player? get() = preview.player
+    val player: androidx.media3.common.Player? get() = preview.player
 
     private val messages = Channel<EditorMessage>(Channel.BUFFERED)
 
@@ -270,11 +292,12 @@ class VideoEditorViewModel(
 
     // ---- Selection and panels -------------------------------------------------------------------
 
+    /** Selects a clip, or nothing. Either way, no overlay stays selected. */
     fun selectClip(clipId: String?) {
         finishContinuousEdit()
         _uiState.update { state ->
             val id = clipId?.takeIf { id -> state.project?.clips?.any { it.id == id } == true }
-            state.copy(selectedClipId = id, panel = if (id == null) null else state.panel)
+            state.copy(selectedClipId = id, selectedOverlayId = null, panel = if (id == null) null else state.panel)
         }
     }
 
@@ -426,6 +449,124 @@ class VideoEditorViewModel(
                 _uiState.update { it.copy(work = null) }
             }
         }
+    }
+
+    // ---- Overlays -------------------------------------------------------------------------------
+
+    /**
+     * Selects an overlay to edit, or none. An overlay is edited where it shows, so the playhead moves to its start
+     * when it doesn't show at the playhead, unless [showAtPlayhead] is false: when its bar on the timeline is about to
+     * be dragged, the timeline must stay put under the finger.
+     */
+    fun selectOverlay(overlayId: String?, showAtPlayhead: Boolean = true) {
+        finishContinuousEdit()
+        val overlay = overlayId?.let { id -> present?.overlays?.firstOrNull { it.id == id } }
+        _uiState.update { state ->
+            if (overlay == null) {
+                state.copy(selectedOverlayId = null)
+            } else {
+                state.copy(selectedOverlayId = overlay.id, selectedClipId = null, panel = null)
+            }
+        }
+        if (overlay != null && showAtPlayhead && !overlay.isVisibleAt(_playheadUs.value)) {
+            _playheadUs.value = overlay.startUs
+            preview.seekTo(overlay.startUs)
+        }
+    }
+
+    /** Adds [text] at the playhead for a few seconds. */
+    fun addText(text: String) {
+        val project = present ?: return
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        addOverlay(OverlayFactory.text(factory.id(), project, _playheadUs.value, trimmed))
+    }
+
+    /** Adds a scoreboard for the whole video: tennis scoring for tennis, a points counter for other sports. */
+    fun addScoreboard() {
+        val project = present ?: return
+        addOverlay(OverlayFactory.scoreboard(factory.id(), project))
+    }
+
+    /** Adds the usual stats of the project's sport, for the whole video. */
+    fun addStats() {
+        viewModelScope.launch {
+            val units = statsUnits()
+            val project = present ?: return@launch
+            addOverlay(OverlayFactory.stats(factory.id(), project, units))
+        }
+    }
+
+    /** Adds a race clock for the whole video. */
+    fun addRaceClock() {
+        val project = present ?: return
+        addOverlay(OverlayFactory.raceClock(factory.id(), project))
+    }
+
+    fun addBadge(badge: Badge) {
+        val project = present ?: return
+        addOverlay(OverlayFactory.badge(factory.id(), project, _playheadUs.value, badge))
+    }
+
+    fun addSticker(icon: SportIcon) {
+        val project = present ?: return
+        addOverlay(OverlayFactory.sticker(factory.id(), project, _playheadUs.value, icon))
+    }
+
+    private fun addOverlay(overlay: OverlayItem) {
+        val project = present ?: return
+        val placed = placeNew(project, overlay)
+        if (edit { VideoEdits.addOverlay(it, placed) }) selectOverlay(placed.id)
+    }
+
+    /** Replaces an overlay with [overlay], which has the same ID: new text, style or settings. One undo step. */
+    fun updateOverlay(overlay: OverlayItem) {
+        edit { VideoEdits.updateOverlay(it, overlay) }
+    }
+
+    /** Moves, scales or turns an overlay as a finger does: continuous, one undo step per gesture. */
+    fun transformOverlay(overlayId: String, transform: Transform) {
+        editContinuously { VideoEdits.moveOverlay(it, overlayId, OverlayPlacement.clamp(transform)) }
+    }
+
+    /** Changes when an overlay shows, as a finger drags its ends on the timeline. Continuous. */
+    fun setOverlayTiming(overlayId: String, startUs: Long, endUs: Long) {
+        editContinuously { VideoEdits.setOverlayTiming(it, overlayId, startUs, endUs) }
+    }
+
+    fun deleteSelectedOverlay() {
+        val overlayId = _uiState.value.selectedOverlayId ?: return
+        edit { VideoEdits.removeOverlay(it, overlayId) }
+        selectOverlay(null)
+    }
+
+    /**
+     * Records that [player] won a point at the playhead, on the selected scoreboard. Playback goes on, so points can
+     * be tapped in as the video plays.
+     */
+    fun scorePoint(player: Player, delta: Int = 1) {
+        val board = _uiState.value.selectedOverlay as? ScoreboardOverlay ?: return
+        edit { VideoEdits.addScoreEvent(it, board.id, _playheadUs.value, player, factory.id(), delta) }
+    }
+
+    /** Takes back the latest point counted at the playhead on the selected scoreboard. */
+    fun undoPoint() {
+        val board = _uiState.value.selectedOverlay as? ScoreboardOverlay ?: return
+        val project = present ?: return
+        val last = ScoreTimeline.lastEventAt(project, board.id, _playheadUs.value) ?: return
+        edit { VideoEdits.removeScoreEvent(it, last.id) }
+    }
+
+    /** Sets the selected race clock so it reads [raceTimeUs] at the playhead. */
+    fun setRaceClock(raceTimeUs: Long) {
+        val clock = _uiState.value.selectedOverlay as? RaceClockOverlay ?: return
+        val project = present ?: return
+        val config = RaceClock.calibrateAt(project, clock.clock, _playheadUs.value, raceTimeUs.coerceAtLeast(0))
+        if (config == null) {
+            messages.trySend(EditorMessage.ClockNotPossible)
+            return
+        }
+        updateOverlay(clock.copy(clock = config))
     }
 
     // ---- Export ---------------------------------------------------------------------------------
@@ -672,11 +813,13 @@ class VideoEditorViewModel(
         _uiState.update { state ->
             val project = current.present
             val selected = state.selectedClipId?.takeIf { id -> project.clips.any { it.id == id } }
+            val selectedOverlay = state.selectedOverlayId?.takeIf { id -> project.overlays.any { it.id == id } }
             state.copy(
                 loading = false,
                 missing = false,
                 project = project,
                 selectedClipId = selected,
+                selectedOverlayId = selectedOverlay,
                 panel = if (selected == null) null else state.panel,
                 // Mid-gesture the history is provisional: undo waits until the gesture ends.
                 canUndo = current.canUndo && continuousBase == null,
