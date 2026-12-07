@@ -1,0 +1,379 @@
+package io.github.sophanitkeo.editingapp.core.timeline
+
+import io.github.sophanitkeo.editingapp.core.model.Badge
+import io.github.sophanitkeo.editingapp.core.model.Clip
+import io.github.sophanitkeo.editingapp.core.model.ClipTime
+import io.github.sophanitkeo.editingapp.core.model.FrozenFrame
+import io.github.sophanitkeo.editingapp.core.model.Look
+import io.github.sophanitkeo.editingapp.core.model.MediaInfo
+import io.github.sophanitkeo.editingapp.core.model.MediaKind
+import io.github.sophanitkeo.editingapp.core.model.MusicTrack
+import io.github.sophanitkeo.editingapp.core.model.OverlayItem
+import io.github.sophanitkeo.editingapp.core.model.Player
+import io.github.sophanitkeo.editingapp.core.model.ScoreEvent
+import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
+import io.github.sophanitkeo.editingapp.core.model.Transform
+import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import kotlin.math.ceil
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToLong
+
+/**
+ * Every edit to a [VideoProject], as a pure function that returns the updated project.
+ *
+ * Edits that can't be applied (unknown ID, a split too close to a clip edge, and so on) return the
+ * project unchanged, so callers can compare with `==` to see whether anything happened.
+ * Functions that create clips or events take the new IDs as parameters, which keeps them
+ * deterministic and lets the caller select the new item.
+ */
+object VideoEdits {
+    /** Shortest a clip may be on the timeline. */
+    const val MIN_CLIP_DURATION_US: Long = 100_000L
+    const val MIN_SPEED: Float = 0.1f
+    const val MAX_SPEED: Float = 4f
+    const val MAX_IMAGE_DURATION_US: Long = 60_000_000L
+    const val MIN_OVERLAY_DURATION_US: Long = 100_000L
+    const val DEFAULT_OVERLAY_DURATION_US: Long = 3_000_000L
+    const val DEFAULT_REPLAY_LENGTH_US: Long = 3_000_000L
+    const val DEFAULT_REPLAY_SPEED: Float = 0.5f
+    const val DEFAULT_FREEZE_DURATION_US: Long = 2_000_000L
+
+    // ---- Clips ----------------------------------------------------------------------------------
+
+    fun addClips(project: VideoProject, clips: List<Clip>, index: Int = project.clips.size): VideoProject {
+        if (clips.isEmpty()) return project
+        val at = index.coerceIn(0, project.clips.size)
+        return project.copy(clips = project.clips.toMutableList().apply { addAll(at, clips) })
+    }
+
+    /** Removes a clip together with the score events recorded in it. */
+    fun removeClip(project: VideoProject, clipId: String): VideoProject {
+        if (project.clips.none { it.id == clipId }) return project
+        return clampOverlays(
+            project.copy(
+                clips = project.clips.filterNot { it.id == clipId },
+                scoreEvents = project.scoreEvents.filterNot { it.at.clipId == clipId },
+            ),
+        )
+    }
+
+    /** Inserts a copy right after the clip. Score events are not copied, so points aren't counted twice. */
+    fun duplicateClip(project: VideoProject, clipId: String, newId: String): VideoProject {
+        val index = project.indexOfClip(clipId)
+        if (index < 0) return project
+        val copy = project.clips[index].copy(id = newId)
+        return project.copy(clips = project.clips.toMutableList().apply { add(index + 1, copy) })
+    }
+
+    fun moveClip(project: VideoProject, fromIndex: Int, toIndex: Int): VideoProject {
+        if (fromIndex !in project.clips.indices) return project
+        val target = toIndex.coerceIn(0, project.clips.lastIndex)
+        if (target == fromIndex) return project
+        val clips = project.clips.toMutableList()
+        clips.add(target, clips.removeAt(fromIndex))
+        return project.copy(clips = clips)
+    }
+
+    /**
+     * Sets the used part of a video's source, or how long an image is shown (only the length
+     * `endUs - startUs` matters for images). Values are clamped to the source and to a minimum length.
+     */
+    fun trimClip(project: VideoProject, clipId: String, startUs: Long, endUs: Long): VideoProject {
+        val clip = project.clip(clipId) ?: return project
+        val trimmed = if (clip.isImage) {
+            clip.copy(trimStartUs = 0, trimEndUs = (endUs - startUs).coerceIn(MIN_CLIP_DURATION_US, MAX_IMAGE_DURATION_US))
+        } else {
+            val minLength = minSourceLengthUs(clip.speed)
+            if (clip.sourceDurationUs < minLength) return project
+            val start = startUs.coerceIn(0, clip.sourceDurationUs - minLength)
+            val end = endUs.coerceIn(start + minLength, clip.sourceDurationUs)
+            clip.copy(trimStartUs = start, trimEndUs = end)
+        }
+        return clampOverlays(project.replaceClip(trimmed))
+    }
+
+    /** True when [splitAt] would split the clip at [timelineUs] (it's not too close to an edge). */
+    fun canSplitAt(project: VideoProject, timelineUs: Long): Boolean {
+        val location = TimelineMath.locate(project.clips, timelineUs) ?: return false
+        return isSplittable(location)
+    }
+
+    /** Splits the clip under [timelineUs] in two. The second part gets [newId]. */
+    fun splitAt(project: VideoProject, timelineUs: Long, newId: String): VideoProject {
+        val location = TimelineMath.locate(project.clips, timelineUs) ?: return project
+        if (!isSplittable(location)) return project
+        return splitClipAt(project, location.index, location.offsetUs, newId)
+    }
+
+    fun setSpeed(project: VideoProject, clipId: String, speed: Float): VideoProject {
+        val clip = project.clip(clipId) ?: return project
+        if (clip.isImage) return project
+        // Fast-forward can't make the clip shorter than the minimum length.
+        val fastest = clip.sourceLengthUs.toFloat() / MIN_CLIP_DURATION_US
+        val newSpeed = speed.coerceIn(MIN_SPEED, MAX_SPEED).coerceAtMost(max(fastest, MIN_SPEED))
+        if (newSpeed == clip.speed) return project
+        return clampOverlays(project.replaceClip(clip.copy(speed = newSpeed)))
+    }
+
+    fun setVolume(project: VideoProject, clipId: String, volume: Float): VideoProject {
+        val clip = project.clip(clipId) ?: return project
+        return project.replaceClip(clip.copy(volume = volume.coerceIn(0f, 1f)))
+    }
+
+    fun setLook(project: VideoProject, clipId: String, look: Look): VideoProject {
+        val clip = project.clip(clipId) ?: return project
+        return project.replaceClip(clip.copy(look = look))
+    }
+
+    fun setLookForAll(project: VideoProject, look: Look): VideoProject =
+        project.copy(clips = project.clips.map { it.copy(look = look) })
+
+    fun setBadge(project: VideoProject, clipId: String, badge: Badge?): VideoProject {
+        val clip = project.clip(clipId) ?: return project
+        return project.replaceClip(clip.copy(badge = badge))
+    }
+
+    /**
+     * Instant replay: re-inserts the [lengthUs] of footage leading up to [timelineUs] in slow motion,
+     * right after that moment, with a REPLAY badge. The clip is split at [timelineUs] when needed
+     * (the second half gets [splitId]); the replay clip gets [replayId].
+     */
+    fun insertReplay(
+        project: VideoProject,
+        timelineUs: Long,
+        replayId: String,
+        splitId: String,
+        lengthUs: Long = DEFAULT_REPLAY_LENGTH_US,
+        speed: Float = DEFAULT_REPLAY_SPEED,
+        muteAudio: Boolean = true,
+    ): VideoProject {
+        val location = TimelineMath.locate(project.clips, timelineUs, preferPrevious = true) ?: return project
+        val clip = location.clip
+        if (clip.isImage || location.offsetUs < MIN_CLIP_DURATION_US) return project
+        val replaySpeed = speed.coerceIn(MIN_SPEED, MAX_SPEED)
+        val momentUs = location.sourceUs
+        val replayStartUs = max(clip.trimStartUs, momentUs - lengthUs.coerceAtLeast(0))
+        if (momentUs - replayStartUs < minSourceLengthUs(replaySpeed)) return project
+
+        val replay = clip.copy(
+            id = replayId,
+            trimStartUs = replayStartUs,
+            trimEndUs = momentUs,
+            speed = replaySpeed,
+            badge = Badge.REPLAY,
+            volume = if (muteAudio) 0f else clip.volume,
+        )
+        val remainingUs = TimelineMath.durationUs(clip) - location.offsetUs
+        val base = if (remainingUs >= MIN_CLIP_DURATION_US) {
+            splitClipAt(project, location.index, location.offsetUs, splitId)
+        } else {
+            project
+        }
+        return base.copy(clips = base.clips.toMutableList().apply { add(location.index + 1, replay) })
+    }
+
+    /** The video moment a freeze frame at [timelineUs] would show, or null if there is no video there. */
+    fun freezeFrameSource(project: VideoProject, timelineUs: Long): FrozenFrame? {
+        val location = TimelineMath.locate(project.clips, timelineUs) ?: return null
+        if (location.clip.isImage) return null
+        return FrozenFrame(location.clip.uri, location.sourceUs, location.clip.recordedAtEpochMs)
+    }
+
+    /**
+     * Freeze frame: holds the video frame at [timelineUs] for [durationUs]. [frameUri] is the still
+     * image already grabbed from [freezeFrameSource]. The clip is split around the still when needed.
+     */
+    fun insertFreezeFrame(
+        project: VideoProject,
+        timelineUs: Long,
+        frameUri: String,
+        frameId: String,
+        splitId: String,
+        durationUs: Long = DEFAULT_FREEZE_DURATION_US,
+    ): VideoProject {
+        val location = TimelineMath.locate(project.clips, timelineUs) ?: return project
+        val clip = location.clip
+        if (clip.isImage) return project
+        val frame = Clip(
+            id = frameId,
+            uri = frameUri,
+            kind = MediaKind.IMAGE,
+            sourceDurationUs = 0,
+            trimStartUs = 0,
+            trimEndUs = durationUs.coerceIn(MIN_CLIP_DURATION_US, MAX_IMAGE_DURATION_US),
+            look = clip.look,
+            frozenFrom = FrozenFrame(clip.uri, location.sourceUs, clip.recordedAtEpochMs),
+            media = MediaInfo(width = clip.media.displayWidth, height = clip.media.displayHeight),
+        )
+        val clipDurationUs = TimelineMath.durationUs(clip)
+        val (base, insertAt) = when {
+            location.offsetUs < MIN_CLIP_DURATION_US -> project to location.index
+            clipDurationUs - location.offsetUs < MIN_CLIP_DURATION_US -> project to location.index + 1
+            else -> splitClipAt(project, location.index, location.offsetUs, splitId) to location.index + 1
+        }
+        return base.copy(clips = base.clips.toMutableList().apply { add(insertAt, frame) })
+    }
+
+    // ---- Overlays -------------------------------------------------------------------------------
+
+    /** A start/end for a new overlay at the playhead, kept inside the timeline. */
+    fun defaultTiming(
+        project: VideoProject,
+        playheadUs: Long,
+        lengthUs: Long = DEFAULT_OVERLAY_DURATION_US,
+    ): Pair<Long, Long> {
+        val total = project.durationUs
+        if (total <= 0) return 0L to lengthUs
+        val length = lengthUs.coerceIn(min(MIN_OVERLAY_DURATION_US, total), total)
+        val start = playheadUs.coerceIn(0, total - length)
+        return start to start + length
+    }
+
+    fun addOverlay(project: VideoProject, overlay: OverlayItem): VideoProject =
+        clampOverlays(project.copy(overlays = project.overlays + overlay))
+
+    /** Replaces the overlay with the same ID. */
+    fun updateOverlay(project: VideoProject, overlay: OverlayItem): VideoProject {
+        if (project.overlays.none { it.id == overlay.id }) return project
+        return clampOverlays(project.copy(overlays = project.overlays.map { if (it.id == overlay.id) overlay else it }))
+    }
+
+    fun moveOverlay(project: VideoProject, overlayId: String, transform: Transform): VideoProject {
+        val overlay = project.overlays.find { it.id == overlayId } ?: return project
+        return updateOverlay(project, overlay.withTransform(transform))
+    }
+
+    /** Removes an overlay; removing a scoreboard also removes its score events. */
+    fun removeOverlay(project: VideoProject, overlayId: String): VideoProject {
+        if (project.overlays.none { it.id == overlayId }) return project
+        return project.copy(
+            overlays = project.overlays.filterNot { it.id == overlayId },
+            scoreEvents = project.scoreEvents.filterNot { it.scoreboardId == overlayId },
+        )
+    }
+
+    fun setOverlayTiming(project: VideoProject, overlayId: String, startUs: Long, endUs: Long): VideoProject {
+        val overlay = project.overlays.find { it.id == overlayId } ?: return project
+        val total = project.durationUs
+        if (total <= 0) return project
+        val minLength = min(MIN_OVERLAY_DURATION_US, total)
+        val start = startUs.coerceIn(0, total - minLength)
+        val end = endUs.coerceIn(start + minLength, total)
+        return updateOverlay(project, overlay.withTiming(start, end))
+    }
+
+    /**
+     * Keeps overlays inside the timeline after it gets shorter. An overlay running past the end
+     * slides left, keeping its length where possible, rather than being deleted.
+     */
+    fun clampOverlays(project: VideoProject): VideoProject {
+        val total = project.durationUs
+        if (total <= 0) return project
+        val clamped = project.overlays.map { clampTiming(it, total) }
+        return if (clamped == project.overlays) project else project.copy(overlays = clamped)
+    }
+
+    // ---- Scores ---------------------------------------------------------------------------------
+
+    /** Records that [player] won a point at [timelineUs], anchored to the footage playing there. */
+    fun addScoreEvent(
+        project: VideoProject,
+        scoreboardId: String,
+        timelineUs: Long,
+        player: Player,
+        eventId: String,
+        delta: Int = 1,
+    ): VideoProject {
+        if (project.overlays.none { it.id == scoreboardId && it is ScoreboardOverlay }) return project
+        val location = TimelineMath.locate(project.clips, timelineUs, preferPrevious = true) ?: return project
+        val event = ScoreEvent(eventId, scoreboardId, ClipTime(location.clip.id, location.sourceUs), player, delta)
+        return project.copy(scoreEvents = project.scoreEvents + event)
+    }
+
+    fun removeScoreEvent(project: VideoProject, eventId: String): VideoProject {
+        if (project.scoreEvents.none { it.id == eventId }) return project
+        return project.copy(scoreEvents = project.scoreEvents.filterNot { it.id == eventId })
+    }
+
+    // ---- Audio ----------------------------------------------------------------------------------
+
+    fun setMusic(project: VideoProject, music: MusicTrack?): VideoProject {
+        val clamped = music?.let {
+            it.copy(
+                volume = it.volume.coerceIn(0f, 1f),
+                startOffsetUs = it.startOffsetUs.coerceIn(0, max(0, it.sourceDurationUs - 1)),
+                fadeInUs = it.fadeInUs.coerceAtLeast(0),
+                fadeOutUs = it.fadeOutUs.coerceAtLeast(0),
+            )
+        }
+        return project.copy(music = clamped)
+    }
+
+    fun setClipAudioLevel(project: VideoProject, level: Float): VideoProject =
+        project.copy(clipAudioLevel = level.coerceIn(0f, 1f))
+
+    // ---- Helpers --------------------------------------------------------------------------------
+
+    /** Source length that lasts at least [MIN_CLIP_DURATION_US] on the timeline at [speed]. */
+    internal fun minSourceLengthUs(speed: Float): Long = ceil(MIN_CLIP_DURATION_US * speed.toDouble()).toLong()
+
+    private fun isSplittable(location: TimelineMath.Location): Boolean =
+        location.offsetUs >= MIN_CLIP_DURATION_US &&
+            TimelineMath.durationUs(location.clip) - location.offsetUs >= MIN_CLIP_DURATION_US
+
+    private fun splitClipAt(project: VideoProject, index: Int, offsetUs: Long, newId: String): VideoProject {
+        val clip = project.clips[index]
+        val splitSourceUs: Long
+        val first: Clip
+        val second: Clip
+        if (clip.isImage) {
+            splitSourceUs = offsetUs
+            first = clip.copy(trimEndUs = offsetUs)
+            second = clip.copy(id = newId, trimStartUs = 0, trimEndUs = clip.trimEndUs - offsetUs)
+        } else {
+            splitSourceUs = (clip.trimStartUs + (offsetUs * clip.speed.toDouble()).roundToLong())
+                .coerceIn(clip.trimStartUs + 1, clip.trimEndUs - 1)
+            first = clip.copy(trimEndUs = splitSourceUs)
+            second = clip.copy(id = newId, trimStartUs = splitSourceUs)
+        }
+        val clips = project.clips.toMutableList().apply {
+            set(index, first)
+            add(index + 1, second)
+        }
+        // Points recorded after the split point now belong to the second part.
+        val events = project.scoreEvents.map { event ->
+            if (event.at.clipId == clip.id && event.at.sourceUs > splitSourceUs) {
+                val sourceUs = if (clip.isImage) event.at.sourceUs - splitSourceUs else event.at.sourceUs
+                event.copy(at = ClipTime(newId, sourceUs))
+            } else {
+                event
+            }
+        }
+        return project.copy(clips = clips, scoreEvents = events)
+    }
+
+    private fun clampTiming(overlay: OverlayItem, totalUs: Long): OverlayItem {
+        if (overlay.startUs >= 0 && overlay.endUs <= totalUs && overlay.endUs > overlay.startUs) return overlay
+        val length = (overlay.endUs - overlay.startUs).coerceAtLeast(MIN_OVERLAY_DURATION_US).coerceAtMost(totalUs)
+        var start = overlay.startUs
+        var end = overlay.endUs
+        if (end > totalUs) {
+            end = totalUs
+            start = (totalUs - length).coerceAtLeast(0)
+        }
+        if (start < 0) {
+            start = 0
+            end = min(totalUs, length)
+        }
+        if (end <= start) end = min(totalUs, start + length)
+        return overlay.withTiming(start, end)
+    }
+}
+
+internal fun VideoProject.indexOfClip(clipId: String): Int = clips.indexOfFirst { it.id == clipId }
+
+internal fun VideoProject.clip(clipId: String): Clip? = clips.find { it.id == clipId }
+
+internal fun VideoProject.replaceClip(clip: Clip): VideoProject =
+    copy(clips = clips.map { if (it.id == clip.id) clip else it })

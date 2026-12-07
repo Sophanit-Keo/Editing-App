@@ -1,0 +1,219 @@
+package io.github.sophanitkeo.editingapp.core.store
+
+import io.github.sophanitkeo.editingapp.core.SEC
+import io.github.sophanitkeo.editingapp.core.model.Adjustments
+import io.github.sophanitkeo.editingapp.core.model.AspectRatio
+import io.github.sophanitkeo.editingapp.core.model.Badge
+import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
+import io.github.sophanitkeo.editingapp.core.model.CURRENT_SCHEMA_VERSION
+import io.github.sophanitkeo.editingapp.core.model.CanvasSpec
+import io.github.sophanitkeo.editingapp.core.model.Clip
+import io.github.sophanitkeo.editingapp.core.model.ClipTime
+import io.github.sophanitkeo.editingapp.core.model.ClockFormat
+import io.github.sophanitkeo.editingapp.core.model.Competitor
+import io.github.sophanitkeo.editingapp.core.model.CropAspect
+import io.github.sophanitkeo.editingapp.core.model.CropSpec
+import io.github.sophanitkeo.editingapp.core.model.ExportSettings
+import io.github.sophanitkeo.editingapp.core.model.FilterId
+import io.github.sophanitkeo.editingapp.core.model.FinalSetFormat
+import io.github.sophanitkeo.editingapp.core.model.FitMode
+import io.github.sophanitkeo.editingapp.core.model.FocusEffect
+import io.github.sophanitkeo.editingapp.core.model.FocusMode
+import io.github.sophanitkeo.editingapp.core.model.FontId
+import io.github.sophanitkeo.editingapp.core.model.FrameRateCap
+import io.github.sophanitkeo.editingapp.core.model.FrozenFrame
+import io.github.sophanitkeo.editingapp.core.model.Look
+import io.github.sophanitkeo.editingapp.core.model.MediaInfo
+import io.github.sophanitkeo.editingapp.core.model.MusicTrack
+import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
+import io.github.sophanitkeo.editingapp.core.model.PhotoExportSettings
+import io.github.sophanitkeo.editingapp.core.model.PhotoFormat
+import io.github.sophanitkeo.editingapp.core.model.Player
+import io.github.sophanitkeo.editingapp.core.model.Quality
+import io.github.sophanitkeo.editingapp.core.model.RaceClockConfig
+import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
+import io.github.sophanitkeo.editingapp.core.model.Resolution
+import io.github.sophanitkeo.editingapp.core.model.Rgba
+import io.github.sophanitkeo.editingapp.core.model.ScoreEvent
+import io.github.sophanitkeo.editingapp.core.model.ScoreboardConfig
+import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
+import io.github.sophanitkeo.editingapp.core.model.Sport
+import io.github.sophanitkeo.editingapp.core.model.SportIcon
+import io.github.sophanitkeo.editingapp.core.model.StatField
+import io.github.sophanitkeo.editingapp.core.model.StatType
+import io.github.sophanitkeo.editingapp.core.model.StatsLayout
+import io.github.sophanitkeo.editingapp.core.model.StatsOverlay
+import io.github.sophanitkeo.editingapp.core.model.StickerOverlay
+import io.github.sophanitkeo.editingapp.core.model.TennisRules
+import io.github.sophanitkeo.editingapp.core.model.TextBox
+import io.github.sophanitkeo.editingapp.core.model.TextOutline
+import io.github.sophanitkeo.editingapp.core.model.TextOverlay
+import io.github.sophanitkeo.editingapp.core.model.TextStyle
+import io.github.sophanitkeo.editingapp.core.model.Transform
+import io.github.sophanitkeo.editingapp.core.model.UnitSystem
+import io.github.sophanitkeo.editingapp.core.model.VideoCodec
+import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import io.github.sophanitkeo.editingapp.core.photo
+import io.github.sophanitkeo.editingapp.core.project
+import io.github.sophanitkeo.editingapp.core.video
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+
+/** A project that uses every kind of clip, overlay and setting. */
+internal fun fullVideoProject(): VideoProject {
+    val recordedAt = 1_700_000_060_000L
+    val slowMo = video("a", 10, recordedAtEpochMs = recordedAt).copy(
+        media = MediaInfo(width = 3840, height = 2160, rotationDegrees = 90, frameRate = 240f, hasAudio = true, isHdr = true),
+        look = Look(FilterId.CLAY_COURT, 0.7f, Adjustments(brightness = 0.1f, vignette = 0.3f)),
+        badge = Badge.SLOW_MO,
+        speed = 0.25f,
+        volume = 0.5f,
+    )
+    val frame = Clip.image("f", "file:///frames/f.jpg").copy(
+        frozenFrom = FrozenFrame("content://media/a", 4 * SEC, recordedAt),
+    )
+    val overlays = listOf(
+        TextOverlay(
+            id = "t",
+            startUs = 0,
+            endUs = 2 * SEC,
+            transform = Transform(0.5f, 0.2f, 1.2f, -5f),
+            text = "NEW PB ⚡ ថ្មី",
+            style = TextStyle(font = FontId.ANTON, outline = TextOutline(), box = TextBox(), allCaps = true),
+        ),
+        BadgeOverlay(id = "b", startUs = 0, endUs = SEC, badge = Badge.PB),
+        StickerOverlay(id = "s", startUs = 0, endUs = SEC, icon = SportIcon.FIRE, color = Rgba.SIGNAL_ORANGE),
+        ScoreboardOverlay(
+            id = "sb",
+            startUs = 0,
+            endUs = 10 * SEC,
+            config = ScoreboardConfig(
+                a = Competitor("ALEX", Rgba.COURT_BLUE),
+                tennis = TennisRules(bestOf = 5, noAd = true, finalSet = FinalSetFormat.MATCH_TIEBREAK),
+            ),
+        ),
+        StatsOverlay(
+            id = "st",
+            startUs = 0,
+            endUs = 10 * SEC,
+            fields = listOf(StatField(StatType.DISTANCE, 10_000.0), StatField(StatType.CUSTOM, label = "PLACE", text = "1st")),
+            layout = StatsLayout.CARD,
+            units = UnitSystem.IMPERIAL,
+            title = "CITY 10K",
+        ),
+        RaceClockOverlay(
+            id = "rc",
+            startUs = 0,
+            endUs = 10 * SEC,
+            clock = RaceClockConfig(
+                gunTimeEpochMs = 1_700_000_000_000L,
+                anchorsUs = mapOf("content://media/a" to 60 * SEC),
+                format = ClockFormat.WITH_TENTHS,
+                label = "RACE",
+            ),
+        ),
+    )
+    return project(slowMo, frame, sport = Sport.RUNNING).copy(
+        canvas = CanvasSpec(AspectRatio.RATIO_4_5, FitMode.FIT, Rgba.NIGHT),
+        overlays = overlays,
+        scoreEvents = listOf(ScoreEvent("e1", "sb", ClipTime("a", 2 * SEC), Player.B)),
+        music = MusicTrack("content://audio/song", "Song", 180 * SEC, startOffsetUs = 5 * SEC, loop = false),
+        clipAudioLevel = 0.6f,
+        export = ExportSettings(Resolution.P2160, FrameRateCap.FPS_60, Quality.HIGH, VideoCodec.HEVC),
+    )
+}
+
+class ProjectJsonTest {
+    private val simple = project(video("a", 10))
+
+    private fun tree(text: String): JsonObject = ProjectJson.format.parseToJsonElement(text).jsonObject
+
+    @Test
+    fun `video project round trip`() {
+        val original = fullVideoProject()
+        assertEquals(original, ProjectJson.decode(ProjectJson.encode(original)))
+    }
+
+    @Test
+    fun `photo project round trip`() {
+        val original = photo().copy(
+            sport = Sport.TENNIS,
+            rotationQuarterTurns = 1,
+            flipHorizontal = true,
+            crop = CropSpec(NormalizedRect(0.1f, 0.1f, 0.9f, 0.8f), CropAspect.RATIO_4_5),
+            look = Look(FilterId.GRASS_COURT),
+            focus = FocusEffect(FocusMode.BLUR_BACKGROUND, 0.8f),
+            overlays = listOf(TextOverlay(id = "t", startUs = 0, endUs = 0, text = "MATCH WON")),
+            export = PhotoExportSettings(PhotoFormat.PNG, 100, 2048),
+        )
+        assertEquals(original, ProjectJson.decode(ProjectJson.encode(original)))
+    }
+
+    @Test
+    fun `the file is tagged by type and colors are readable`() {
+        val json = tree(ProjectJson.encode(fullVideoProject()))
+        assertEquals("video", json.getValue("type").jsonPrimitive.content)
+        assertEquals(CURRENT_SCHEMA_VERSION, json.getValue("schemaVersion").jsonPrimitive.int)
+        val overlayTypes = json.getValue("overlays").jsonArray.map { it.jsonObject.getValue("type").jsonPrimitive.content }
+        assertEquals(listOf("text", "badge", "sticker", "scoreboard", "stats", "race_clock"), overlayTypes)
+        assertEquals("#FF0E1116", json.getValue("canvas").jsonObject.getValue("background").jsonPrimitive.content)
+        assertEquals("photo", tree(ProjectJson.encode(photo())).getValue("type").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `fields added by newer versions are ignored`() {
+        val json = tree(ProjectJson.encode(simple))
+        val clip = json.getValue("clips").jsonArray[0].jsonObject
+        val extended = JsonObject(
+            json +
+                ("addedLater" to JsonPrimitive(true)) +
+                ("clips" to JsonArray(listOf(JsonObject(clip + ("stabilize" to JsonPrimitive(1)))))),
+        )
+        assertEquals(simple, ProjectJson.decode(extended.toString()))
+    }
+
+    @Test
+    fun `a file without a schema version is read as version 1`() {
+        val legacy = JsonObject(tree(ProjectJson.encode(simple)) - "schemaVersion")
+        assertEquals(simple, ProjectJson.decode(legacy.toString()))
+    }
+
+    @Test
+    fun `a file from a newer version is refused`() {
+        val newer = JsonObject(tree(ProjectJson.encode(simple)) + ("schemaVersion" to JsonPrimitive(CURRENT_SCHEMA_VERSION + 1)))
+        val error = assertFailsWith<ProjectFormatException> { ProjectJson.decode(newer.toString()) }
+        assertContains(error.message.orEmpty(), "newer version")
+    }
+
+    @Test
+    fun `damaged files are reported as format errors`() {
+        for (text in listOf("", "not json", "[1, 2]", "{\"type\":\"video\"}")) {
+            assertFailsWith<ProjectFormatException>("'$text'") { ProjectJson.decode(text) }
+        }
+        val good = ProjectJson.encode(simple)
+        val damage = listOf(
+            // A project type this version doesn't know.
+            "\"type\":\"video\"" to "\"type\":\"audio\"",
+            // Not a color.
+            "\"#FF000000\"" to "\"#XYZ\"",
+            // A clip that ends before it starts.
+            "\"trimEndUs\":10000000" to "\"trimEndUs\":-5",
+            // Not a number.
+            "\"schemaVersion\":1" to "\"schemaVersion\":{}",
+        )
+        for ((find, replacement) in damage) {
+            assertContains(good, find)
+            val text = good.replace(find, replacement)
+            assertFailsWith<ProjectFormatException>(text) { ProjectJson.decode(text) }
+        }
+    }
+}

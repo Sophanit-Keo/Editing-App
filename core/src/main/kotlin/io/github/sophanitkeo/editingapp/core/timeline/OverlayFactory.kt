@@ -1,0 +1,59 @@
+package io.github.sophanitkeo.editingapp.core.timeline
+
+import io.github.sophanitkeo.editingapp.core.model.Badge
+import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
+import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
+import io.github.sophanitkeo.editingapp.core.model.ScoreboardConfig
+import io.github.sophanitkeo.editingapp.core.model.ScoreboardKind
+import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
+import io.github.sophanitkeo.editingapp.core.model.Sport
+import io.github.sophanitkeo.editingapp.core.model.SportIcon
+import io.github.sophanitkeo.editingapp.core.model.StatsOverlay
+import io.github.sophanitkeo.editingapp.core.model.StickerOverlay
+import io.github.sophanitkeo.editingapp.core.model.TextOverlay
+import io.github.sophanitkeo.editingapp.core.model.TextStyle
+import io.github.sophanitkeo.editingapp.core.model.UnitSystem
+import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import io.github.sophanitkeo.editingapp.core.sports.SportDefaults
+
+/** New overlays with sensible defaults for the project's sport and length. */
+object OverlayFactory {
+
+    /** A short text at the playhead. */
+    fun text(id: String, project: VideoProject, playheadUs: Long, text: String, style: TextStyle = TextStyle()): TextOverlay {
+        val (start, end) = VideoEdits.defaultTiming(project, playheadUs)
+        return TextOverlay(id = id, startUs = start, endUs = end, text = text, style = style)
+    }
+
+    fun badge(id: String, project: VideoProject, playheadUs: Long, badge: Badge): BadgeOverlay {
+        val (start, end) = VideoEdits.defaultTiming(project, playheadUs)
+        return BadgeOverlay(id = id, startUs = start, endUs = end, badge = badge)
+    }
+
+    fun sticker(id: String, project: VideoProject, playheadUs: Long, icon: SportIcon): StickerOverlay {
+        val (start, end) = VideoEdits.defaultTiming(project, playheadUs)
+        return StickerOverlay(id = id, startUs = start, endUs = end, icon = icon)
+    }
+
+    /** A scoreboard for the whole video: tennis scoring for tennis, a points counter otherwise. */
+    fun scoreboard(id: String, project: VideoProject): ScoreboardOverlay {
+        val kind = if (project.sport == Sport.TENNIS) ScoreboardKind.TENNIS else ScoreboardKind.POINTS
+        return ScoreboardOverlay(id = id, startUs = 0, endUs = fullLengthUs(project), config = ScoreboardConfig(kind = kind))
+    }
+
+    /** A stats bar with the usual fields for the project's sport, for the whole video. */
+    fun stats(id: String, project: VideoProject, units: UnitSystem): StatsOverlay =
+        StatsOverlay(
+            id = id,
+            startUs = 0,
+            endUs = fullLengthUs(project),
+            fields = SportDefaults.statFields(project.sport),
+            units = units,
+        )
+
+    fun raceClock(id: String, project: VideoProject): RaceClockOverlay =
+        RaceClockOverlay(id = id, startUs = 0, endUs = fullLengthUs(project))
+
+    private fun fullLengthUs(project: VideoProject): Long =
+        project.durationUs.coerceAtLeast(VideoEdits.MIN_OVERLAY_DURATION_US)
+}
