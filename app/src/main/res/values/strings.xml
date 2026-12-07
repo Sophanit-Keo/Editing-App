@@ -84,6 +84,51 @@
     <string name="message_freeze_failed">Couldn\'t grab this frame.</string>
     <string name="message_save_failed">Couldn\'t save your changes. Check that your phone has free space.</string>
 
+    <!-- Export -->
+    <string name="action_export">Export</string>
+    <string name="action_share">Share</string>
+    <string name="action_open">Open</string>
+    <string name="action_try_again">Try again</string>
+    <string name="export_title">Export video</string>
+    <string name="export_summary">%1$d × %2$d · %3$s · about %4$s</string>
+    <string name="export_resolution">Resolution</string>
+    <string name="export_resolution_720">720p</string>
+    <string name="export_resolution_1080">1080p</string>
+    <string name="export_resolution_4k">4K</string>
+    <string name="export_frame_rate">Frame rate</string>
+    <string name="export_fps">%d fps</string>
+    <string name="export_quality">Quality</string>
+    <string name="export_quality_standard">Standard</string>
+    <string name="export_quality_high">High</string>
+    <string name="export_format">Format</string>
+    <string name="export_codec_h264">H.264</string>
+    <string name="export_codec_hevc">HEVC</string>
+    <string name="export_codec_h264_hint">Plays on every phone and in every app.</string>
+    <string name="export_codec_hevc_hint">Smaller files at the same quality. Some older phones and apps can\'t play it.</string>
+    <string name="export_running_title">Exporting…</string>
+    <string name="export_preparing">Getting ready…</string>
+    <string name="export_percent">%d%%</string>
+    <string name="export_running_hint">The export keeps going if you leave the app.</string>
+    <string name="export_cancel">Cancel export</string>
+    <string name="export_hide">Hide</string>
+    <string name="export_done_title">Your video is ready</string>
+    <string name="export_done_body">Saved in your gallery, in %1$s.</string>
+    <string name="export_failed_title">The export didn\'t finish</string>
+    <string name="export_failed_media">A clip\'s file can\'t be read. It may have been moved or deleted.</string>
+    <string name="export_failed_decoder">This phone can\'t read one of the clips.</string>
+    <string name="export_failed_encoder">This phone can\'t make a video with these settings. Try a lower resolution, 30 fps or H.264.</string>
+    <string name="export_failed_storage">Couldn\'t save the video. Check that your phone has free space.</string>
+    <string name="export_failed_permission">To save videos to your gallery, allow access to your phone\'s storage.</string>
+    <string name="export_failed_unknown">Something went wrong while exporting.</string>
+    <string name="export_open_failed">No app on this phone can play this video.</string>
+    <string name="notification_channel_progress">Exports in progress</string>
+    <string name="notification_channel_result">Finished exports</string>
+    <string name="notification_exporting">Exporting “%s”</string>
+    <string name="notification_exporting_video">Exporting a video</string>
+    <string name="notification_export_done">Your video is ready</string>
+    <string name="notification_export_done_body">“%s” is in your gallery. Tap to watch it.</string>
+    <string name="notification_export_failed">“%s” didn\'t export</string>
+
     <!-- Settings -->
     <string name="settings_title">Settings</string>
     <string name="settings_units">Units</string>

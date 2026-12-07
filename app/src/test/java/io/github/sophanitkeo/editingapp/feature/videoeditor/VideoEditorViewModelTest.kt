@@ -9,13 +9,23 @@ import androidx.media3.common.Player
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.Clip
+import io.github.sophanitkeo.editingapp.core.model.ExportSettings
+import io.github.sophanitkeo.editingapp.core.model.FrameRateCap
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
 import io.github.sophanitkeo.editingapp.core.model.MediaKind
+import io.github.sophanitkeo.editingapp.core.model.Resolution
+import io.github.sophanitkeo.editingapp.core.model.VideoCodec
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.store.ProjectStore
 import io.github.sophanitkeo.editingapp.data.ProbedMedia
 import io.github.sophanitkeo.editingapp.data.ProjectFactory
 import io.github.sophanitkeo.editingapp.data.ProjectRepository
+import io.github.sophanitkeo.editingapp.export.ExportChoices
+import io.github.sophanitkeo.editingapp.export.ExportFailure
+import io.github.sophanitkeo.editingapp.export.ExportQueue
+import io.github.sophanitkeo.editingapp.export.ExportRun
+import io.github.sophanitkeo.editingapp.export.ExportStatus
+import io.github.sophanitkeo.editingapp.export.SavedVideo
 import io.github.sophanitkeo.editingapp.media.PreviewState
 import io.github.sophanitkeo.editingapp.media.ProjectPreview
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -56,11 +67,13 @@ private class FakePreview : ProjectPreview {
     val shown = mutableListOf<Pair<VideoProject, Long>>()
     val seeks = mutableListOf<Long>()
     var scrubModeOn = false
+    var stopped = false
     var released = false
 
     override fun show(project: VideoProject, positionUs: Long) {
         shown += project to positionUs
         this.positionUs = positionUs
+        stopped = false
     }
 
     override fun play() = mutableState.update { it.copy(isPlaying = true, playWhenReady = true, hasEnded = false) }
@@ -76,8 +89,32 @@ private class FakePreview : ProjectPreview {
         scrubModeOn = scrubbing
     }
 
+    override fun stop() {
+        stopped = true
+    }
+
     override fun release() {
         released = true
+    }
+}
+
+/** Stands in for WorkManager: exports run only when a test moves them along. */
+private class FakeExportQueue : ExportQueue {
+    val runs = MutableStateFlow<ExportRun?>(null)
+    val started = mutableListOf<String>()
+    val cancelled = mutableListOf<String>()
+    private var nextRun = 1
+
+    override fun latest(projectId: String): Flow<ExportRun?> = runs
+
+    override fun start(projectId: String): String {
+        started += projectId
+        return "run${nextRun++}"
+    }
+
+    override fun cancel(projectId: String) {
+        cancelled += projectId
+        runs.update { it?.copy(status = ExportStatus.Idle) }
     }
 }
 
@@ -97,6 +134,8 @@ class VideoEditorViewModelTest {
     private val grabbed = mutableListOf<Triple<String, Long, File>>()
     private var grabFailure: IOException? = null
     private var probed: Map<Uri, ProbedMedia> = emptyMap()
+    private val exportQueue = FakeExportQueue()
+    private var choices = ExportChoices()
 
     // 0–10 s: a, 10–14 s: b, 14–17 s: c (a photo).
     private val clipA = Clip.video("a", "content://media/a", 10_000_000, MediaInfo(1920, 1080, frameRate = 30f, hasAudio = true))
@@ -141,6 +180,8 @@ class VideoEditorViewModelTest {
                         target.writeBytes(byteArrayOf(1))
                     },
                     saveScope = saveScope,
+                    exportQueue = exportQueue,
+                    exportChoices = { choices },
                     now = { 5_000L },
                 )
             }
@@ -484,5 +525,181 @@ class VideoEditorViewModelTest {
         vm.play()
 
         assertEquals(0f, preview.shown.last().first.clips[0].volume)
+    }
+
+    // ---- Export ---------------------------------------------------------------------------------
+
+    private suspend fun savedProject(): VideoProject = projects.load("p1") as VideoProject
+
+    @Test
+    fun `export saves the latest edits, then starts in the background`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.moveTo(5_000_000)
+        vm.split()
+        vm.openExport()
+        vm.startExport()
+        assertEquals(ExportStatus.Running(), vm.exportState.value.status)
+        advanceUntilIdle()
+
+        assertEquals(listOf("p1"), exportQueue.started)
+        assertEquals(4, savedProject().clips.size)
+        // The queue hasn't reported the export yet, so it shows as getting ready.
+        assertEquals(ExportStatus.Running(), vm.exportState.value.status)
+    }
+
+    @Test
+    fun `the editor follows its export to the result, even with the sheet hidden`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.openExport()
+        vm.startExport()
+        advanceUntilIdle()
+        exportQueue.runs.value = ExportRun("run1", ExportStatus.Running(0.4f))
+        advanceUntilIdle()
+        assertEquals(ExportStatus.Running(0.4f), vm.exportState.value.status)
+
+        vm.closeExport()
+        assertFalse(vm.exportState.value.sheetOpen)
+        val video = SavedVideo("content://media/external/video/media/7", "Club final.mp4")
+        exportQueue.runs.value = ExportRun("run1", ExportStatus.Done(video))
+        advanceUntilIdle()
+        assertEquals(ExportStatus.Done(video), vm.exportState.value.status)
+        assertTrue(vm.exportState.value.sheetOpen)
+
+        // Once seen and put away, the result is gone and the sheet is ready for the next export.
+        vm.closeExport()
+        assertEquals(ExportStatus.Idle, vm.exportState.value.status)
+        assertFalse(vm.exportState.value.sheetOpen)
+    }
+
+    @Test
+    fun `an old result isn't shown, but an export seen running is followed`() = runTest(dispatcher) {
+        exportQueue.runs.value = ExportRun("old", ExportStatus.Done(SavedVideo("content://media/old", "old.mp4")))
+        val vm = editor()
+        assertEquals(ExportStatus.Idle, vm.exportState.value.status)
+
+        // An export started on an earlier visit, still running.
+        exportQueue.runs.value = ExportRun("earlier", ExportStatus.Running(0.9f))
+        advanceUntilIdle()
+        assertEquals(ExportStatus.Running(0.9f), vm.exportState.value.status)
+        exportQueue.runs.value = ExportRun("earlier", ExportStatus.Failed(ExportFailure.ENCODER))
+        advanceUntilIdle()
+        assertEquals(ExportStatus.Failed(ExportFailure.ENCODER), vm.exportState.value.status)
+        assertTrue(vm.exportState.value.sheetOpen)
+    }
+
+    @Test
+    fun `a new export doesn't show the result of the one before`() = runTest(dispatcher) {
+        exportQueue.runs.value = ExportRun("old", ExportStatus.Done(SavedVideo("content://media/old", "old.mp4")))
+        val vm = editor()
+        vm.startExport()
+        advanceUntilIdle()
+        // Until the queue reports the new export, the old run is still the latest it knows.
+        assertEquals(ExportStatus.Running(), vm.exportState.value.status)
+        exportQueue.runs.value = ExportRun("run1", ExportStatus.Running())
+        advanceUntilIdle()
+        assertEquals(ExportStatus.Running(), vm.exportState.value.status)
+    }
+
+    @Test
+    fun `cancelling stops the export and shows the settings again`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.startExport()
+        advanceUntilIdle()
+        exportQueue.runs.value = ExportRun("run1", ExportStatus.Running(0.1f))
+        advanceUntilIdle()
+
+        vm.cancelExport()
+        advanceUntilIdle()
+        assertEquals(listOf("p1"), exportQueue.cancelled)
+        assertEquals(ExportStatus.Idle, vm.exportState.value.status)
+    }
+
+    @Test
+    fun `export settings are saved, and undo leaves them alone`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.moveTo(5_000_000)
+        vm.split()
+        val settings = ExportSettings(resolution = Resolution.P720, frameRate = FrameRateCap.FPS_60)
+        vm.setExportSettings(settings)
+        vm.undo()
+        advanceUntilIdle()
+
+        assertEquals(3, vm.clips.size)
+        assertEquals(settings, vm.uiState.value.project!!.export)
+        assertEquals(settings, savedProject().export)
+        vm.redo()
+        assertEquals(4, vm.clips.size)
+        assertEquals(settings, vm.uiState.value.project!!.export)
+    }
+
+    @Test
+    fun `settings this phone can't export are replaced before exporting`() = runTest(dispatcher) {
+        val vm = editor(project.copy(export = ExportSettings(resolution = Resolution.P2160, codec = VideoCodec.HEVC)))
+        vm.startExport()
+        advanceUntilIdle()
+
+        val saved = savedProject().export
+        assertEquals(Resolution.P1080, saved.resolution)
+        assertEquals(VideoCodec.H264, saved.codec)
+        assertEquals(listOf("p1"), exportQueue.started)
+    }
+
+    @Test
+    fun `the sheet offers what this phone can do`() = runTest(dispatcher) {
+        choices = ExportChoices(listOf(Resolution.P720, Resolution.P1080, Resolution.P2160), listOf(VideoCodec.H264, VideoCodec.HEVC))
+        val vm = editor()
+        vm.openExport()
+        advanceUntilIdle()
+        assertEquals(choices, vm.exportState.value.choices)
+    }
+
+    @Test
+    fun `the preview frees its decoders while the sheet shows a running export`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.moveTo(3_000_000)
+        vm.openExport()
+        assertFalse(preview.stopped)
+        vm.startExport()
+        assertTrue(preview.stopped)
+        advanceUntilIdle()
+        exportQueue.runs.value = ExportRun("run1", ExportStatus.Running(0.5f))
+        advanceUntilIdle()
+        assertTrue(preview.stopped)
+
+        // Hiding the sheet to keep editing brings the preview back, at the playhead.
+        vm.closeExport()
+        assertFalse(preview.stopped)
+        assertEquals(project to 3_000_000L, preview.shown.last())
+
+        // Watching the export again frees them again, until it's done.
+        vm.openExport()
+        assertTrue(preview.stopped)
+        exportQueue.runs.value = ExportRun("run1", ExportStatus.Done(SavedVideo("content://media/7", "video.mp4")))
+        advanceUntilIdle()
+        assertFalse(preview.stopped)
+    }
+
+    @Test
+    fun `opening the export sheet pauses playback`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.play()
+        vm.openExport()
+        assertFalse(preview.mutableState.value.playWhenReady)
+        assertTrue(vm.exportState.value.sheetOpen)
+    }
+
+    @Test
+    fun `without storage access, the export waits for it`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.openExport()
+        vm.onStoragePermissionDenied()
+        assertEquals(ExportStatus.Failed(ExportFailure.STORAGE_PERMISSION), vm.exportState.value.status)
+        assertTrue(exportQueue.started.isEmpty())
+
+        // Allowed on the second try.
+        vm.startExport()
+        assertEquals(ExportStatus.Running(), vm.exportState.value.status)
+        advanceUntilIdle()
+        assertEquals(listOf("p1"), exportQueue.started)
     }
 }

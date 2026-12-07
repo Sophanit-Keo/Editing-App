@@ -27,6 +27,13 @@ data class History<T>(
 
     fun replacePresent(state: T): History<T> = copy(present = state)
 
+    /**
+     * Applies [transform] to every state, past and future included, without adding a step. For settings that
+     * aren't edits, such as how a project exports: undo shouldn't take them back.
+     */
+    fun map(transform: (T) -> T): History<T> =
+        copy(past = past.map(transform), present = transform(present), future = future.map(transform))
+
     fun undo(): History<T> {
         if (!canUndo) return this
         return copy(past = past.dropLast(1), present = past.last(), future = listOf(present) + future)

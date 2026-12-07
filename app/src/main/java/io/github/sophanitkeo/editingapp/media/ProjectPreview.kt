@@ -34,6 +34,12 @@ interface ProjectPreview {
     /** Faster, less exact seeking while the user drags the timeline. */
     fun setScrubbing(scrubbing: Boolean)
 
+    /**
+     * Frees the decoders for something that needs them more, such as an export, keeping the last frame on screen.
+     * The next [show] loads the project again.
+     */
+    fun stop()
+
     fun release()
 }
 
@@ -66,6 +72,11 @@ class PlayerPreview(context: Context, private val shortEdge: Int = DEFAULT_SHORT
     override fun seekTo(positionUs: Long) = controller.seekTo(positionUs)
 
     override fun setScrubbing(scrubbing: Boolean) = controller.setScrubbing(scrubbing)
+
+    override fun stop() {
+        controller.stop()
+        shownPlan = null
+    }
 
     override fun release() {
         controller.release()

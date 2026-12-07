@@ -2,7 +2,13 @@ package io.github.sophanitkeo.editingapp
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.storage.StorageManager
+import androidx.annotation.OptIn
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.transformer.ExportException
+import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import io.github.sophanitkeo.editingapp.core.render.RenderPlan
 import io.github.sophanitkeo.editingapp.core.store.ProjectStore
 import io.github.sophanitkeo.editingapp.data.MediaAccess
 import io.github.sophanitkeo.editingapp.data.MediaProbe
@@ -10,10 +16,21 @@ import io.github.sophanitkeo.editingapp.data.ProjectFactory
 import io.github.sophanitkeo.editingapp.data.ProjectRepository
 import io.github.sophanitkeo.editingapp.data.SettingsRepository
 import io.github.sophanitkeo.editingapp.data.settingsDataStore
+import io.github.sophanitkeo.editingapp.export.DeviceVideoEncoders
+import io.github.sophanitkeo.editingapp.export.ExportDependencies
+import io.github.sophanitkeo.editingapp.export.ExportError
+import io.github.sophanitkeo.editingapp.export.ExportErrors
+import io.github.sophanitkeo.editingapp.export.ExportQueue
+import io.github.sophanitkeo.editingapp.export.GallerySaver
+import io.github.sophanitkeo.editingapp.export.WorkExportQueue
+import io.github.sophanitkeo.editingapp.media.CompositionFactory
+import io.github.sophanitkeo.editingapp.media.Purpose
+import io.github.sophanitkeo.editingapp.media.VideoExporter
+import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import java.io.File
 
 /**
  * Hand-written dependency container. The app is small enough that a DI framework would add more
@@ -38,10 +55,54 @@ class AppContainer(context: Context) {
 
     val projectFactory = ProjectFactory()
 
+    val gallerySaver = GallerySaver(appContext, album = appContext.getString(R.string.app_name))
+
+    val videoEncoders = DeviceVideoEncoders()
+
+    /** Exports run in WorkManager, which starts on first use. */
+    val exportQueue: ExportQueue by lazy { WorkExportQueue(appContext) }
+
+    val exportDependencies: ExportDependencies by lazy {
+        val exporter = VideoExporter(appContext)
+        ExportDependencies(
+            loadProject = { id -> projectRepository.load(id) as? VideoProject },
+            render = { plan, output, onProgress -> render(exporter, plan, output, onProgress) },
+            save = gallerySaver::saveVideo,
+            workDir = workDir,
+            freeSpaceBytes = { allocatableBytes(appContext, workDir) },
+        )
+    }
+
+    private val workDir = File(appContext.cacheDir, "exports")
+
     val versionName: String = try {
         appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName.orEmpty()
     } catch (e: PackageManager.NameNotFoundException) {
         ""
+    }
+}
+
+/** Space an app may use on the storage holding [dir], including cached files Android would clear for it. */
+private fun allocatableBytes(context: Context, dir: File): Long {
+    val storage = context.getSystemService(StorageManager::class.java)
+    return try {
+        storage.getAllocatableBytes(storage.getUuidForPath(dir))
+    } catch (e: IOException) {
+        dir.usableSpace
+    }
+}
+
+@OptIn(UnstableApi::class)
+private suspend fun render(
+    exporter: VideoExporter,
+    plan: RenderPlan,
+    output: File,
+    onProgress: (Float) -> Unit,
+) {
+    try {
+        exporter.export(CompositionFactory.create(plan, Purpose.EXPORT), plan, output, onProgress)
+    } catch (e: ExportException) {
+        throw ExportError(ExportErrors.failureFor(e), e)
     }
 }
 

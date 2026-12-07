@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.Player
 import io.github.sophanitkeo.editingapp.core.model.Clip
+import io.github.sophanitkeo.editingapp.core.model.ExportSettings
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.timeline.History
 import io.github.sophanitkeo.editingapp.core.timeline.TimelineMath
@@ -15,6 +16,11 @@ import io.github.sophanitkeo.editingapp.core.timeline.durationUs
 import io.github.sophanitkeo.editingapp.data.ProbedMedia
 import io.github.sophanitkeo.editingapp.data.ProjectFactory
 import io.github.sophanitkeo.editingapp.data.ProjectRepository
+import io.github.sophanitkeo.editingapp.export.ExportChoices
+import io.github.sophanitkeo.editingapp.export.ExportFailure
+import io.github.sophanitkeo.editingapp.export.ExportQueue
+import io.github.sophanitkeo.editingapp.export.ExportRun
+import io.github.sophanitkeo.editingapp.export.ExportStatus
 import io.github.sophanitkeo.editingapp.media.PreviewState
 import io.github.sophanitkeo.editingapp.media.ProjectPreview
 import kotlinx.coroutines.CancellationException
@@ -66,6 +72,13 @@ data class VideoEditorUiState(
     val canDeleteSelected: Boolean get() = selectedClip != null && (project?.clips?.size ?: 0) > 1
 }
 
+/** The export sheet: the settings to pick, then how the export is going and where the video went. */
+data class ExportUiState(
+    val sheetOpen: Boolean = false,
+    val choices: ExportChoices = ExportChoices(),
+    val status: ExportStatus = ExportStatus.Idle,
+)
+
 /** Short messages for the snackbar. */
 sealed interface EditorMessage {
     data object SplitNotPossible : EditorMessage
@@ -103,6 +116,9 @@ class VideoEditorViewModel(
     private val grabFrame: suspend (uri: String, sourceUs: Long, target: File) -> Unit,
     /** For the last save, which must finish after the editor has closed. */
     private val saveScope: CoroutineScope,
+    private val exportQueue: ExportQueue,
+    /** What this phone can export the project as. May take a moment the first time. */
+    private val exportChoices: suspend (VideoProject) -> ExportChoices,
     private val now: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
@@ -131,6 +147,26 @@ class VideoEditorViewModel(
     /** One-time messages for the snackbar. */
     val messageFlow: Flow<EditorMessage> = messages.receiveAsFlow()
 
+    private val _exportState = MutableStateFlow(ExportUiState())
+
+    /** The export sheet. Kept apart from [uiState] because progress changes often. */
+    val exportState: StateFlow<ExportUiState> = _exportState.asStateFlow()
+
+    /** The latest export of this project, from the queue. */
+    private var latestRun: ExportRun? = null
+
+    /** The export whose result this editor shows: one it started, or one it saw running. */
+    private var followedRunId: String? = null
+
+    /** Between tapping Export and the queue taking the export, while the project saves. */
+    private var exportStarting = false
+
+    /** Why an export couldn't even start. */
+    private var startFailure: ExportFailure? = null
+
+    /** The preview has let go of its decoders so the export can have them. */
+    private var previewOnHold = false
+
     private var scrubbing = false
     private var reloadJob: Job? = null
     private var saveJob: Job? = null
@@ -145,6 +181,14 @@ class VideoEditorViewModel(
             preview.state.collect { state ->
                 if (wasPlaying && !state.isPlaying && !scrubbing) syncPlayheadWithPlayback()
                 wasPlaying = state.isPlaying
+            }
+        }
+        viewModelScope.launch {
+            exportQueue.latest(projectId).collect { run ->
+                latestRun = run
+                // An export seen running here has its result shown here. Older results stay in the notifications.
+                if (run?.status is ExportStatus.Running) followedRunId = run.id
+                publishExport()
             }
         }
     }
@@ -166,6 +210,7 @@ class VideoEditorViewModel(
         lastSaved = project
         publish()
         preview.show(project, 0)
+        updateExportChoices(project)
     }
 
     // ---- Playback -------------------------------------------------------------------------------
@@ -383,6 +428,130 @@ class VideoEditorViewModel(
         }
     }
 
+    // ---- Export ---------------------------------------------------------------------------------
+
+    fun openExport() {
+        val project = present ?: return
+        finishContinuousEdit()
+        pause()
+        _exportState.update { it.copy(sheetOpen = true) }
+        holdPreviewForExport()
+        // Clips may have changed since the choices were worked out, adding or removing 4K footage.
+        updateExportChoices(project)
+    }
+
+    /** Hides the sheet. A running export goes on; a result, once seen, is put away. */
+    fun closeExport() {
+        val status = _exportState.value.status
+        if (status is ExportStatus.Done || status is ExportStatus.Failed) {
+            followedRunId = null
+            startFailure = null
+        }
+        _exportState.update { it.copy(sheetOpen = false) }
+        publishExport()
+    }
+
+    /** Export settings belong to the project, but changing them isn't an edit: undo leaves them alone. */
+    fun setExportSettings(settings: ExportSettings) {
+        val current = history ?: return
+        if (current.present.export == settings) return
+        finishContinuousEdit()
+        history = current.map { it.copy(export = settings) }
+        publish()
+        scheduleSave()
+    }
+
+    /** Saves the project and exports it in the background with its export settings. */
+    fun startExport() {
+        val project = present ?: return
+        if (exportStarting || _exportState.value.status is ExportStatus.Running) return
+        finishContinuousEdit()
+        pause()
+        exportStarting = true
+        startFailure = null
+        publishExport()
+        viewModelScope.launch {
+            try {
+                val choices = choicesFor(project)
+                _exportState.update { it.copy(choices = choices) }
+                setExportSettings(choices.coerce(present?.export ?: project.export))
+                saveJob?.cancel()
+                if (save()) {
+                    followedRunId = exportQueue.start(projectId)
+                } else {
+                    startFailure = ExportFailure.STORAGE
+                }
+            } finally {
+                exportStarting = false
+                publishExport()
+            }
+        }
+    }
+
+    fun cancelExport() {
+        exportQueue.cancel(projectId)
+    }
+
+    /** Before Android 10, saving to the gallery needs storage access, and the user said no. */
+    fun onStoragePermissionDenied() {
+        startFailure = ExportFailure.STORAGE_PERMISSION
+        publishExport()
+    }
+
+    private fun updateExportChoices(project: VideoProject) {
+        viewModelScope.launch {
+            val choices = choicesFor(project)
+            _exportState.update { it.copy(choices = choices) }
+        }
+    }
+
+    private suspend fun choicesFor(project: VideoProject): ExportChoices = try {
+        exportChoices(project)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        // Then the choices every phone can do.
+        Log.w(TAG, "Couldn't ask which video encoders this phone has", e)
+        ExportChoices()
+    }
+
+    private fun publishExport() {
+        val run = latestRun
+        val status = when {
+            exportStarting -> ExportStatus.Running()
+            startFailure != null -> ExportStatus.Failed(startFailure ?: ExportFailure.UNKNOWN)
+            run?.status is ExportStatus.Running -> run.status
+            followedRunId == null -> ExportStatus.Idle
+            // Started here, but the queue hasn't reported it yet.
+            run?.id != followedRunId -> ExportStatus.Running()
+            else -> run?.status ?: ExportStatus.Idle
+        }
+        _exportState.update { state ->
+            // When an export followed here finishes, its result comes up, even if the sheet was hidden.
+            val finished = state.status is ExportStatus.Running &&
+                (status is ExportStatus.Done || status is ExportStatus.Failed)
+            state.copy(status = status, sheetOpen = state.sheetOpen || finished)
+        }
+        holdPreviewForExport()
+    }
+
+    /**
+     * While the sheet shows a running export, the preview frees its decoders: phones have only so many, and 4K
+     * footage needs several. Hiding the sheet to keep editing brings the preview back.
+     */
+    private fun holdPreviewForExport() {
+        val state = _exportState.value
+        val hold = state.sheetOpen && state.status is ExportStatus.Running
+        if (hold == previewOnHold) return
+        previewOnHold = hold
+        if (hold) {
+            reloadJob?.cancel()
+            preview.stop()
+        } else {
+            showPresent()
+        }
+    }
+
     // ---- Undo and redo --------------------------------------------------------------------------
 
     fun undo() {
@@ -417,15 +586,18 @@ class VideoEditorViewModel(
         }
     }
 
-    private suspend fun save() = saveLock.withLock {
-        val project = present ?: return@withLock
-        if (project == lastSaved) return@withLock
+    /** Saves the present project if it changed. False when that failed. */
+    private suspend fun save(): Boolean = saveLock.withLock {
+        val project = present ?: return@withLock false
+        if (project == lastSaved) return@withLock true
         try {
             projects.save(project.copy(updatedAtEpochMs = now()))
             lastSaved = project
+            true
         } catch (e: IOException) {
             Log.w(TAG, "Couldn't save project $projectId", e)
             messages.trySend(EditorMessage.SaveFailed)
+            false
         }
     }
 
@@ -530,6 +702,7 @@ class VideoEditorViewModel(
     }
 
     private fun showPresent() {
+        if (previewOnHold) return
         present?.let { preview.show(it, _playheadUs.value) }
     }
 

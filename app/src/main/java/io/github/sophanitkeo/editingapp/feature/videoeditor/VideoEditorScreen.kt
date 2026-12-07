@@ -1,5 +1,11 @@
 package io.github.sophanitkeo.editingapp.feature.videoeditor
 
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -29,6 +35,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -38,8 +45,13 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +62,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -60,6 +74,9 @@ import androidx.media3.ui.compose.ContentFrame
 import io.github.sophanitkeo.editingapp.LocalAppContainer
 import io.github.sophanitkeo.editingapp.R
 import io.github.sophanitkeo.editingapp.core.sports.DurationFormat
+import io.github.sophanitkeo.editingapp.export.ExportStatus
+import io.github.sophanitkeo.editingapp.export.SavedVideo
+import io.github.sophanitkeo.editingapp.export.VideoIntents
 import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.Timeline
 import io.github.sophanitkeo.editingapp.media.FrameGrabber
 import io.github.sophanitkeo.editingapp.media.PlayerPreview
@@ -67,6 +84,7 @@ import io.github.sophanitkeo.editingapp.media.PreviewState
 
 private const val MAX_ADDED_ITEMS = 50
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
     val container = LocalAppContainer.current
@@ -83,9 +101,12 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
             keepAccess = { container.mediaAccess.keep(it) },
             grabFrame = { uri, sourceUs, target -> grabber.grab(uri, sourceUs, target) },
             saveScope = container.appScope,
+            exportQueue = container.exportQueue,
+            exportChoices = container.videoEncoders::choicesFor,
         )
     }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val exportState by viewModel.exportState.collectAsStateWithLifecycle()
     val previewState by viewModel.previewState.collectAsStateWithLifecycle()
     val playhead = viewModel.playheadUs.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -94,6 +115,28 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
     val pickMedia = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(MAX_ADDED_ITEMS),
     ) { uris -> viewModel.addMedia(uris) }
+
+    // Notifications show the export's progress and result. Asked once per visit; exports work without them.
+    var askedForNotifications by rememberSaveable { mutableStateOf(false) }
+    val askForNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        viewModel.startExport()
+    }
+    val askForStorage = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) viewModel.startExport() else viewModel.onStoragePermissionDenied()
+    }
+    val startExport = {
+        when {
+            // Before Android 10, saving to the gallery needs storage access.
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !context.has(Manifest.permission.WRITE_EXTERNAL_STORAGE) ->
+                askForStorage.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !askedForNotifications &&
+                !context.has(Manifest.permission.POST_NOTIFICATIONS) -> {
+                askedForNotifications = true
+                askForNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            else -> viewModel.startExport()
+        }
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.messageFlow.collect { message ->
@@ -125,13 +168,37 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
         if (state.panel != null) viewModel.closePanel() else viewModel.selectClip(null)
     }
 
+    val project = state.project
+    if (exportState.sheetOpen && project != null) {
+        ModalBottomSheet(
+            onDismissRequest = viewModel::closeExport,
+            // Opens all the way: the sheet is short, and half of it would hide the Export button.
+            sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)),
+        ) {
+            ExportSheetContent(
+                project = project,
+                state = exportState,
+                actions = ExportActions(
+                    onSettingsChange = viewModel::setExportSettings,
+                    onExport = startExport,
+                    onCancel = viewModel::cancelExport,
+                    onShare = { video -> context.share(video) },
+                    onOpen = { video -> context.open(video) },
+                    onClose = viewModel::closeExport,
+                ),
+            )
+        }
+    }
+
     VideoEditorContent(
         state = state,
         previewState = previewState,
         playheadUs = { playhead.value },
         snackbarHostState = snackbarHostState,
+        exportStatus = exportState.status,
         actions = VideoEditorActions(
             onBack = onBack,
+            onExport = viewModel::openExport,
             onUndo = viewModel::undo,
             onRedo = viewModel::redo,
             onTogglePlayback = viewModel::togglePlayback,
@@ -166,6 +233,23 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
     )
 }
 
+private fun Context.has(permission: String): Boolean =
+    ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+private fun Context.share(video: SavedVideo) {
+    val uri = video.uri?.toUri() ?: return
+    startActivity(VideoIntents.share(uri, getString(R.string.action_share)))
+}
+
+private fun Context.open(video: SavedVideo) {
+    val uri = video.uri?.toUri() ?: return
+    try {
+        startActivity(VideoIntents.view(uri))
+    } catch (e: ActivityNotFoundException) {
+        Toast.makeText(this, R.string.export_open_failed, Toast.LENGTH_SHORT).show()
+    }
+}
+
 /** The live preview: Media3's surface, keeping the last frame while a new version of the project loads. */
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
@@ -178,6 +262,7 @@ private fun PlayerView(player: Player?, modifier: Modifier) {
 /** Everything the editor screen can ask for. Defaults do nothing, for previews and tests. */
 class VideoEditorActions(
     val onBack: () -> Unit = {},
+    val onExport: () -> Unit = {},
     val onUndo: () -> Unit = {},
     val onRedo: () -> Unit = {},
     val onTogglePlayback: () -> Unit = {},
@@ -206,6 +291,7 @@ fun VideoEditorContent(
     snackbarHostState: SnackbarHostState,
     actions: VideoEditorActions,
     preview: @Composable (Modifier) -> Unit,
+    exportStatus: ExportStatus = ExportStatus.Idle,
 ) {
     Scaffold(
         topBar = {
@@ -224,6 +310,11 @@ fun VideoEditorContent(
                     }
                     IconButton(onClick = actions.onRedo, enabled = state.canRedo) {
                         Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = stringResource(R.string.action_redo))
+                    }
+                    if (state.project != null) {
+                        Box(Modifier.padding(start = 4.dp, end = 12.dp)) {
+                            ExportButton(exportStatus, onClick = actions.onExport, enabled = state.work == null)
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
@@ -361,7 +452,7 @@ private fun WorkIndicator(work: EditorWork?) {
         },
     )
     Column(Modifier.fillMaxWidth()) {
-        LinearProgressIndicator(Modifier.fillMaxWidth())
+        LinearProgressIndicator(Modifier.fillMaxWidth(), trackColor = MaterialTheme.colorScheme.surfaceContainerHighest)
         Text(
             label,
             style = MaterialTheme.typography.labelSmall,

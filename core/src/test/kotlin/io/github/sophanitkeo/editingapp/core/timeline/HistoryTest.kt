@@ -51,6 +51,16 @@ class HistoryTest {
     }
 
     @Test
+    fun `mapping changes every state without adding a step`() {
+        val history = History.of(1).push(2).push(3).undo().map { it * 10 }
+        assertEquals(listOf(10), history.past)
+        assertEquals(20, history.present)
+        assertEquals(listOf(30), history.future)
+        assertEquals(10, history.undo().present)
+        assertEquals(30, history.redo().present)
+    }
+
+    @Test
     fun `replacing the present keeps past and future`() {
         val history = History.of(1).push(2).push(3).undo().replacePresent(5)
         assertEquals(5, history.present)

@@ -14,7 +14,8 @@ the phone, with no accounts or servers.
 | App shell (`:app`) | **Done.** Home screen with recent projects and import, settings, project storage, theme, icon and navigation. |
 | Media engine (Media3 preview and export) | **Built and unit-tested.** Its device tests are written and wait for a phone or the CI emulator. |
 | Video editor | **Basics done.** Live preview, timeline with thumbnails, trim, split, reorder, speed, volume, instant replay, freeze frame, undo and redo, autosave. |
-| Export screen, overlays, looks and music, photo editor | **To do.** Next up: export. |
+| Export | **Done.** 720p, 1080p or 4K, 30 or 60 fps, H.264 or HEVC, in the background with a progress notification. Saves to the gallery (`Movies/Editing App`), then share or open. |
+| Overlays, looks and music, photo editor | **To do.** Next up: sports overlays. |
 
 [docs/PLAN.md](docs/PLAN.md) has the full plan and the milestones.
 
@@ -66,6 +67,7 @@ app/                        The Android app (Jetpack Compose)
   src/main/java/io/github/sophanitkeo/editingapp/
     data/                   Project and settings storage, media probing, file access
     media/                  Media3 preview and export: compositions, effects, audio, frame grabs
+    export/                 Background exports: the worker, the gallery, notifications, encoder choices
     render/                 Drawing shared by preview, export and photos
     feature/                Screens: home, video editor, photo editor, settings
     navigation/             Routes between screens

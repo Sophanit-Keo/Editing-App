@@ -18,8 +18,9 @@ An Android app for editing videos and photos, built for sports.
 | M2 Core logic + tests | **Done.** The `:core` module and its JVM unit tests. |
 | M3 Media foundation | **Built and unit-tested; the device tests haven't run yet** (see below). |
 | M4 Video editor basics | **Done; unit- and screenshot-tested.** Needs a try on a phone (see below). |
-| M5 Export end-to-end | **Next.** |
-| M6–M9 | To do. |
+| M5 Export end-to-end | **Done; unit- and screenshot-tested.** The first debug APK went out for a try on a phone. |
+| M6 Sports overlays | **Next.** |
+| M7–M9 | To do. |
 
 ### What exists
 The plain-Kotlin core is its own Gradle module, `:core`, not packages inside `:app` as first sketched below. The
@@ -85,8 +86,24 @@ The video editor (`feature.videoeditor` in `:app`), built in M4:
 Trimming a clip's start keeps the footage under the playhead still: the playhead moves back by as much as the clip
 got shorter, so the handle follows the finger and nothing else on screen moves.
 
+Export (`export` package in `:app`, plus the sheet in `feature.videoeditor`), built in M5:
+
+| Part | What it does |
+|---|---|
+| `ExportSheet` | Resolution (720p, 1080p, and 4K when the footage is 4K and the phone's encoder can make it), 30 or 60 fps, Standard or High quality, and H.264 or HEVC when the phone has an HEVC encoder. Shows the output size, length and estimated file size. Then progress with Cancel and Hide, and the result with Share and Open. |
+| `ExportQueue`, `WorkExportQueue` | Exports run in WorkManager as unique work per project (`export-<projectId>`), expedited, so they go on when the editor closes or the app leaves the screen. The editor shows the result of an export it started or saw running; older results stay in the notifications. |
+| `ExportWorker` | Loads the saved project, plans it with the project's export settings, checks for room for two copies (counting cache Android can clear), renders to the cache with `VideoExporter`, copies the file into the gallery and deletes it. Runs as a foreground service: `mediaProcessing` on Android 15 and later, `dataSync` on 10 to 14. Failures carry a reason: missing project or media, decoder, encoder, storage. |
+| `GallerySaver` | Saves to `Movies/Editing App`: through MediaStore with a pending entry on Android 10 and later (no permission needed), and through the public folder and the media scanner before that (with storage permission, asked for on Export). |
+| `ExportNotifications` | Progress with a Cancel action; when done, a notification that opens the video, with a Share action. Notifications need permission from Android 13; the editor asks once, and exports work without it. |
+| `ExportChoices` | Which settings this phone and project can use, from Media3's `EncoderUtil`. Settings outside them fall back to the nearest that works. |
+
+Export settings belong to the project but aren't edits: changing them doesn't add an undo step, and undo doesn't
+change them back (`History.map`). While the sheet shows a running export, the preview frees its decoders (phones have
+only a few, and 4K footage needs several); hiding the sheet brings the preview back. The preview also prepares the
+player again after a playback error, as Media3 requires, so removing a broken clip makes it play again.
+
 **Waiting on a device:** the tests in `app/src/androidTest` (`TimestampProbeTest`, `ExportSmokeTest`,
-`FrameGrabberTest`, `MediaProbeDeviceTest`) need an emulator or a phone. The CI job runs them, but GitHub hasn't
+`FrameGrabberTest`, `MediaProbeDeviceTest`, `GallerySaverTest`) need an emulator or a phone. The CI job runs them, but GitHub hasn't
 started any job for this repository yet: it reports that the account is locked because of a billing issue. Until
 then, `TimelineOverlay.timelineUsFor` assumes, from reading the Media3 sources, that effects on the whole composition
 see timeline time at any clip speed, in both preview and export. The probe checks exactly that; if it fails, that

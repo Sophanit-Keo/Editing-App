@@ -63,10 +63,14 @@ class PreviewController(context: Context) {
     /** Shows [composition], starting at [positionUs]. Keeps playing if it was playing. */
     fun show(composition: Composition, positionUs: Long) {
         player.setComposition(composition, Util.usToMs(positionUs.coerceAtLeast(0)))
-        if (!hasComposition) {
-            player.prepare()
-            hasComposition = true
-        }
+        hasComposition = true
+        // A new player, a stopped one and one that hit an error all wait for prepare(); prepare() clears the error.
+        if (player.playbackState == Player.STATE_IDLE) player.prepare()
+    }
+
+    /** Lets go of the decoders, keeping the last frame on screen. The next [show] starts them again. */
+    fun stop() {
+        if (hasComposition) player.stop()
     }
 
     fun play() {
