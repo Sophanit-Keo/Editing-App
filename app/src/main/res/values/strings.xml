@@ -114,7 +114,7 @@
     <string name="export_done_title">Your video is ready</string>
     <string name="export_done_body">Saved in your gallery, in %1$s.</string>
     <string name="export_failed_title">The export didn\'t finish</string>
-    <string name="export_failed_media">A clip\'s file can\'t be read. It may have been moved or deleted.</string>
+    <string name="export_failed_media">A clip\'s file can\'t be read: it may have been moved or deleted. Relink it from the timeline, or delete the clip.</string>
     <string name="export_failed_decoder">This phone can\'t read one of the clips.</string>
     <string name="export_failed_encoder">This phone can\'t make a video with these settings. Try a lower resolution, 30 fps or H.264.</string>
     <string name="export_failed_storage">Couldn\'t save the video. Check that your phone has free space.</string>
@@ -193,6 +193,22 @@
     <string name="action_replace_music">Replace song</string>
     <string name="action_remove_music">Remove music</string>
     <string name="message_music_failed">Couldn\'t open this audio file.</string>
+    <string name="music_missing">Missing: %1$s</string>
+    <string name="music_missing_note">This song\'s file is missing: it may have been moved or deleted. Choose it again, or another song.</string>
+    <string name="action_choose_song">Choose song</string>
+
+    <!-- Missing files -->
+    <string name="tool_relink">Relink</string>
+    <string name="action_relink">Relink</string>
+    <string name="timeline_clip_missing">Missing</string>
+    <string name="editor_video_missing">This clip\'s video is missing: it may have been moved or deleted. Relink it to pick the file again.</string>
+    <string name="editor_photo_missing">This photo is missing: it may have been moved or deleted. Relink it to pick the file again.</string>
+    <string name="editor_relinking">Reading the file…</string>
+    <plurals name="message_media_missing">
+        <item quantity="one">A file this video uses is missing. It\'s marked on the timeline.</item>
+        <item quantity="other">%d files this video uses are missing. They\'re marked on the timeline.</item>
+    </plurals>
+    <string name="message_relink_failed">Couldn\'t read that file. Try another one.</string>
 
     <!-- Words drawn into videos and photos. Short and in capitals, like TV graphics. -->
     <!-- Overlay tools and panels -->

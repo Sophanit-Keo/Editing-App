@@ -10,8 +10,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -53,6 +56,7 @@ import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayPanelActions
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.StickerSheetContent
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.MusicPanelActions
 import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.MusicLaneActions
 import io.github.sophanitkeo.editingapp.media.PreviewState
 import io.github.sophanitkeo.editingapp.render.OverlayFonts
@@ -284,6 +288,63 @@ class VideoEditorScreenshotTest {
         compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_music.png")
         tapMusicLane()
         assertEquals(1, opened)
+    }
+
+    @Test
+    fun missingClip() {
+        val relinked = mutableListOf<Clip>()
+        var relinkTool = 0
+        // The celebration's video was deleted; the playhead is in it, and it's selected.
+        show(
+            VideoEditorUiState(
+                loading = false,
+                project = project,
+                selectedClipId = "win",
+                missingMedia = setOf(celebration.uri),
+            ),
+            VideoEditorActions(onRelink = { relinked += it }, tools = EditorTools(onRelink = { relinkTool++ })),
+            playheadUs = 13_000_000L,
+        )
+        compose.onNodeWithText("This clip's video is missing", substring = true).assertExists()
+        compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_missing.png")
+
+        // The button over the preview, then the tool.
+        val relink = compose.onAllNodesWithText("Relink")
+        relink.assertCountEquals(2)
+        relink[0].performClick()
+        relink[1].performClick()
+        assertEquals(listOf(celebration), relinked)
+        assertEquals(1, relinkTool)
+        compose.onNodeWithText("Freeze").assertIsNotEnabled()
+    }
+
+    @Test
+    fun missingClipElsewhere() {
+        // Away from the missing clip, the preview plays on; the clip stays marked on the timeline.
+        show(
+            VideoEditorUiState(loading = false, project = project, missingMedia = setOf(celebration.uri)),
+            playheadUs = 2_000_000L,
+        )
+        compose.onNodeWithText("This clip's video is missing", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Relink").assertDoesNotExist()
+    }
+
+    @Test
+    fun missingSong() {
+        var chosen = 0
+        val song = MusicTrack(uri = "content://media/vamos", title = "Vamos", sourceDurationUs = 5_500_000)
+        show(
+            VideoEditorUiState(
+                loading = false,
+                project = project.copy(music = song),
+                panel = EditorPanel.MUSIC,
+                missingMedia = setOf(song.uri),
+            ),
+            VideoEditorActions(musicPanel = MusicPanelActions(onReplace = { chosen++ })),
+        )
+        compose.onNodeWithText("This song's file is missing", substring = true).assertExists()
+        compose.onNodeWithText("Choose song").performClick()
+        assertEquals(1, chosen)
     }
 
     /** Taps the music lane, under the clips: there are no overlay lanes in these projects. */

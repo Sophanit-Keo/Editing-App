@@ -22,12 +22,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
@@ -37,16 +40,17 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +63,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -73,11 +80,14 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.compose.ContentFrame
 import io.github.sophanitkeo.editingapp.LocalAppContainer
 import io.github.sophanitkeo.editingapp.R
+import io.github.sophanitkeo.editingapp.core.model.Clip
 import io.github.sophanitkeo.editingapp.core.model.Transform
+import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.sports.DurationFormat
+import io.github.sophanitkeo.editingapp.core.timeline.TimelineMath
 import io.github.sophanitkeo.editingapp.export.ExportStatus
-import io.github.sophanitkeo.editingapp.export.SavedVideo
 import io.github.sophanitkeo.editingapp.export.MediaIntents
+import io.github.sophanitkeo.editingapp.export.SavedVideo
 import io.github.sophanitkeo.editingapp.export.VIDEO_MIME_TYPE
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayContext
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayLayer
@@ -101,7 +111,9 @@ import io.github.sophanitkeo.editingapp.media.FrameGrabber
 import io.github.sophanitkeo.editingapp.media.PlayerPreview
 import io.github.sophanitkeo.editingapp.media.PreviewState
 import io.github.sophanitkeo.editingapp.render.OverlayRenderer
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 
 private const val MAX_ADDED_ITEMS = 50
 
@@ -131,6 +143,7 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
             placeNew = placer::place,
             statsUnits = { container.settingsRepository.settings.first().units },
             probeAudio = container.mediaProbe::probeAudio,
+            canRead = { uri -> withContext(Dispatchers.IO) { container.mediaAccess.canRead(uri.toUri()) } },
         )
     }
     val overlayRenderer = remember(container) { container.overlayRenderer() }
@@ -151,6 +164,18 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
         uri?.let(viewModel::addMusic)
     }
     val chooseSong = { pickMusic.launch(arrayOf(AUDIO_TYPES)) }
+    // The clip whose file is being picked again, kept while the picker is open.
+    var relinking by rememberSaveable { mutableStateOf<String?>(null) }
+    val pickRelinked = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        val clipId = relinking
+        relinking = null
+        if (uri != null && clipId != null) viewModel.relink(clipId, uri)
+    }
+    val relink = { clip: Clip ->
+        relinking = clip.id
+        val kind = if (clip.isImage) ActivityResultContracts.PickVisualMedia.ImageOnly else ActivityResultContracts.PickVisualMedia.VideoOnly
+        pickRelinked.launch(PickVisualMediaRequest(kind))
+    }
 
     // Notifications show the export's progress and result. Asked once per visit; exports work without them.
     var askedForNotifications by rememberSaveable { mutableStateOf(false) }
@@ -188,6 +213,9 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
                 EditorMessage.ClockNotPossible -> resources.getString(R.string.message_clock_not_possible)
                 EditorMessage.LookAppliedToAll -> resources.getString(R.string.message_look_applied_all)
                 EditorMessage.MusicFailed -> resources.getString(R.string.message_music_failed)
+                is EditorMessage.MediaMissing ->
+                    resources.getQuantityString(R.plurals.message_media_missing, message.count, message.count)
+                EditorMessage.RelinkFailed -> resources.getString(R.string.message_relink_failed)
             }
             snackbarHostState.showSnackbar(text)
         }
@@ -203,6 +231,8 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
         viewModel.pause()
         viewModel.saveNow()
     }
+    // Files can be deleted, or come back, while the app is away.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.checkMedia() }
     BackHandler(enabled = state.panel != null || state.selectedClipId != null || state.selectedOverlayId != null) {
         when {
             state.panel != null -> viewModel.closePanel()
@@ -292,6 +322,7 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
                 onVolume = { viewModel.openPanel(EditorPanel.VOLUME) },
                 onDuplicate = viewModel::duplicateSelected,
                 onDelete = viewModel::deleteSelected,
+                onRelink = { state.selectedClip?.let(relink) },
                 onDeselect = { viewModel.selectClip(null) },
                 onText = { addingText = true },
                 onScore = viewModel::addScoreboard,
@@ -343,6 +374,7 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
                 onDone = viewModel::closePanel,
             ),
             musicLane = MusicLaneActions(onOpen = { viewModel.openPanel(EditorPanel.MUSIC) }, onAdd = chooseSong),
+            onRelink = relink,
         ),
         preview = { modifier -> PlayerView(viewModel.player, modifier) },
         overlayRenderer = overlayRenderer,
@@ -407,6 +439,8 @@ class VideoEditorActions(
     val canvasPanel: CanvasPanelActions = CanvasPanelActions(),
     val musicPanel: MusicPanelActions = MusicPanelActions(),
     val musicLane: MusicLaneActions = MusicLaneActions(),
+    /** Picks the file again for a clip whose file is missing. */
+    val onRelink: (Clip) -> Unit = {},
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -469,6 +503,9 @@ fun VideoEditorContent(
                 PreviewArea(
                     aspect = project.canvas.aspect.value,
                     previewState = previewState,
+                    missingClip = rememberMissingClipAt(project, state.missingMedia, playheadUs),
+                    onRelink = actions.onRelink,
+                    enabled = state.work == null,
                     preview = preview,
                     overlays = overlayRenderer?.let { renderer ->
                         { modifier ->
@@ -510,15 +547,27 @@ fun VideoEditorContent(
                     overlayBars = rememberOverlayBars(project),
                     selectedOverlayId = state.selectedOverlayId,
                     overlayActions = actions.overlayBars,
-                    music = rememberMusicBar(project),
+                    music = rememberMusicBar(project, missing = state.musicMissing),
                     musicSelected = state.panel == EditorPanel.MUSIC,
                     musicActions = actions.musicLane,
+                    missingMedia = state.missingMedia,
                 )
                 WorkIndicator(state.work)
                 BottomTools(state, playheadUs, actions)
             }
         }
     }
+}
+
+/** The clip under the playhead if its file is missing. Changes only when that does, not with every frame. */
+@Composable
+private fun rememberMissingClipAt(project: VideoProject, missingMedia: Set<String>, playheadUs: () -> Long): Clip? {
+    val clip by remember(project.clips, missingMedia) {
+        derivedStateOf {
+            if (missingMedia.isEmpty()) null else TimelineMath.locate(project.clips, playheadUs())?.clip?.takeIf { it.uri in missingMedia }
+        }
+    }
+    return clip
 }
 
 @Composable
@@ -528,6 +577,9 @@ private fun PreviewArea(
     preview: @Composable (Modifier) -> Unit,
     overlays: (@Composable (Modifier) -> Unit)?,
     modifier: Modifier = Modifier,
+    missingClip: Clip? = null,
+    onRelink: (Clip) -> Unit = {},
+    enabled: Boolean = true,
 ) {
     Box(modifier.padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
         Box(
@@ -537,6 +589,7 @@ private fun PreviewArea(
             preview(Modifier.fillMaxSize())
             overlays?.invoke(Modifier.fillMaxSize())
             when {
+                missingClip != null -> MissingClipNote(missingClip, onRelink, enabled)
                 previewState.error != null -> Box(
                     Modifier
                         .fillMaxSize()
@@ -553,6 +606,31 @@ private fun PreviewArea(
                 }
                 !previewState.isReady -> CircularProgressIndicator(Modifier.size(32.dp), strokeWidth = 3.dp)
             }
+        }
+    }
+}
+
+/** Over the stand-in for a clip whose file is missing: what happened, and the way to put it right. */
+@Composable
+private fun MissingClipNote(clip: Clip, onRelink: (Clip) -> Unit, enabled: Boolean) {
+    Column(
+        Modifier
+            .padding(20.dp)
+            .background(Color.Black.copy(alpha = 0.8f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 20.dp, vertical = 16.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(Icons.Filled.LinkOff, contentDescription = null, tint = Color.White)
+        Text(
+            stringResource(if (clip.isImage) R.string.editor_photo_missing else R.string.editor_video_missing),
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color.White,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        Button(onClick = { onRelink(clip) }, enabled = enabled, modifier = Modifier.padding(top = 12.dp)) {
+            Text(stringResource(R.string.action_relink))
         }
     }
 }
@@ -602,6 +680,7 @@ private fun WorkIndicator(work: EditorWork?) {
             EditorWork.ADDING_MEDIA -> R.string.editor_adding
             EditorWork.FREEZING_FRAME -> R.string.editor_freezing
             EditorWork.ADDING_MUSIC -> R.string.editor_adding_music
+            EditorWork.RELINKING -> R.string.editor_relinking
         },
     )
     Column(Modifier.fillMaxWidth()) {
@@ -647,7 +726,7 @@ private fun BottomTools(state: VideoEditorUiState, playheadUs: () -> Long, actio
             state.panel == EditorPanel.LOOK && clip != null -> LookPanel(clip, actions.lookPanel)
             state.panel == EditorPanel.CANVAS -> CanvasPanel(project.canvas, actions.canvasPanel)
             state.panel == EditorPanel.MUSIC && music != null ->
-                MusicPanel(music, videoVolume = project.clipAudioLevel, actions = actions.musicPanel)
+                MusicPanel(music, videoVolume = project.clipAudioLevel, actions = actions.musicPanel, missing = state.musicMissing)
             overlay != null -> OverlayPanel(overlay, OverlayContext.Video(project, playheadUs), actions.overlayPanel)
             else -> EditorToolbar(state, actions.tools)
         }

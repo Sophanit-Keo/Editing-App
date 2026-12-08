@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
@@ -134,6 +135,8 @@ private const val MAX_DP_PER_SECOND = 800f
  * - Long-press a clip, then drag, to move it; long-press an overlay, then drag, to move it in time.
  * - Tap the music lane to edit the song, or to choose one.
  *
+ * Clips whose file is in [missingMedia] show as striped gaps marked "missing".
+ *
  * [playheadUs] is read while drawing and placing, so playback moves the strip without recomposing it.
  */
 @Composable
@@ -156,6 +159,7 @@ fun Timeline(
     music: MusicBar? = null,
     musicSelected: Boolean = false,
     musicActions: MusicLaneActions = MusicLaneActions(),
+    missingMedia: Set<String> = emptySet(),
 ) {
     val density = LocalDensity.current
     var dpPerSecond by rememberSaveable { mutableFloatStateOf(DEFAULT_DP_PER_SECOND) }
@@ -215,10 +219,10 @@ fun Timeline(
                 },
         ) {
             val reorderNow = reorder
-            TimelineBackground(geometry, playheadUs, showClips = reorderNow == null)
+            TimelineBackground(geometry, playheadUs, showClips = reorderNow == null, missingMedia)
             if (reorderNow == null) {
-                ThumbnailStrip(geometry, playheadUs)
-                TimelineForeground(geometry, playheadUs, selectedClipId)
+                ThumbnailStrip(geometry, playheadUs, missingMedia)
+                TimelineForeground(geometry, playheadUs, selectedClipId, missingMedia)
                 if (lanes.count > 0) OverlayLanes(geometry, overlayBars, lanes, playheadUs, selectedOverlayId)
                 MusicLane(geometry, music, musicSelected, musicTopPx, musicBarPx, playheadUs)
             } else {
@@ -252,10 +256,17 @@ fun timelineHeight(laneCount: Int): Dp = musicLaneTop(laneCount) + LanePitch + L
 // ---- Drawing --------------------------------------------------------------------------------------
 
 @Composable
-private fun TimelineBackground(geometry: TimelineGeometry, playheadUs: () -> Long, showClips: Boolean) {
+private fun TimelineBackground(
+    geometry: TimelineGeometry,
+    playheadUs: () -> Long,
+    showClips: Boolean,
+    missingMedia: Set<String>,
+) {
     val textMeasurer = rememberTextMeasurer()
     val tickColor = MaterialTheme.colorScheme.onSurfaceVariant
     val clipColor = MaterialTheme.colorScheme.surfaceVariant
+    val missingColor = MaterialTheme.colorScheme.errorContainer
+    val stripeColor = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.18f)
     val labelStyle = MaterialTheme.typography.labelSmall.copy(color = tickColor, fontSize = 10.sp)
     Canvas(Modifier.fillMaxSize()) {
         val playhead = playheadUs()
@@ -264,13 +275,27 @@ private fun TimelineBackground(geometry: TimelineGeometry, playheadUs: () -> Lon
         val top = TrackTop.toPx()
         val height = TrackHeight.toPx()
         val gap = ClipGap.toPx()
-        geometry.clips.indices.forEach { index ->
+        geometry.clips.forEachIndexed { index, clip ->
             val left = geometry.xOf(geometry.startsUs[index], playhead) + gap
             val right = geometry.xOf(geometry.endUs(index), playhead) - gap
-            if (right < 0 || left > size.width || right <= left) return@forEach
+            if (right < 0 || left > size.width || right <= left) return@forEachIndexed
             val clippedLeft = left.coerceAtLeast(-gap)
             val clippedRight = right.coerceAtMost(size.width + gap)
-            drawRect(clipColor, Offset(clippedLeft, top), Size(clippedRight - clippedLeft, height))
+            val missing = clip.uri in missingMedia
+            drawRect(if (missing) missingColor else clipColor, Offset(clippedLeft, top), Size(clippedRight - clippedLeft, height))
+            if (missing) {
+                // Diagonal stripes, as on a gap that something should fill.
+                clipRect(clippedLeft, top, clippedRight, top + height) {
+                    val pitch = 12.dp.toPx()
+                    var x = left - height
+                    while (x < clippedRight) {
+                        if (x + height > clippedLeft) {
+                            drawLine(stripeColor, Offset(x, top + height), Offset(x + height, top), strokeWidth = 4.dp.toPx())
+                        }
+                        x += pitch
+                    }
+                }
+            }
         }
     }
 }
@@ -299,9 +324,9 @@ private fun DrawScope.drawRuler(
     }
 }
 
-/** Thumbnails of the visible part of the strip. Only tiles near the screen are composed. */
+/** Thumbnails of the visible part of the strip. Only tiles near the screen are composed; missing files have none. */
 @Composable
-private fun ThumbnailStrip(geometry: TimelineGeometry, playheadUs: () -> Long) {
+private fun ThumbnailStrip(geometry: TimelineGeometry, playheadUs: () -> Long, missingMedia: Set<String>) {
     val density = LocalDensity.current
     val minTilePx = with(density) { MinTileWidth.toPx() }
     // Recompose only when the playhead has moved a quarter of the view since the tiles were picked.
@@ -311,7 +336,7 @@ private fun ThumbnailStrip(geometry: TimelineGeometry, playheadUs: () -> Long) {
         val center = window * quarterUs
         val reach = 4 * quarterUs
         geometry.tiles(center - reach, center + reach, minTilePx)
-    }
+    }.let { tiles -> if (missingMedia.isEmpty()) tiles else tiles.filterNot { it.uri in missingMedia } }
     tiles.forEach { tile ->
         key(tile.key) { ThumbnailImage(tile, geometry, playheadUs) }
     }
@@ -346,14 +371,23 @@ private fun ThumbnailImage(tile: ThumbnailTile, geometry: TimelineGeometry, play
     )
 }
 
-/** Speed and badge labels, the mute mark, and the selected clip's frame and trim handles. */
+/** Speed and badge labels, the mute and missing marks, and the selected clip's frame and trim handles. */
 @Composable
-private fun TimelineForeground(geometry: TimelineGeometry, playheadUs: () -> Long, selectedClipId: String?) {
+private fun TimelineForeground(
+    geometry: TimelineGeometry,
+    playheadUs: () -> Long,
+    selectedClipId: String?,
+    missingMedia: Set<String>,
+) {
     val textMeasurer = rememberTextMeasurer()
     val mutedIcon = rememberVectorPainter(Icons.AutoMirrored.Filled.VolumeOff)
+    val missingIcon = rememberVectorPainter(Icons.Filled.LinkOff)
     val accent = MaterialTheme.colorScheme.primary
     val onAccent = MaterialTheme.colorScheme.onPrimary
+    val onMissing = MaterialTheme.colorScheme.onErrorContainer
     val labelStyle = TextStyle(color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+    val missingLabel = stringResource(R.string.timeline_clip_missing)
+    val missingStyle = TextStyle(color = onMissing, fontSize = 11.sp, fontWeight = FontWeight.Bold)
     Canvas(Modifier.fillMaxSize()) {
         val playhead = playheadUs()
         val top = TrackTop.toPx()
@@ -363,6 +397,21 @@ private fun TimelineForeground(geometry: TimelineGeometry, playheadUs: () -> Lon
             val left = geometry.xOf(geometry.startsUs[index], playhead)
             val right = geometry.xOf(geometry.endUs(index), playhead)
             if (right < 0 || left > size.width) return@forEachIndexed
+            if (clip.uri in missingMedia) {
+                // The mark stays in view while any of the clip is.
+                val iconSize = 18.dp.toPx()
+                val x = maxOf(left, 0f) + 2 * pad
+                if (minOf(right, size.width) - x > iconSize + pad) {
+                    translate(x, top + (height - iconSize) / 2) {
+                        with(missingIcon) { draw(Size(iconSize, iconSize), colorFilter = ColorFilter.tint(onMissing)) }
+                    }
+                    val text = textMeasurer.measure(missingLabel, missingStyle)
+                    val textX = x + iconSize + pad
+                    if (minOf(right, size.width) - textX > text.size.width + pad) {
+                        drawText(text, topLeft = Offset(textX, top + (height - text.size.height) / 2))
+                    }
+                }
+            }
             val label = clipLabel(clip)
             if (label != null) {
                 val layout = textMeasurer.measure(label, labelStyle)

@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PhotoFilter
 import androidx.compose.material.icons.filled.Replay
@@ -58,6 +59,8 @@ class EditorTools(
     val onVolume: () -> Unit = {},
     val onDuplicate: () -> Unit = {},
     val onDelete: () -> Unit = {},
+    /** Picks the file again for the selected clip, whose file is missing. */
+    val onRelink: () -> Unit = {},
     val onDeselect: () -> Unit = {},
     val onText: () -> Unit = {},
     val onScore: () -> Unit = {},
@@ -99,13 +102,16 @@ fun EditorToolbar(
             ToolButton(Icons.Filled.AcUnit, R.string.tool_freeze, tools.onFreeze, enabled)
         } else {
             val isVideo = !selected.isImage
+            val missing = state.isMissing(selected)
             ToolButton(Icons.Filled.KeyboardArrowDown, R.string.tool_close, tools.onDeselect, enabled = true)
+            if (missing) ToolButton(Icons.Filled.Link, R.string.tool_relink, tools.onRelink, enabled)
             ToolButton(Icons.Filled.ContentCut, R.string.tool_split, tools.onSplit, enabled)
             ToolButton(Icons.Filled.Speed, R.string.tool_speed, tools.onSpeed, enabled && isVideo)
             ToolButton(Icons.AutoMirrored.Filled.VolumeUp, R.string.tool_volume, tools.onVolume, enabled && isVideo)
             ToolButton(Icons.Filled.PhotoFilter, R.string.tool_look, tools.onLook, enabled)
             ToolButton(Icons.Filled.Replay, R.string.tool_replay, tools.onReplay, enabled)
-            ToolButton(Icons.Filled.AcUnit, R.string.tool_freeze, tools.onFreeze, enabled)
+            // A freeze frame is taken from the footage, which a missing file doesn't have.
+            ToolButton(Icons.Filled.AcUnit, R.string.tool_freeze, tools.onFreeze, enabled && !missing)
             ToolButton(Icons.Filled.ContentCopy, R.string.tool_duplicate, tools.onDuplicate, enabled)
             ToolButton(Icons.Filled.Delete, R.string.tool_delete, tools.onDelete, enabled && state.canDeleteSelected)
         }

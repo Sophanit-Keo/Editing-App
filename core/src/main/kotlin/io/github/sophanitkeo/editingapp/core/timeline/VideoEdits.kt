@@ -11,6 +11,7 @@ import io.github.sophanitkeo.editingapp.core.model.MediaKind
 import io.github.sophanitkeo.editingapp.core.model.MusicTrack
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.Player
+import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
 import io.github.sophanitkeo.editingapp.core.model.ScoreEvent
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
 import io.github.sophanitkeo.editingapp.core.model.Transform
@@ -92,6 +93,36 @@ object VideoEdits {
             clip.copy(trimStartUs = start, trimEndUs = end)
         }
         return clampOverlays(project.replaceClip(trimmed))
+    }
+
+    /**
+     * Points every clip that plays [oldUri] at the file [file] stands for instead, such as the same video picked
+     * again after it was moved: [file] is a clip of the new file as it would be added. Trims stay where they were
+     * as far as the new file's length allows, and so does everything else about the clips. Freeze frames taken from
+     * the old file and the race clock's setting for it follow too.
+     *
+     * Only clips of the same kind as [file] change: a video can't stand in for a photo.
+     */
+    fun relink(project: VideoProject, oldUri: String, file: Clip): VideoProject {
+        if (file.uri == oldUri || (!file.isImage && file.sourceDurationUs <= 0)) return project
+        if (project.clips.none { it.uri == oldUri && it.kind == file.kind }) return project
+        val clips = project.clips.map { clip ->
+            val frozenFrom = clip.frozenFrom
+            when {
+                clip.uri == oldUri && clip.kind == file.kind -> relinked(clip, file)
+                frozenFrom?.uri == oldUri -> clip.copy(frozenFrom = frozenFrom.copy(uri = file.uri))
+                else -> clip
+            }
+        }
+        val overlays = project.overlays.map { overlay ->
+            if (overlay !is RaceClockOverlay) return@map overlay
+            val anchors = overlay.clock.anchorsUs
+            val anchor = anchors[oldUri] ?: return@map overlay
+            // A setting the new file already has wins.
+            val moved = if (file.uri in anchors) anchors - oldUri else anchors - oldUri + (file.uri to anchor)
+            overlay.copy(clock = overlay.clock.copy(anchorsUs = moved))
+        }
+        return clampOverlays(project.copy(clips = clips, overlays = overlays))
     }
 
     /** True when [splitAt] would split the clip at [timelineUs] (it's not too close to an edge). */
@@ -325,6 +356,15 @@ object VideoEdits {
 
     /** Source length that lasts at least [MIN_CLIP_DURATION_US] on the timeline at [speed]. */
     internal fun minSourceLengthUs(speed: Float): Long = ceil(MIN_CLIP_DURATION_US * speed.toDouble()).toLong()
+
+    private fun relinked(clip: Clip, file: Clip): Clip {
+        val moved = clip.copy(uri = file.uri, media = file.media, recordedAtEpochMs = file.recordedAtEpochMs)
+        if (clip.isImage) return moved
+        val durationUs = file.sourceDurationUs
+        val end = clip.trimEndUs.coerceAtMost(durationUs)
+        val start = clip.trimStartUs.coerceAtMost(max(0, end - minSourceLengthUs(clip.speed)))
+        return moved.copy(sourceDurationUs = durationUs, trimStartUs = start, trimEndUs = max(end, start + 1))
+    }
 
     private fun isSplittable(location: TimelineMath.Location): Boolean =
         location.offsetUs >= MIN_CLIP_DURATION_US &&

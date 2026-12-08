@@ -1,16 +1,20 @@
 package io.github.sophanitkeo.editingapp.feature.videoeditor.panels
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -20,6 +24,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.sophanitkeo.editingapp.R
@@ -47,7 +54,7 @@ const val MAX_FADE_US: Long = 5_000_000L
 
 /**
  * The song under the video: how loud it is next to the clips' own sound, where in the song the video starts, whether
- * it repeats, and its fades.
+ * it repeats, and its fades. When the song's file is [missing], it says so first, with a way to choose a song again.
  */
 @Composable
 fun MusicPanel(
@@ -55,6 +62,7 @@ fun MusicPanel(
     videoVolume: Float,
     actions: MusicPanelActions,
     modifier: Modifier = Modifier,
+    missing: Boolean = false,
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     PanelFrame(
@@ -72,6 +80,7 @@ fun MusicPanel(
             }
         },
     ) {
+        if (missing) MissingSong(actions.onReplace)
         when (tab) {
             0 -> Column {
                 LabeledSlider(
@@ -106,6 +115,32 @@ fun MusicPanel(
                     onValueChangeFinished = actions.onChangeFinished,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun MissingSong(onChoose: () -> Unit) {
+    Row(
+        Modifier
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.errorContainer, RoundedCornerShape(12.dp))
+            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Filled.LinkOff, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
+        Text(
+            stringResource(R.string.music_missing_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onErrorContainer,
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 12.dp),
+        )
+        TextButton(onClick = onChoose) {
+            Text(stringResource(R.string.action_choose_song), color = MaterialTheme.colorScheme.onErrorContainer)
         }
     }
 }

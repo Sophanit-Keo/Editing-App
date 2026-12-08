@@ -9,6 +9,7 @@ import io.github.sophanitkeo.editingapp.core.render.RenderPlan
 import io.github.sophanitkeo.editingapp.core.render.RenderPlanner
 import io.github.sophanitkeo.editingapp.media.effects.LiveLooks
 import kotlinx.coroutines.flow.StateFlow
+import java.io.File
 
 /**
  * The editor's live preview of a project. The app plays it through Media3 ([PlayerPreview]); tests use a fake.
@@ -25,15 +26,16 @@ interface ProjectPreview {
 
     /**
      * Shows [project], starting at [positionUs]. Projects that would look and sound the same aren't reloaded, and
-     * new looks show without reloading (see [update]).
+     * new looks show without reloading (see [update]). Clips whose file is in [missing] play as a stand-in, so the
+     * rest of the project still plays, and a missing song is left out.
      */
-    fun show(project: VideoProject, positionUs: Long)
+    fun show(project: VideoProject, positionUs: Long, missing: Set<String> = emptySet())
 
     /**
      * Shows [project] right away if that needs no reload: when it looks and sounds the same as what's shown, or
      * differs only in its clips' looks, which change while the same project plays. False when it needs [show].
      */
-    fun update(project: VideoProject): Boolean
+    fun update(project: VideoProject, missing: Set<String> = emptySet()): Boolean
 
     fun play()
 
@@ -88,23 +90,27 @@ class PlayerPreview(context: Context, private val shortEdge: Int = DEFAULT_SHORT
 
     private val controller = PreviewController(context)
     private val looks = LiveLooks()
+    private val standIns = StandInImages(File(context.cacheDir, STAND_IN_DIR))
     private var shownPlan: RenderPlan? = null
 
     override val player: Player get() = controller.player
     override val state: StateFlow<PreviewState> get() = controller.state
     override val positionUs: Long get() = controller.positionUs
 
-    override fun show(project: VideoProject, positionUs: Long) {
+    override fun show(project: VideoProject, positionUs: Long, missing: Set<String>) {
         if (project.clips.isEmpty()) return
-        val plan = RenderPlanner.plan(project, previewShortEdge = shortEdge)
+        val plan = plan(project, missing)
         if (showWithoutReload(plan)) return
         looks.set(plan)
         controller.show(CompositionFactory.create(plan, Purpose.PREVIEW, liveLooks = looks), positionUs)
         shownPlan = plan
     }
 
-    override fun update(project: VideoProject): Boolean =
-        project.clips.isNotEmpty() && showWithoutReload(RenderPlanner.plan(project, previewShortEdge = shortEdge))
+    override fun update(project: VideoProject, missing: Set<String>): Boolean =
+        project.clips.isNotEmpty() && showWithoutReload(plan(project, missing))
+
+    private fun plan(project: VideoProject, missing: Set<String>): RenderPlan =
+        RenderPlanner.plan(standIns.apply(project, missing), previewShortEdge = shortEdge)
 
     private fun showWithoutReload(plan: RenderPlan): Boolean =
         when (PreviewChange.between(shownPlan, plan)) {
@@ -140,5 +146,8 @@ class PlayerPreview(context: Context, private val shortEdge: Int = DEFAULT_SHORT
     companion object {
         /** 720p: sharp on a phone screen, light enough for several decoders at once. */
         const val DEFAULT_SHORT_EDGE: Int = 720
+
+        /** Folder in the cache for the stills that stand in for missing clips. */
+        private const val STAND_IN_DIR = "stand-ins"
     }
 }

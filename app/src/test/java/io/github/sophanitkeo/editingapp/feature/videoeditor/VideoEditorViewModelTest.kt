@@ -41,6 +41,7 @@ import io.github.sophanitkeo.editingapp.core.render.OverlayPlacement
 import io.github.sophanitkeo.editingapp.core.render.RenderPlan
 import io.github.sophanitkeo.editingapp.core.render.RenderPlanner
 import io.github.sophanitkeo.editingapp.core.store.ProjectStore
+import io.github.sophanitkeo.editingapp.core.timeline.MissingMedia
 import io.github.sophanitkeo.editingapp.data.ProbedAudio
 import io.github.sophanitkeo.editingapp.data.ProbedMedia
 import io.github.sophanitkeo.editingapp.data.ProjectFactory
@@ -99,18 +100,26 @@ private class FakePreview : ProjectPreview {
     var stopped = false
     var released = false
 
+    /** The files the editor said were missing, at the last [show]. */
+    var missing: Set<String> = emptySet()
+
     // What the player would be playing, decided as the real preview decides it.
     private var onScreen: RenderPlan? = null
 
-    override fun show(project: VideoProject, positionUs: Long) {
+    /** As the real preview plays missing clips: a stand-in of the same length. */
+    private fun playable(project: VideoProject, missing: Set<String>): VideoProject =
+        MissingMedia.withStandIns(project, missing, "file:///stand-in.png", MediaInfo(9, 16))
+
+    override fun show(project: VideoProject, positionUs: Long, missing: Set<String>) {
         shown += project to positionUs
-        onScreen = RenderPlanner.plan(project)
+        this.missing = missing
+        onScreen = RenderPlanner.plan(playable(project, missing))
         this.positionUs = positionUs
         stopped = false
     }
 
-    override fun update(project: VideoProject): Boolean {
-        val plan = RenderPlanner.plan(project)
+    override fun update(project: VideoProject, missing: Set<String>): Boolean {
+        val plan = RenderPlanner.plan(playable(project, missing))
         return when (PreviewChange.between(onScreen, plan)) {
             PreviewChange.NONE -> true
             PreviewChange.LOOKS -> {
@@ -185,6 +194,9 @@ class VideoEditorViewModelTest {
     private val exportQueue = FakeExportQueue()
     private var choices = ExportChoices()
 
+    /** Files that can't be read: deleted, or no longer shared with the app. */
+    private val gone = mutableSetOf<String>()
+
     // 0–10 s: a, 10–14 s: b, 14–17 s: c (a photo).
     private val clipA = Clip.video("a", "content://media/a", 10_000_000, MediaInfo(1920, 1080, frameRate = 30f, hasAudio = true))
     private val clipB = Clip.video("b", "content://media/b", 4_000_000, MediaInfo(1920, 1080, frameRate = 120f, hasAudio = true))
@@ -237,6 +249,7 @@ class VideoEditorViewModelTest {
                     placeNew = placeNew,
                     statsUnits = { statsUnits },
                     probeAudio = { songs[it] },
+                    canRead = { it !in gone },
                     now = { 5_000L },
                 )
             }
@@ -506,6 +519,120 @@ class VideoEditorViewModelTest {
         assertEquals(listOf(x), kept)
         assertEquals(EditorMessage.AddSkipped(1), vm.messageFlow.first())
         assertNull(vm.uiState.value.work)
+    }
+
+    // ---- Missing files --------------------------------------------------------------------------
+
+    @Test
+    fun `clips whose file is missing are marked, and the preview plays the rest`() = runTest(dispatcher) {
+        gone += clipB.uri
+
+        val vm = editor()
+
+        val state = vm.uiState.value
+        assertEquals(setOf(clipB.uri), state.missingMedia)
+        assertTrue(state.isMissing(clipB))
+        assertFalse(state.isMissing(clipA))
+        // The very first load already plays a stand-in, rather than failing on the missing file.
+        assertEquals(listOf(project to 0L), preview.shown)
+        assertEquals(setOf(clipB.uri), preview.missing)
+        assertEquals(EditorMessage.MediaMissing(1), vm.messageFlow.first())
+    }
+
+    @Test
+    fun `relinking plays the picked file in every clip that played the missing one`() = runTest(dispatcher) {
+        gone += clipB.uri
+        val found = Uri.parse("content://media/b-found")
+        probed = mapOf(found to ProbedMedia(found.toString(), MediaKind.VIDEO, 6_000_000, MediaInfo(3840, 2160), 9_000L))
+        val vm = editor()
+        vm.moveTo(12_000_000)
+        vm.split()
+        vm.selectClip("b")
+
+        vm.relink("b", found)
+        advanceUntilIdle()
+
+        val relinked = vm.clips.filter { it.uri == found.toString() }
+        assertEquals(2, relinked.size)
+        assertTrue(relinked.all { it.media == MediaInfo(3840, 2160) && it.recordedAtEpochMs == 9_000L })
+        assertEquals(17_000_000L, vm.uiState.value.durationUs)
+        assertEquals(emptySet<String>(), vm.uiState.value.missingMedia)
+        assertEquals(listOf(found), kept)
+        assertEquals(emptySet<String>(), preview.missing)
+        assertEquals(found.toString(), preview.shown.last().first.clips[1].uri)
+        assertNull(vm.uiState.value.work)
+
+        // Undo brings back the missing file, and its marks.
+        vm.undo()
+        advanceUntilIdle()
+        assertEquals(setOf(clipB.uri), vm.uiState.value.missingMedia)
+        assertEquals(setOf(clipB.uri), preview.missing)
+    }
+
+    @Test
+    fun `a file that can't be read, or of the wrong kind, isn't used to relink`() = runTest(dispatcher) {
+        gone += clipB.uri
+        val photo = Uri.parse("content://media/photo")
+        probed = mapOf(photo to ProbedMedia(photo.toString(), MediaKind.IMAGE, 0, MediaInfo(4000, 3000), null))
+        val vm = editor()
+        assertEquals(EditorMessage.MediaMissing(1), vm.messageFlow.first())
+
+        vm.relink("b", Uri.parse("content://media/unreadable"))
+        advanceUntilIdle()
+        assertEquals(EditorMessage.RelinkFailed, vm.messageFlow.first())
+
+        vm.relink("b", photo)
+        advanceUntilIdle()
+        assertEquals(EditorMessage.RelinkFailed, vm.messageFlow.first())
+
+        assertEquals(project.clips, vm.clips)
+        assertFalse(vm.uiState.value.canUndo)
+        assertTrue(kept.isEmpty())
+    }
+
+    @Test
+    fun `files are checked again when the editor comes back`() = runTest(dispatcher) {
+        val vm = editor()
+        assertEquals(emptySet<String>(), vm.uiState.value.missingMedia)
+
+        // Deleted while the app was away.
+        gone += clipA.uri
+        vm.checkMedia()
+        advanceUntilIdle()
+        assertEquals(setOf(clipA.uri), vm.uiState.value.missingMedia)
+        assertEquals(setOf(clipA.uri), preview.missing)
+        assertEquals(EditorMessage.MediaMissing(1), vm.messageFlow.first())
+
+        // And back again, from the trash.
+        gone.clear()
+        vm.checkMedia()
+        advanceUntilIdle()
+        assertEquals(emptySet<String>(), vm.uiState.value.missingMedia)
+        assertEquals(emptySet<String>(), preview.missing)
+    }
+
+    @Test
+    fun `a missing song is marked and left out of the preview`() = runTest(dispatcher) {
+        val song = MusicTrack(uri = "content://media/song", title = "Anthem", sourceDurationUs = 60_000_000)
+        gone += song.uri
+
+        val vm = editor(saved = project.copy(music = song))
+
+        assertTrue(vm.uiState.value.musicMissing)
+        assertEquals(setOf(song.uri), preview.missing)
+    }
+
+    @Test
+    fun `a project with missing files doesn't start exporting`() = runTest(dispatcher) {
+        gone += clipC.uri
+        val vm = editor()
+
+        vm.openExport()
+        vm.startExport()
+        advanceUntilIdle()
+
+        assertEquals(ExportStatus.Failed(ExportFailure.MEDIA_MISSING), vm.exportState.value.status)
+        assertTrue(exportQueue.started.isEmpty())
     }
 
     @Test

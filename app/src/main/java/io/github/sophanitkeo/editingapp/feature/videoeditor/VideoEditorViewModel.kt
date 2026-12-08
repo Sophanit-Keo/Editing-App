@@ -23,6 +23,7 @@ import io.github.sophanitkeo.editingapp.core.render.OverlayPlacement
 import io.github.sophanitkeo.editingapp.core.sports.RaceClock
 import io.github.sophanitkeo.editingapp.core.sports.ScoreTimeline
 import io.github.sophanitkeo.editingapp.core.timeline.History
+import io.github.sophanitkeo.editingapp.core.timeline.MissingMedia
 import io.github.sophanitkeo.editingapp.core.timeline.OverlayFactory
 import io.github.sophanitkeo.editingapp.core.timeline.TimelineMath
 import io.github.sophanitkeo.editingapp.core.timeline.VideoEdits
@@ -72,7 +73,7 @@ enum class EditorPanel(
 }
 
 /** Slow work that blocks other edits until it's done. */
-enum class EditorWork { ADDING_MEDIA, FREEZING_FRAME, ADDING_MUSIC }
+enum class EditorWork { ADDING_MEDIA, FREEZING_FRAME, ADDING_MUSIC, RELINKING }
 
 /** Which end of a clip a trim handle moves. */
 enum class TrimEdge { START, END }
@@ -89,8 +90,14 @@ data class VideoEditorUiState(
     val work: EditorWork? = null,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
+    /** The project's media files that can't be read: deleted, moved, or no longer shared with the app. */
+    val missingMedia: Set<String> = emptySet(),
 ) {
     val selectedClip: Clip? get() = selectedClipId?.let { id -> project?.clips?.firstOrNull { it.id == id } }
+
+    fun isMissing(clip: Clip): Boolean = clip.uri in missingMedia
+
+    val musicMissing: Boolean get() = project?.music?.let { it.uri in missingMedia } == true
 
     val selectedOverlay: OverlayItem? get() = selectedOverlayId?.let { id -> project?.overlays?.firstOrNull { it.id == id } }
 
@@ -130,6 +137,12 @@ sealed interface EditorMessage {
 
     /** A picked song couldn't be read. */
     data object MusicFailed : EditorMessage
+
+    /** [count] of the project's files can't be read any more. */
+    data class MediaMissing(val count: Int) : EditorMessage
+
+    /** The file picked to relink a clip can't be read, or isn't the clip's kind. */
+    data object RelinkFailed : EditorMessage
 }
 
 /**
@@ -161,6 +174,8 @@ class VideoEditorViewModel(
     private val statsUnits: suspend () -> UnitSystem = { UnitSystem.METRIC },
     /** The length and name of a picked song, or null if it can't be read. */
     private val probeAudio: suspend (Uri) -> ProbedAudio? = { null },
+    /** Whether a media file can still be opened. */
+    private val canRead: suspend (uri: String) -> Boolean = { true },
     private val now: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
@@ -209,6 +224,12 @@ class VideoEditorViewModel(
     /** The preview has let go of its decoders so the export can have them. */
     private var previewOnHold = false
 
+    /** Media files found unreadable, of this project or of earlier versions of it in the history. */
+    private var unreadable: Set<String> = emptySet()
+
+    /** Media files checked, readable or not. */
+    private val checkedMedia = mutableSetOf<String>()
+
     private var scrubbing = false
     private var reloadJob: Job? = null
     private var saveJob: Job? = null
@@ -250,8 +271,10 @@ class VideoEditorViewModel(
         }
         history = History.of(project)
         lastSaved = project
+        // Before the preview starts, so it starts with stand-ins for missing files rather than an error.
+        refreshMissing(MissingMedia.uris(project), reload = false)
         publish()
-        preview.show(project, 0)
+        preview.show(project, 0, missingIn(project))
         updateExportChoices(project)
     }
 
@@ -482,6 +505,47 @@ class VideoEditorViewModel(
                 _uiState.update { it.copy(work = null) }
             }
         }
+    }
+
+    /**
+     * Plays the file picked at [uri] wherever the project played [clipId]'s file: the same video or photo found
+     * again after it was moved, or another one. Trims and everything else stay as they were. One undo step.
+     */
+    fun relink(clipId: String, uri: Uri) {
+        val clip = present?.clip(clipId) ?: return
+        if (_uiState.value.work != null) return
+        finishContinuousEdit()
+        _uiState.update { it.copy(work = EditorWork.RELINKING) }
+        viewModelScope.launch {
+            try {
+                val file = probe(uri)?.let { factory.clips(listOf(it)).single() }
+                if (file == null || file.kind != clip.kind) {
+                    messages.trySend(EditorMessage.RelinkFailed)
+                    return@launch
+                }
+                keepAccess(uri)
+                // Just read, so it's there.
+                checkedMedia += file.uri
+                val wasMissing = file.uri in unreadable
+                unreadable = unreadable - file.uri
+                if (!edit { VideoEdits.relink(it, clip.uri, file) } && wasMissing) {
+                    // The very same file, back again.
+                    publish()
+                    scheduleReload(0)
+                }
+            } finally {
+                _uiState.update { it.copy(work = null) }
+            }
+        }
+    }
+
+    /**
+     * Checks again that the project's files can be read, as when the app comes back to the front: meanwhile, files
+     * may have been deleted, or come back.
+     */
+    fun checkMedia() {
+        val project = present ?: return
+        viewModelScope.launch { refreshMissing(MissingMedia.uris(project)) }
     }
 
     // ---- Looks, canvas and music -----------------------------------------------------------------
@@ -723,6 +787,12 @@ class VideoEditorViewModel(
         if (exportStarting || _exportState.value.status is ExportStatus.Running) return
         finishContinuousEdit()
         pause()
+        if (_uiState.value.missingMedia.isNotEmpty()) {
+            // The export would stop at the first missing file.
+            startFailure = ExportFailure.MEDIA_MISSING
+            publishExport()
+            return
+        }
         exportStarting = true
         startFailure = null
         publishExport()
@@ -915,8 +985,9 @@ class VideoEditorViewModel(
         publish()
         _playheadUs.update { it.coerceIn(0, _uiState.value.durationUs) }
         scheduleSave()
+        checkNewMedia()
         // New looks show at once, even mid-gesture, and changes the preview doesn't show need nothing more.
-        if (!previewOnHold && present?.let(preview::update) == true) {
+        if (!previewOnHold && present?.let { preview.update(it, missingIn(it)) } == true) {
             reloadJob?.cancel()
             return
         }
@@ -946,8 +1017,38 @@ class VideoEditorViewModel(
                 // Mid-gesture the history is provisional: undo waits until the gesture ends.
                 canUndo = current.canUndo && continuousBase == null,
                 canRedo = current.canRedo && continuousBase == null,
+                missingMedia = missingIn(project),
             )
         }
+    }
+
+    /** The files [project] plays that can't be read. */
+    private fun missingIn(project: VideoProject): Set<String> =
+        if (unreadable.isEmpty()) emptySet() else MissingMedia.uris(project).filterTo(mutableSetOf()) { it in unreadable }
+
+    /** Checks the files of the present project that haven't been checked yet, such as ones undo brought back. */
+    private fun checkNewMedia() {
+        val unchecked = present?.let(MissingMedia::uris)?.minus(checkedMedia).orEmpty()
+        if (unchecked.isNotEmpty()) viewModelScope.launch { refreshMissing(unchecked) }
+    }
+
+    /**
+     * Checks whether [uris] can be read. When that changes what's missing, the editor shows it and, if [reload],
+     * the preview plays stand-ins for what's missing now. Files newly missing get a message.
+     */
+    private suspend fun refreshMissing(uris: Set<String>, reload: Boolean = true) {
+        if (uris.isEmpty()) return
+        val gone = uris.filterTo(mutableSetOf()) { !canRead(it) }
+        checkedMedia += uris
+        val updated = unreadable - uris + gone
+        if (updated == unreadable) return
+        val missingBefore = _uiState.value.missingMedia
+        unreadable = updated
+        if (history == null) return
+        publish()
+        val missingNow = _uiState.value.missingMedia
+        if ((missingNow - missingBefore).isNotEmpty()) messages.trySend(EditorMessage.MediaMissing(missingNow.size))
+        if (reload) scheduleReload(0)
     }
 
     private fun scheduleReload(delayMs: Long) {
@@ -968,7 +1069,7 @@ class VideoEditorViewModel(
 
     private fun showPresent() {
         if (previewOnHold) return
-        present?.let { preview.show(it, _playheadUs.value) }
+        present?.let { preview.show(it, _playheadUs.value, missingIn(it)) }
     }
 
     /** Puts the playhead at the start of a clip, for example one just added. */

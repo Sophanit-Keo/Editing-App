@@ -61,11 +61,13 @@ class MusicLaneActions(
 /** Music under every video: green, apart from the overlay colors and the accent. */
 val MusicBarColor = Color(0xFF52C98B)
 
-/** The project's song as a bar, or null when it has none. */
+/** The project's song as a bar, or null when it has none. A [missing] song says so on the bar. */
 @Composable
-fun rememberMusicBar(project: VideoProject): MusicBar? {
+fun rememberMusicBar(project: VideoProject, missing: Boolean = false): MusicBar? {
     val untitled = stringResource(R.string.music_untitled)
-    return remember(project.music, project.clips, untitled) { musicBar(project, untitled) }
+    val bar = remember(project.music, project.clips, untitled) { musicBar(project, untitled) }
+    val missingLabel = bar?.let { stringResource(R.string.music_missing, it.label) }
+    return if (missing && missingLabel != null) bar.copy(label = missingLabel) else bar
 }
 
 /** The project's song as a bar, with [untitled] for a song without a title; null when it has none. */
