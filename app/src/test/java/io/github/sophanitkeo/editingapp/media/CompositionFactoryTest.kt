@@ -7,6 +7,9 @@ import androidx.media3.effect.Presentation
 import androidx.media3.effect.RgbMatrix
 import androidx.media3.transformer.Composition
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.sophanitkeo.editingapp.core.look.ColorMatrix
+import io.github.sophanitkeo.editingapp.core.model.Adjustments
+import io.github.sophanitkeo.editingapp.core.model.AspectRatio
 import io.github.sophanitkeo.editingapp.core.model.CanvasSpec
 import io.github.sophanitkeo.editingapp.core.model.Clip
 import io.github.sophanitkeo.editingapp.core.model.ExportSettings
@@ -17,8 +20,11 @@ import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
 import io.github.sophanitkeo.editingapp.core.model.MusicTrack
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import io.github.sophanitkeo.editingapp.core.model.TextOverlay
 import io.github.sophanitkeo.editingapp.core.render.RenderPlanner
+import io.github.sophanitkeo.editingapp.media.effects.LiveLooks
 import io.github.sophanitkeo.editingapp.media.effects.TimelineLayer
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -124,5 +130,43 @@ class CompositionFactoryTest {
     fun `projects without music have one sequence`() {
         val quiet = CompositionFactory.create(RenderPlanner.plan(project.copy(music = null)), Purpose.PREVIEW)
         assertEquals(1, quiet.sequences.size)
+    }
+
+    @Test
+    fun `a preview reads looks as it plays, so they change without a new composition`() {
+        val plan = RenderPlanner.plan(project)
+        val looks = LiveLooks().apply { set(plan) }
+        val items = CompositionFactory.create(plan, Purpose.PREVIEW, liveLooks = looks).sequences[0].editedMediaItems
+        // Every clip can take colors and a vignette, even one that has neither yet.
+        for (item in items) {
+            assertEquals(1, item.effects.videoEffects.count { it is RgbMatrix })
+            assertTrue(item.effects.videoEffects.last() is OverlayEffect)
+        }
+        val colors = items[0].effects.videoEffects.filterIsInstance<RgbMatrix>().single()
+        assertArrayEquals(ColorMatrix.IDENTITY.toMedia3RgbMatrix(), colors.getMatrix(0, false), 0f)
+
+        val graded = project.copy(clips = project.clips.map { it.copy(look = Look(FilterId.GOLDEN_HOUR)) })
+        val gradedPlan = RenderPlanner.plan(graded)
+        looks.set(gradedPlan)
+        assertArrayEquals(gradedPlan.segments[0].colorMatrix!!.toMedia3RgbMatrix(), colors.getMatrix(33_333, false), 0f)
+    }
+
+    @Test
+    fun `only new looks show without loading the project again`() {
+        val shown = RenderPlanner.plan(project)
+        assertEquals(PreviewChange.RELOAD, PreviewChange.between(null, shown))
+        // Overlays are drawn over the player, not by it.
+        val withText = project.copy(overlays = listOf(TextOverlay("t", 0, sec, text = "GO")))
+        assertEquals(PreviewChange.NONE, PreviewChange.between(shown, RenderPlanner.plan(withText)))
+
+        val graded = project.copy(
+            clips = project.clips.map { it.copy(look = Look(FilterId.MATTE, adjustments = Adjustments(vignette = 0.5f))) },
+        )
+        assertEquals(PreviewChange.LOOKS, PreviewChange.between(shown, RenderPlanner.plan(graded)))
+
+        val louder = project.copy(clips = project.clips.map { it.copy(volume = 1f) })
+        assertEquals(PreviewChange.RELOAD, PreviewChange.between(shown, RenderPlanner.plan(louder)))
+        val square = project.copy(canvas = project.canvas.copy(aspect = AspectRatio.RATIO_1_1))
+        assertEquals(PreviewChange.RELOAD, PreviewChange.between(shown, RenderPlanner.plan(square)))
     }
 }

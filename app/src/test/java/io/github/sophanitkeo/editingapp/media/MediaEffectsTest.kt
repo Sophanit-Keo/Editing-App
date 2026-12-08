@@ -74,6 +74,23 @@ class MediaEffectsTest {
     }
 
     @Test
+    fun `the decor draws again when its vignette changes`() {
+        var strength = 0f
+        val decor = FrameDecor(NormalizedRect.FULL, Rgba.BLACK) { strength }
+        decor.configure(Size(100, 100))
+        // No bars and no vignette: nothing worth a frame-sized picture.
+        assertEquals(1, decor.getBitmap(0).width)
+
+        strength = 1f
+        val strong = Color.alpha(decor.getBitmap(0).getPixel(1, 1))
+        strength = 0.3f
+        val bitmap = decor.getBitmap(33_333)
+        assertEquals(100, bitmap.width)
+        assertTrue(Color.alpha(bitmap.getPixel(1, 1)) in 1 until strong)
+        assertEquals(0, Color.alpha(bitmap.getPixel(50, 50)))
+    }
+
+    @Test
     fun `the vignette darkens corners and not the middle`() {
         val bitmap = Bitmap.createBitmap(200, 200, Bitmap.Config.ARGB_8888)
         FramePainter.paint(Canvas(bitmap), 200, 200, NormalizedRect.FULL, Rgba.BLACK, vignette = 1f)

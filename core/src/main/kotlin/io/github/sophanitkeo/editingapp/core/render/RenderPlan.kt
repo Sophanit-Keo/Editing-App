@@ -174,33 +174,39 @@ object RenderPlanner {
             ).also { timelineUs += duration }
         }
         val total = timelineUs
-        val music = project.music
-            ?.takeIf { total > 0 && it.sourceDurationUs > it.startOffsetUs }
-            ?.let {
-                MusicPlan(
-                    uri = it.uri,
-                    sourceDurationUs = it.sourceDurationUs,
-                    startOffsetUs = it.startOffsetUs,
-                    volume = it.volume.coerceIn(0f, 1f),
-                    fadeInUs = min(it.fadeInUs, total / 2),
-                    fadeOutUs = min(it.fadeOutUs, total / 2),
-                    loop = it.loop,
-                    durationUs = total,
-                )
-            }
         return RenderPlan(
             width = size.width,
             height = size.height,
             fit = fit,
             background = project.canvas.background,
             segments = segments,
-            music = music,
+            music = music(project, total),
             durationUs = total,
             maxFrameRate = settings.frameRate.fps,
             videoBitrateBps = ExportMath.videoBitrateBps(size, settings.frameRate.fps, settings.quality, settings.codec),
             codec = settings.codec,
         )
     }
+
+    /**
+     * The music under [project], whose clips last [totalUs]: null when it has none, or when none of the song would
+     * play. Fades are at most half the video each.
+     */
+    fun music(project: VideoProject, totalUs: Long = TimelineMath.totalDurationUs(project.clips)): MusicPlan? =
+        project.music
+            ?.takeIf { totalUs > 0 && it.sourceDurationUs > it.startOffsetUs }
+            ?.let {
+                MusicPlan(
+                    uri = it.uri,
+                    sourceDurationUs = it.sourceDurationUs,
+                    startOffsetUs = it.startOffsetUs,
+                    volume = it.volume.coerceIn(0f, 1f),
+                    fadeInUs = min(it.fadeInUs, totalUs / 2),
+                    fadeOutUs = min(it.fadeOutUs, totalUs / 2),
+                    loop = it.loop,
+                    durationUs = totalUs,
+                )
+            }
 }
 
 object CanvasMath {

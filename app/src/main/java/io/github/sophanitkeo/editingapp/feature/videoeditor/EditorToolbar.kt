@@ -17,12 +17,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.PhotoFilter
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Scoreboard
 import androidx.compose.material.icons.filled.Speed
@@ -61,6 +64,9 @@ class EditorTools(
     val onStats: () -> Unit = {},
     val onClock: () -> Unit = {},
     val onStickers: () -> Unit = {},
+    val onMusic: () -> Unit = {},
+    val onLook: () -> Unit = {},
+    val onCanvas: () -> Unit = {},
 )
 
 @Composable
@@ -80,11 +86,14 @@ fun EditorToolbar(
     ) {
         if (selected == null) {
             ToolButton(Icons.Filled.AddPhotoAlternate, R.string.tool_add, tools.onAdd, enabled)
+            ToolButton(Icons.Filled.MusicNote, R.string.tool_music, tools.onMusic, enabled)
             ToolButton(Icons.Filled.TextFields, R.string.tool_text, tools.onText, enabled)
             ToolButton(Icons.Filled.Scoreboard, R.string.tool_score, tools.onScore, enabled)
             ToolButton(Icons.Filled.Insights, R.string.tool_stats, tools.onStats, enabled)
             ToolButton(Icons.Filled.Timer, R.string.tool_clock, tools.onClock, enabled)
             ToolButton(Icons.Filled.EmojiEvents, R.string.tool_stickers, tools.onStickers, enabled)
+            ToolButton(Icons.Filled.PhotoFilter, R.string.tool_look, tools.onLook, enabled)
+            ToolButton(Icons.Filled.AspectRatio, R.string.tool_canvas, tools.onCanvas, enabled)
             ToolButton(Icons.Filled.ContentCut, R.string.tool_split, tools.onSplit, enabled)
             ToolButton(Icons.Filled.Replay, R.string.tool_replay, tools.onReplay, enabled)
             ToolButton(Icons.Filled.AcUnit, R.string.tool_freeze, tools.onFreeze, enabled)
@@ -94,6 +103,7 @@ fun EditorToolbar(
             ToolButton(Icons.Filled.ContentCut, R.string.tool_split, tools.onSplit, enabled)
             ToolButton(Icons.Filled.Speed, R.string.tool_speed, tools.onSpeed, enabled && isVideo)
             ToolButton(Icons.AutoMirrored.Filled.VolumeUp, R.string.tool_volume, tools.onVolume, enabled && isVideo)
+            ToolButton(Icons.Filled.PhotoFilter, R.string.tool_look, tools.onLook, enabled)
             ToolButton(Icons.Filled.Replay, R.string.tool_replay, tools.onReplay, enabled)
             ToolButton(Icons.Filled.AcUnit, R.string.tool_freeze, tools.onFreeze, enabled)
             ToolButton(Icons.Filled.ContentCopy, R.string.tool_duplicate, tools.onDuplicate, enabled)

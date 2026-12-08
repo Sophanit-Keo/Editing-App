@@ -39,6 +39,16 @@ data class Adjustments(
     /** True when no color slider moves away from 0 ([vignette] is not a color change). */
     val isColorNeutral: Boolean
         get() = brightness == 0f && contrast == 0f && saturation == 0f && warmth == 0f && tint == 0f
+
+    /** These adjustments with every slider in its range. */
+    fun clamped(): Adjustments = Adjustments(
+        brightness = brightness.coerceIn(-1f, 1f),
+        contrast = contrast.coerceIn(-1f, 1f),
+        saturation = saturation.coerceIn(-1f, 1f),
+        warmth = warmth.coerceIn(-1f, 1f),
+        tint = tint.coerceIn(-1f, 1f),
+        vignette = vignette.coerceIn(0f, 1f),
+    )
 }
 
 /** The full color treatment of a clip or photo: a preset at some intensity, then manual adjustments. */
@@ -52,4 +62,7 @@ data class Look(
     /** True when this look leaves colors unchanged (a vignette may still apply). */
     val isColorNeutral: Boolean
         get() = (filter == FilterId.NONE || filterIntensity <= 0f) && adjustments.isColorNeutral
+
+    /** This look with every value in its range. */
+    fun clamped(): Look = copy(filterIntensity = filterIntensity.coerceIn(0f, 1f), adjustments = adjustments.clamped())
 }

@@ -7,15 +7,26 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.media3.common.Player
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.sophanitkeo.editingapp.core.model.Adjustments
+import io.github.sophanitkeo.editingapp.core.model.AspectRatio
 import io.github.sophanitkeo.editingapp.core.model.Badge
+import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
+import io.github.sophanitkeo.editingapp.core.model.CanvasSpec
 import io.github.sophanitkeo.editingapp.core.model.Clip
 import io.github.sophanitkeo.editingapp.core.model.ClipTime
 import io.github.sophanitkeo.editingapp.core.model.ExportSettings
+import io.github.sophanitkeo.editingapp.core.model.FilterId
+import io.github.sophanitkeo.editingapp.core.model.FitMode
 import io.github.sophanitkeo.editingapp.core.model.FrameRateCap
+import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
 import io.github.sophanitkeo.editingapp.core.model.MediaKind
+import io.github.sophanitkeo.editingapp.core.model.MusicTrack
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
+import io.github.sophanitkeo.editingapp.core.model.Player as Side
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
+import io.github.sophanitkeo.editingapp.core.model.Resolution
+import io.github.sophanitkeo.editingapp.core.model.Rgba
 import io.github.sophanitkeo.editingapp.core.model.ScoreEvent
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
 import io.github.sophanitkeo.editingapp.core.model.SportIcon
@@ -24,13 +35,13 @@ import io.github.sophanitkeo.editingapp.core.model.StickerOverlay
 import io.github.sophanitkeo.editingapp.core.model.TextOverlay
 import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
-import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
-import io.github.sophanitkeo.editingapp.core.render.OverlayPlacement
-import io.github.sophanitkeo.editingapp.core.model.Resolution
 import io.github.sophanitkeo.editingapp.core.model.VideoCodec
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
-import io.github.sophanitkeo.editingapp.core.model.Player as Side
+import io.github.sophanitkeo.editingapp.core.render.OverlayPlacement
+import io.github.sophanitkeo.editingapp.core.render.RenderPlan
+import io.github.sophanitkeo.editingapp.core.render.RenderPlanner
 import io.github.sophanitkeo.editingapp.core.store.ProjectStore
+import io.github.sophanitkeo.editingapp.data.ProbedAudio
 import io.github.sophanitkeo.editingapp.data.ProbedMedia
 import io.github.sophanitkeo.editingapp.data.ProjectFactory
 import io.github.sophanitkeo.editingapp.data.ProjectRepository
@@ -40,6 +51,7 @@ import io.github.sophanitkeo.editingapp.export.ExportQueue
 import io.github.sophanitkeo.editingapp.export.ExportRun
 import io.github.sophanitkeo.editingapp.export.ExportStatus
 import io.github.sophanitkeo.editingapp.export.SavedVideo
+import io.github.sophanitkeo.editingapp.media.PreviewChange
 import io.github.sophanitkeo.editingapp.media.PreviewState
 import io.github.sophanitkeo.editingapp.media.ProjectPreview
 import kotlinx.coroutines.CoroutineScope
@@ -79,15 +91,35 @@ private class FakePreview : ProjectPreview {
     override val state: StateFlow<PreviewState> = mutableState
     override var positionUs: Long = 0
     val shown = mutableListOf<Pair<VideoProject, Long>>()
+
+    /** Projects shown without a reload because only their looks changed. */
+    val liveLooks = mutableListOf<VideoProject>()
     val seeks = mutableListOf<Long>()
     var scrubModeOn = false
     var stopped = false
     var released = false
 
+    // What the player would be playing, decided as the real preview decides it.
+    private var onScreen: RenderPlan? = null
+
     override fun show(project: VideoProject, positionUs: Long) {
         shown += project to positionUs
+        onScreen = RenderPlanner.plan(project)
         this.positionUs = positionUs
         stopped = false
+    }
+
+    override fun update(project: VideoProject): Boolean {
+        val plan = RenderPlanner.plan(project)
+        return when (PreviewChange.between(onScreen, plan)) {
+            PreviewChange.NONE -> true
+            PreviewChange.LOOKS -> {
+                liveLooks += project
+                onScreen = plan
+                true
+            }
+            PreviewChange.RELOAD -> false
+        }
     }
 
     override fun play() = mutableState.update { it.copy(isPlaying = true, playWhenReady = true, hasEnded = false) }
@@ -105,6 +137,7 @@ private class FakePreview : ProjectPreview {
 
     override fun stop() {
         stopped = true
+        onScreen = null
     }
 
     override fun release() {
@@ -148,6 +181,7 @@ class VideoEditorViewModelTest {
     private val grabbed = mutableListOf<Triple<String, Long, File>>()
     private var grabFailure: IOException? = null
     private var probed: Map<Uri, ProbedMedia> = emptyMap()
+    private var songs: Map<Uri, ProbedAudio> = emptyMap()
     private val exportQueue = FakeExportQueue()
     private var choices = ExportChoices()
 
@@ -202,6 +236,7 @@ class VideoEditorViewModelTest {
                     exportChoices = { choices },
                     placeNew = placeNew,
                     statsUnits = { statsUnits },
+                    probeAudio = { songs[it] },
                     now = { 5_000L },
                 )
             }
@@ -218,6 +253,8 @@ class VideoEditorViewModelTest {
     private val VideoEditorViewModel.overlays: List<OverlayItem> get() = uiState.value.project!!.overlays
 
     private val VideoEditorViewModel.scoreEvents: List<ScoreEvent> get() = uiState.value.project!!.scoreEvents
+
+    private val VideoEditorViewModel.music: MusicTrack? get() = uiState.value.project!!.music
 
     private fun OverlayItem.timing(): Pair<Long, Long> = startUs to endUs
 
@@ -912,5 +949,170 @@ class VideoEditorViewModelTest {
         vm.setRaceClock(90_000_000)
         assertEquals(EditorMessage.ClockNotPossible, vm.messageFlow.first())
         assertEquals(clock, (vm.overlays.single() as RaceClockOverlay).clock)
+    }
+
+    @Test
+    fun `a look shows as it changes, without loading the project again`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.moveTo(12_000_000)
+        val shows = preview.shown.size
+
+        // The look panel works on the clip under the playhead when none is selected.
+        vm.openPanel(EditorPanel.LOOK)
+        assertEquals("b", vm.uiState.value.selectedClipId)
+        assertEquals(EditorPanel.LOOK, vm.uiState.value.panel)
+
+        vm.pickLook(Look(filter = FilterId.VIVID))
+        vm.changeLook(Look(filter = FilterId.VIVID, filterIntensity = 0.5f))
+        vm.changeLook(Look(filter = FilterId.VIVID, filterIntensity = 0.3f))
+        vm.finishContinuousEdit()
+        advanceUntilIdle()
+
+        assertEquals(Look(filter = FilterId.VIVID, filterIntensity = 0.3f), vm.clip("b").look)
+        assertEquals(shows, preview.shown.size)
+        assertEquals(vm.clip("b").look, preview.liveLooks.last().clips[1].look)
+
+        // One step for the tap, one for the drag; undo is live too.
+        vm.undo()
+        assertEquals(Look(filter = FilterId.VIVID), vm.clip("b").look)
+        vm.undo()
+        assertEquals(Look(), vm.clip("b").look)
+        advanceUntilIdle()
+        assertEquals(shows, preview.shown.size)
+        assertEquals(Look(), preview.liveLooks.last().clips[1].look)
+    }
+
+    @Test
+    fun `a look can go on every clip at once, in one step`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.selectClip("a")
+        vm.openPanel(EditorPanel.LOOK)
+        val look = Look(filter = FilterId.CLAY_COURT, adjustments = Adjustments(warmth = 0.4f, vignette = 0.5f))
+
+        vm.pickLook(look)
+        vm.applyLookToAll()
+
+        assertEquals(EditorMessage.LookAppliedToAll, vm.messageFlow.first())
+        assertEquals(listOf(look, look, look), vm.clips.map { it.look })
+        vm.undo()
+        assertEquals(listOf(look, Look(), Look()), vm.clips.map { it.look })
+    }
+
+    @Test
+    fun `clip panels follow the selection, and project panels let go of it`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.selectClip("a")
+        vm.openPanel(EditorPanel.LOOK)
+
+        vm.selectClip("c")
+        assertEquals(EditorPanel.LOOK, vm.uiState.value.panel)
+
+        vm.openPanel(EditorPanel.CANVAS)
+        assertNull(vm.uiState.value.selectedClipId)
+        assertEquals(EditorPanel.CANVAS, vm.uiState.value.panel)
+
+        vm.selectClip("b")
+        assertNull(vm.uiState.value.panel)
+    }
+
+    @Test
+    fun `a new canvas shape places the overlays again, in one undo step`() = runTest(dispatcher) {
+        val placedOn = mutableListOf<AspectRatio>()
+        val vm = editor(
+            placeNew = { project, overlay ->
+                placedOn += project.canvas.aspect
+                overlay.withTransform(Transform(centerY = if (project.canvas.aspect == AspectRatio.RATIO_16_9) 0.7f else 0.5f))
+            },
+        )
+        vm.addText("Go")
+        placedOn.clear()
+
+        vm.setCanvas(CanvasSpec(aspect = AspectRatio.RATIO_16_9))
+        assertEquals(listOf(AspectRatio.RATIO_16_9), placedOn)
+        assertEquals(0.7f, vm.overlays.single().transform.centerY)
+
+        // The same shape in another color or fit leaves the overlays where they are.
+        vm.setCanvas(CanvasSpec(aspect = AspectRatio.RATIO_16_9, fit = FitMode.FIT, background = Rgba.WHITE))
+        assertEquals(1, placedOn.size)
+        assertEquals(CanvasSpec(AspectRatio.RATIO_16_9, FitMode.FIT, Rgba.WHITE), vm.uiState.value.project!!.canvas)
+
+        vm.undo()
+        vm.undo()
+        assertEquals(CanvasSpec(), vm.uiState.value.project!!.canvas)
+        assertEquals(0.5f, vm.overlays.single().transform.centerY)
+    }
+
+    @Test
+    fun `a chosen song goes under the video, keeps its access and opens its panel`() = runTest(dispatcher) {
+        val song = Uri.parse("content://media/anthem")
+        songs = mapOf(song to ProbedAudio(song.toString(), "Anthem", 180_000_000))
+        val vm = editor()
+        vm.selectClip("a")
+        val shows = preview.shown.size
+
+        vm.addMusic(song)
+        advanceUntilIdle()
+
+        assertEquals(MusicTrack(uri = song.toString(), title = "Anthem", sourceDurationUs = 180_000_000), vm.music)
+        assertEquals(listOf(song), kept)
+        assertEquals(EditorPanel.MUSIC, vm.uiState.value.panel)
+        assertNull(vm.uiState.value.selectedClipId)
+        assertNull(vm.uiState.value.work)
+        // New sound means a new composition.
+        assertEquals(shows + 1, preview.shown.size)
+        assertEquals(vm.music, preview.shown.last().first.music)
+    }
+
+    @Test
+    fun `a new song keeps the old one's settings, and removing music closes its panel`() = runTest(dispatcher) {
+        val anthem = Uri.parse("content://media/anthem")
+        val warmUp = Uri.parse("content://media/warm-up")
+        songs = mapOf(
+            anthem to ProbedAudio(anthem.toString(), "Anthem", 180_000_000),
+            warmUp to ProbedAudio(warmUp.toString(), "", 60_000_000),
+        )
+        val vm = editor()
+        vm.addMusic(anthem)
+        advanceUntilIdle()
+
+        vm.changeMusic(vm.music!!.copy(volume = 0.5f))
+        vm.changeMusic(vm.music!!.copy(volume = 0.3f))
+        vm.finishContinuousEdit()
+        vm.pickMusic(vm.music!!.copy(loop = false, fadeInUs = 2_000_000, startOffsetUs = 30_000_000))
+        vm.setVideoVolume(0.6f)
+        vm.setVideoVolume(0.2f)
+        vm.finishContinuousEdit()
+        assertEquals(0.2f, vm.uiState.value.project!!.clipAudioLevel)
+
+        vm.addMusic(warmUp)
+        advanceUntilIdle()
+        val expected = MusicTrack(
+            uri = warmUp.toString(),
+            sourceDurationUs = 60_000_000,
+            volume = 0.3f,
+            fadeInUs = 2_000_000,
+            loop = false,
+        )
+        assertEquals(expected, vm.music)
+
+        vm.removeMusic()
+        assertNull(vm.music)
+        assertNull(vm.uiState.value.panel)
+        vm.undo()
+        assertEquals(expected, vm.music)
+    }
+
+    @Test
+    fun `a file that isn't a song adds nothing and says so`() = runTest(dispatcher) {
+        val vm = editor()
+
+        vm.addMusic(Uri.parse("content://media/notes"))
+
+        assertEquals(EditorMessage.MusicFailed, vm.messageFlow.first())
+        advanceUntilIdle()
+        assertNull(vm.music)
+        assertTrue(kept.isEmpty())
+        assertNull(vm.uiState.value.work)
+        assertFalse(vm.uiState.value.canUndo)
     }
 }

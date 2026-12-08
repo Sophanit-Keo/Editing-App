@@ -23,6 +23,7 @@ import io.github.sophanitkeo.editingapp.core.render.RenderSegment
 import io.github.sophanitkeo.editingapp.media.audio.ConstantGain
 import io.github.sophanitkeo.editingapp.media.audio.MusicGain
 import io.github.sophanitkeo.editingapp.media.effects.FrameDecor
+import io.github.sophanitkeo.editingapp.media.effects.LiveLooks
 import io.github.sophanitkeo.editingapp.media.effects.TimelineLayer
 import io.github.sophanitkeo.editingapp.media.effects.TimelineOverlay
 
@@ -42,11 +43,18 @@ object CompositionFactory {
 
     /**
      * @param timelineLayer drawn over the finished frames, following the timeline: scoreboards, clocks, text.
+     * @param liveLooks where the clips' colors and vignettes are read for each frame, for a preview whose looks
+     *   change while it plays. Without it, the plan's looks are fixed.
      */
-    fun create(plan: RenderPlan, purpose: Purpose, timelineLayer: TimelineLayer? = null): Composition {
+    fun create(
+        plan: RenderPlan,
+        purpose: Purpose,
+        timelineLayer: TimelineLayer? = null,
+        liveLooks: LiveLooks? = null,
+    ): Composition {
         require(plan.segments.isNotEmpty()) { "A composition needs at least one clip" }
         val main = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_VIDEO))
-            .addItems(plan.segments.map { item(plan, it, purpose) })
+            .addItems(plan.segments.map { item(plan, it, purpose, liveLooks) })
             .build()
         val sequences = listOfNotNull(main, plan.music?.let(::musicSequence))
         val builder = Composition.Builder(sequences)
@@ -59,7 +67,7 @@ object CompositionFactory {
         return builder.build()
     }
 
-    private fun item(plan: RenderPlan, segment: RenderSegment, purpose: Purpose): EditedMediaItem {
+    private fun item(plan: RenderPlan, segment: RenderSegment, purpose: Purpose, liveLooks: LiveLooks?): EditedMediaItem {
         val isImage = segment.kind == MediaKind.IMAGE
         val mediaItem = MediaItem.Builder()
             .setUri(segment.uri)
@@ -75,7 +83,7 @@ object CompositionFactory {
         val builder = EditedMediaItem.Builder(mediaItem)
             // The player needs every item's full length up front, before clipping and speed.
             .setDurationUs(segment.sourceDurationUs.coerceAtLeast(1))
-            .setEffects(Effects(audioProcessors(segment), videoEffects(plan, segment)))
+            .setEffects(Effects(audioProcessors(segment), videoEffects(plan, segment, liveLooks)))
         if (!isImage && segment.speed != 1f) builder.setSpeed(ConstantSpeed(segment.speed))
         if (segment.removeAudio) builder.setRemoveAudio(true)
         if (isImage) {
@@ -90,10 +98,17 @@ object CompositionFactory {
     private fun audioProcessors(segment: RenderSegment): List<AudioProcessor> =
         if (!segment.removeAudio && segment.volume < 1f) listOf(GainProcessor(ConstantGain(segment.volume))) else emptyList()
 
-    private fun videoEffects(plan: RenderPlan, segment: RenderSegment): List<Effect> = buildList {
+    private fun videoEffects(plan: RenderPlan, segment: RenderSegment, liveLooks: LiveLooks?): List<Effect> = buildList {
         val layout = if (plan.fit == FitMode.FIT) Presentation.LAYOUT_SCALE_TO_FIT else Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
         // Scaling first means every later effect works on canvas-sized frames, not 4K sources.
         add(Presentation.createForWidthAndHeight(plan.width, plan.height, layout))
+        if (liveLooks != null) {
+            // Every clip gets both effects, so any look can come and go without loading the composition again.
+            val clipId = segment.clipId
+            add(RgbMatrix { _, _ -> liveLooks.matrix(clipId) })
+            add(OverlayEffect(listOf(FrameDecor(segment.contentRect, plan.background) { liveLooks.vignette(clipId) })))
+            return@buildList
+        }
         segment.colorMatrix?.let { colors ->
             val matrix = colors.toMedia3RgbMatrix()
             add(RgbMatrix { _, _ -> matrix })

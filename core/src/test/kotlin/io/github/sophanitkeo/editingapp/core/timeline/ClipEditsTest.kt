@@ -3,11 +3,16 @@ package io.github.sophanitkeo.editingapp.core.timeline
 import io.github.sophanitkeo.editingapp.core.SEC
 import io.github.sophanitkeo.editingapp.core.clipIds
 import io.github.sophanitkeo.editingapp.core.image
+import io.github.sophanitkeo.editingapp.core.model.Adjustments
+import io.github.sophanitkeo.editingapp.core.model.AspectRatio
 import io.github.sophanitkeo.editingapp.core.model.Badge
+import io.github.sophanitkeo.editingapp.core.model.CanvasSpec
 import io.github.sophanitkeo.editingapp.core.model.ClipTime
 import io.github.sophanitkeo.editingapp.core.model.FilterId
+import io.github.sophanitkeo.editingapp.core.model.FitMode
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.Player
+import io.github.sophanitkeo.editingapp.core.model.Rgba
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
 import io.github.sophanitkeo.editingapp.core.model.TextOverlay
 import io.github.sophanitkeo.editingapp.core.project
@@ -228,8 +233,22 @@ class ClipEditsTest {
         assertEquals(Look(), oneLook.clips[0].look)
         assertTrue(VideoEdits.setLookForAll(p, vivid).clips.all { it.look == vivid })
 
+        // Sliders can overshoot; looks are kept in range.
+        val wild = Look(FilterId.MATTE, filterIntensity = 1.4f, adjustments = Adjustments(brightness = -2f, vignette = 1.5f))
+        val kept = Look(FilterId.MATTE, filterIntensity = 1f, adjustments = Adjustments(brightness = -1f, vignette = 1f))
+        assertEquals(kept, VideoEdits.setLook(p, "a", wild).clips[0].look)
+        assertTrue(VideoEdits.setLookForAll(p, wild).clips.all { it.look == kept })
+
         val withBadge = VideoEdits.setBadge(p, "a", Badge.PB)
         assertEquals(Badge.PB, withBadge.clips[0].badge)
         assertNull(VideoEdits.setBadge(withBadge, "a", null).clips[0].badge)
+    }
+
+    @Test
+    fun `the canvas changes in one step`() {
+        val p = project(a, b)
+        val square = CanvasSpec(AspectRatio.RATIO_1_1, FitMode.FIT, Rgba.WHITE)
+        assertEquals(square, VideoEdits.setCanvas(p, square).canvas)
+        assertEquals(p.clips, VideoEdits.setCanvas(p, square).clips)
     }
 }

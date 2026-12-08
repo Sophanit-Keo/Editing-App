@@ -16,7 +16,8 @@ the phone, with no accounts or servers.
 | Video editor | **Basics done.** Live preview, timeline with thumbnails, trim, split, reorder, speed, volume, instant replay, freeze frame, undo and redo, autosave. |
 | Export | **Done.** 720p, 1080p or 4K, 30 or 60 fps, H.264 or HEVC, in the background with a progress notification. Saves to the gallery (`Movies/Editing App`), then share or open. |
 | Sports overlays | **Done.** Text in five sports fonts, tennis and points scoreboards scored at the playhead, stats cards, a race clock, badges and stickers. Drag, pinch and turn them on the preview, and set when they show on the timeline. Exports draw them with the same code as the preview. |
-| Looks and music, photo editor | **To do.** Next up: looks, canvas and music. |
+| Looks, canvas and music | **Done.** Ten sports filters with a strength slider and six adjustments, shown live in the preview; 9:16, 4:5, 1:1 or 16:9 with fit or fill and a background color; a song from the phone with volume, start, repeat and fades, on its own timeline lane, and a separate level for the clips' own sound. |
+| Photo editor | **To do.** Next up. |
 
 [docs/PLAN.md](docs/PLAN.md) has the full plan and the milestones.
 

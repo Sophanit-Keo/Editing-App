@@ -17,14 +17,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -32,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import io.github.sophanitkeo.editingapp.R
 import io.github.sophanitkeo.editingapp.core.model.Clip
 import io.github.sophanitkeo.editingapp.core.sports.SlowMotion
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.ValueSlider
 import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.speedLabel
 import java.util.Locale
 import kotlin.math.abs
@@ -60,36 +55,6 @@ object SpeedScale {
 
 /** `240`, `29.97`: frame rates as people write them. */
 fun fpsLabel(fps: Float): String = String.format(Locale.ROOT, "%.2f", fps).trimEnd('0').trimEnd('.')
-
-/**
- * A slider for a value that lives elsewhere (the project). It follows the finger while dragged and the [value]
- * otherwise, for example after a preset or an undo.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ValueSlider(
-    value: Float,
-    onValueChange: (Float) -> Unit,
-    onValueChangeFinished: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-) {
-    val state = remember { SliderState(value = value) }
-    SideEffect {
-        if (!state.isDragging && state.value != value) state.value = value
-    }
-    Slider(
-        state = state,
-        onValueChange = {
-            state.value = it
-            onValueChange(it)
-        },
-        onValueChangeFinished = onValueChangeFinished,
-        enabled = enabled,
-        colors = SliderDefaults.colors(inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant),
-        modifier = modifier,
-    )
-}
 
 @Composable
 private fun PanelHeader(title: String, value: String, onDone: () -> Unit) {

@@ -91,9 +91,6 @@ import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
-/** Height of the timeline without overlays: ruler on top, clip strip below. */
-val TimelineHeight: Dp = 100.dp
-
 private val RulerHeight = 24.dp
 private val TrackTop = 30.dp
 private val TrackHeight = 60.dp
@@ -127,14 +124,15 @@ private const val MIN_DP_PER_SECOND = 2f
 private const val MAX_DP_PER_SECOND = 800f
 
 /**
- * The editor's timeline: a strip of clip thumbnails under a fixed playhead in the middle, and below it a lane or
- * more of overlay bars.
+ * The editor's timeline: a strip of clip thumbnails under a fixed playhead in the middle, below it a lane or more of
+ * overlay bars, and at the bottom the music lane.
  *
  * - Drag to scrub (with fling), pinch to zoom, tap the ruler to jump there.
  * - Tap a clip or an overlay to select it; tap empty space to deselect.
  * - Drag the handles of the selected clip to trim it, or of the selected overlay to change when it shows. Overlay
  *   ends snap to the playhead.
  * - Long-press a clip, then drag, to move it; long-press an overlay, then drag, to move it in time.
+ * - Tap the music lane to edit the song, or to choose one.
  *
  * [playheadUs] is read while drawing and placing, so playback moves the strip without recomposing it.
  */
@@ -155,6 +153,9 @@ fun Timeline(
     overlayBars: List<OverlayBar> = emptyList(),
     selectedOverlayId: String? = null,
     overlayActions: OverlayBarActions = OverlayBarActions(),
+    music: MusicBar? = null,
+    musicSelected: Boolean = false,
+    musicActions: MusicLaneActions = MusicLaneActions(),
 ) {
     val density = LocalDensity.current
     var dpPerSecond by rememberSaveable { mutableFloatStateOf(DEFAULT_DP_PER_SECOND) }
@@ -168,6 +169,10 @@ fun Timeline(
             LaneLayout(laneCount, LanesTop.toPx(), pitch.toPx(), (pitch - LaneGap).toPx())
         }
     }
+    // The music lane moves down with the timeline's bottom as overlay lanes come and go.
+    val musicTop by animateDpAsState(musicLaneTop(laneCount), label = "music lane")
+    val musicTopPx = with(density) { musicTop.toPx() }
+    val musicBarPx = with(density) { (LanePitch - LaneGap).toPx() }
 
     BoxWithConstraints(
         modifier
@@ -197,6 +202,9 @@ fun Timeline(
             lanes = lanes,
             selectedOverlayId = selectedOverlayId,
             overlayActions = overlayActions,
+            musicTopPx = musicTopPx,
+            hasMusic = music != null,
+            musicActions = musicActions,
         )
 
         Box(
@@ -212,6 +220,7 @@ fun Timeline(
                 ThumbnailStrip(geometry, playheadUs)
                 TimelineForeground(geometry, playheadUs, selectedClipId)
                 if (lanes.count > 0) OverlayLanes(geometry, overlayBars, lanes, playheadUs, selectedOverlayId)
+                MusicLane(geometry, music, musicSelected, musicTopPx, musicBarPx, playheadUs)
             } else {
                 ReorderStrip(clips, reorderNow)
             }
@@ -234,9 +243,11 @@ class OverlayBarActions(
 /** How far apart lanes are: their full pitch, unless that many lanes would make the timeline too tall. */
 private fun lanePitch(count: Int): Dp = if (count <= 0) LanePitch else minOf(LanePitch, LanesMaxHeight / count)
 
-/** Height of the timeline with [laneCount] overlay lanes. */
-fun timelineHeight(laneCount: Int): Dp =
-    if (laneCount <= 0) TimelineHeight else LanesTop + lanePitch(laneCount) * laneCount + LanesBottomPadding
+/** Where the music lane starts: under [laneCount] overlay lanes. */
+private fun musicLaneTop(laneCount: Int): Dp = LanesTop + lanePitch(laneCount) * laneCount
+
+/** Height of the timeline with [laneCount] overlay lanes: ruler, clip strip, overlay lanes and the music lane. */
+fun timelineHeight(laneCount: Int): Dp = musicLaneTop(laneCount) + LanePitch + LanesBottomPadding
 
 // ---- Drawing --------------------------------------------------------------------------------------
 
@@ -559,7 +570,7 @@ private fun ReorderStrip(clips: List<Clip>, layout: ReorderLayout) {
 private enum class GestureKind { TAP, LONG_PRESS, DRAG }
 
 /** The parts of the timeline, top to bottom. */
-private enum class Region { RULER, CLIPS, LANES }
+private enum class Region { RULER, CLIPS, LANES, MUSIC }
 
 @Composable
 private fun rememberTimelineGestures(
@@ -579,6 +590,9 @@ private fun rememberTimelineGestures(
     lanes: LaneLayout,
     selectedOverlayId: String?,
     overlayActions: OverlayBarActions,
+    musicTopPx: Float,
+    hasMusic: Boolean,
+    musicActions: MusicLaneActions,
 ): TimelineGestures {
     val scope = rememberCoroutineScope()
     val decay = rememberSplineBasedDecay<Float>()
@@ -603,6 +617,9 @@ private fun rememberTimelineGestures(
         selectedOverlayId = selectedOverlayId,
         overlay = overlayActions,
         onSnap = { haptics.performHapticFeedback(HapticFeedbackType.SegmentTick) },
+        musicTopPx = musicTopPx,
+        hasMusic = hasMusic,
+        music = musicActions,
     )
     val latest by rememberUpdatedState(state)
     return remember(scope, decay, density) {
@@ -630,6 +647,9 @@ private class TimelineGestureState(
     val selectedOverlayId: String?,
     val overlay: OverlayBarActions,
     val onSnap: () -> Unit,
+    val musicTopPx: Float,
+    val hasMusic: Boolean,
+    val music: MusicLaneActions,
 )
 
 /**
@@ -657,6 +677,7 @@ private class TimelineGestures(
         val playhead = state.playheadUs()
         val (x, y) = down.position
         val region = when {
+            y >= state.musicTopPx - LaneGap.px() -> Region.MUSIC
             state.lanes.laneAt(y) != null -> Region.LANES
             y >= TrackTop.px() - HandleSlop.px() -> Region.CLIPS
             else -> Region.RULER
@@ -700,6 +721,15 @@ private class TimelineGestures(
                     } else {
                         state.overlay.onSelect(null)
                         state.onSelectClip(null)
+                    }
+                    Region.MUSIC -> when {
+                        // Beside the video, the lane is empty space.
+                        x < geometry.xOf(0, playhead) || x > geometry.xOf(geometry.totalUs, playhead) -> {
+                            state.overlay.onSelect(null)
+                            state.onSelectClip(null)
+                        }
+                        state.hasMusic -> state.music.onOpen()
+                        else -> state.music.onAdd()
                     }
                     Region.RULER -> {
                         // A tap on the ruler jumps there.

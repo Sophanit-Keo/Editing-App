@@ -20,8 +20,9 @@ An Android app for editing videos and photos, built for sports.
 | M4 Video editor basics | **Done; unit- and screenshot-tested.** Needs a try on a phone (see below). |
 | M5 Export end-to-end | **Done; unit- and screenshot-tested.** The first debug APK went out for a try on a phone. |
 | M6 Sports overlays | **Done; unit- and screenshot-tested.** Needs a try on a phone, and the device tests (see below). |
-| M7 Look, canvas and music | **Next.** |
-| M8–M9 | To do. |
+| M7 Look, canvas and music | **Done; unit- and screenshot-tested.** Needs a try on a phone: live looks redraw a paused frame by seeking to it, which only a device can confirm. |
+| M8 Photo editor | **Next.** |
+| M9 | To do. |
 
 ### What exists
 The plain-Kotlin core is its own Gradle module, `:core`, not packages inside `:app` as first sketched below. The
@@ -116,6 +117,19 @@ Sports overlays, built in M6:
 | `OverlayPanel`, `OverlayDialogs` | A panel per kind of overlay in place of the tool bar. Text: words, font, color, outline, shadow, box, capitals, alignment. Scoreboard: +1 for either side at the playhead (playback can go on meanwhile), undo the last point, players' names and colors, tennis rules or a points board. Stats: values typed in the overlay's units and kept in metric, up to six stats, title, layout, units, accent. Race clock: "set the time here", a label, the format. Badges and stickers: which one, and its color. |
 | `timeline.OverlayBars`, `Timeline` | Overlay lanes under the clips, a colored bar per overlay with its name, and each point of a scoreboard as a dot in the color of the side that won it. Tap a bar to select it, drag the selected bar's ends to change when it shows, long-press to move it; ends snap to the playhead. Beyond four lanes, lanes get thinner rather than the timeline taller. |
 | `StickerSheetContent`, `OverlayPlacer` | The sheet of badges and sport icons, and the placement of new overlays: measured as a 1080p export draws them, then moved onto the canvas if they stick out. |
+
+Looks, canvas and music, built in M7:
+
+| Part | What it does |
+|---|---|
+| `media.effects.LiveLooks`, `PreviewChange` | Live looks. In the preview, every clip's color matrix and vignette are read from `LiveLooks` on each frame instead of being fixed when the composition is built. `PreviewChange.between` compares the plan on screen with the new one: when only looks differ, `PlayerPreview.update` hands them to `LiveLooks` and redraws a paused frame (a seek to where it is, at most every 100 ms), with no reload. Export still builds fixed effects. |
+| `panels.LookPanel` | Filters as tiles that show a frame of the clip with the filter applied (a sample scene until it loads), the strength of the chosen one, and the adjustments one slider at a time; sliders snap back to "no change" near it, a dot marks the ones in use, and Reset clears one. Apply to all copies the clip's look to every clip in one step. |
+| `panels.CanvasPanel` | The frame's shape (9:16 for Reels and TikTok, 4:5 for the feed, 1:1, 16:9 for YouTube), fit or fill, and the color around pictures that don't fill the frame. A new shape moves overlays back onto the canvas. |
+| `panels.MusicPanel`, `timeline.MusicLane` | A song chosen with the system's file picker (no permission needed; the app keeps access). Its volume next to the clips' own sound, where in the song the video starts (in whole seconds), whether it repeats, and fades of up to 5 s; a new song keeps the old one's settings. The timeline's bottom lane shows the song with its volume over time, fades included, and a line where it repeats, or "Add music" when there's none. |
+| `EditorPanel` | Speed, volume and look work on a clip: they follow the selection, and pick the clip under the playhead when none is selected. Canvas and music work on the whole project and close when a clip is selected. |
+
+The look, canvas and music tools sit on the main tool bar; Look is also on a selected clip's tool bar. Slider drags
+are one undo step each, as elsewhere.
 
 Overlays aren't part of the `RenderPlan`, so editing them never reloads the player: the preview draws them in
 Compose over the video, and only export puts them into the Media3 composition. A race clock that can't know the race
@@ -299,8 +313,8 @@ After each milestone, `assembleDebug`, the unit tests and lint must pass before 
   - The preview layer with drag and pinch, and overlay lanes on the timeline.
   - Panels for text, the tennis and generic scoreboards, the stats card, the race clock and badges.
   - Export support for all of them.
-- **M7 Look, canvas and music:** filter presets and live adjustments, vignette, canvas ratio and fit or fill, the
-  music track and clip volume.
+- **M7 Look, canvas and music:** done (see Status). Filter presets and live adjustments, vignette, canvas ratio and
+  fit or fill, the music track and clip volume.
 - **M8 Photo editor:** decoder, crop, rotate and flip, look, text and badges, the four templates, Focus (ML Kit),
   export and drafts.
 - **M9 Polish:**

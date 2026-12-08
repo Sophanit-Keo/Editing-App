@@ -1,6 +1,9 @@
 package io.github.sophanitkeo.editingapp.media
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -40,6 +43,14 @@ class PreviewController(context: Context) {
     val state: StateFlow<PreviewState> = _state.asStateFlow()
 
     private var hasComposition = false
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var lastRedrawAtMs = 0L
+    private val redrawNow = Runnable {
+        lastRedrawAtMs = SystemClock.uptimeMillis()
+        // Seeking to where it is makes the player decode the frame again and send it through the effects.
+        if (hasComposition && !player.isPlaying) player.seekTo(player.currentPosition)
+    }
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
@@ -88,9 +99,26 @@ class PreviewController(context: Context) {
     /** Scrubbing mode trades exactness for speed while the user drags the timeline. */
     fun setScrubbing(scrubbing: Boolean) = player.setScrubbingModeEnabled(scrubbing)
 
+    /**
+     * Draws the paused frame again, for an effect that changed what it draws. While a slider moves this happens at
+     * most every [REDRAW_INTERVAL_MS], and once more for the last change. Playback draws new frames anyway.
+     */
+    fun redraw() {
+        if (!hasComposition || player.isPlaying) return
+        handler.removeCallbacks(redrawNow)
+        val waitMs = lastRedrawAtMs + REDRAW_INTERVAL_MS - SystemClock.uptimeMillis()
+        if (waitMs <= 0) redrawNow.run() else handler.postDelayed(redrawNow, waitMs)
+    }
+
     fun release() {
+        handler.removeCallbacks(redrawNow)
         player.removeListener(listener)
         player.release()
         hasComposition = false
+    }
+
+    private companion object {
+        /** A decode for each redraw: often enough to follow a finger, rarely enough to keep up. */
+        const val REDRAW_INTERVAL_MS = 100L
     }
 }

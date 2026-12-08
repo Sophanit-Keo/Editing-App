@@ -7,6 +7,7 @@ import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import android.util.Log
 import androidx.exifinterface.media.ExifInterface
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
@@ -32,7 +33,15 @@ data class ProbedMedia(
     val recordedAtEpochMs: Long?,
 )
 
-/** Reads size, length, rotation, frame rate, audio and HDR facts from photos and videos. */
+/** What the app learns about a song when it is picked. */
+data class ProbedAudio(
+    val uri: String,
+    /** The song's title, or its file name; empty if neither is known. */
+    val title: String,
+    val durationUs: Long,
+)
+
+/** Reads size, length, rotation, frame rate, audio and HDR facts from photos and videos, and the length of songs. */
 class MediaProbe(private val context: Context) {
 
     /** Facts about [uri], or null if it isn't a photo or video the app can read. */
@@ -51,6 +60,36 @@ class MediaProbe(private val context: Context) {
             null
         }
     }
+
+    /** The length and name of a song, or null if it isn't audio the app can read. */
+    suspend fun probeAudio(uri: Uri): ProbedAudio? = withContext(Dispatchers.IO) {
+        try {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, uri)
+                val isAudio = context.contentResolver.getType(uri).orEmpty().startsWith("audio/") ||
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
+                val durationMs = retriever.number(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLong() ?: 0L
+                if (!isAudio || durationMs <= 0) return@withContext null
+                val title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.trim()
+                    ?.takeIf { it.isNotEmpty() } ?: fileName(uri).orEmpty()
+                ProbedAudio(uri.toString(), title, durationMs * 1_000)
+            } finally {
+                retriever.release()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Couldn't read audio $uri", e)
+            null
+        }
+    }
+
+    /** The file's name without its extension, as the phone shows it. */
+    private fun fileName(uri: Uri): String? =
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0)?.substringBeforeLast('.')?.trim() else null
+        }?.takeIf { it.isNotEmpty() }
 
     private fun probeVideo(uri: Uri): ProbedMedia? {
         val retriever = MediaMetadataRetriever()

@@ -7,6 +7,7 @@ import androidx.media3.common.util.UnstableApi
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.render.RenderPlan
 import io.github.sophanitkeo.editingapp.core.render.RenderPlanner
+import io.github.sophanitkeo.editingapp.media.effects.LiveLooks
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -22,8 +23,17 @@ interface ProjectPreview {
     /** Where playback is, in timeline microseconds. */
     val positionUs: Long
 
-    /** Shows [project], starting at [positionUs]. Projects that would look and sound the same aren't reloaded. */
+    /**
+     * Shows [project], starting at [positionUs]. Projects that would look and sound the same aren't reloaded, and
+     * new looks show without reloading (see [update]).
+     */
     fun show(project: VideoProject, positionUs: Long)
+
+    /**
+     * Shows [project] right away if that needs no reload: when it looks and sounds the same as what's shown, or
+     * differs only in its clips' looks, which change while the same project plays. False when it needs [show].
+     */
+    fun update(project: VideoProject): Boolean
 
     fun play()
 
@@ -43,14 +53,41 @@ interface ProjectPreview {
     fun release()
 }
 
+/** How the preview takes a new version of the project. */
+enum class PreviewChange {
+    /** It looks and sounds the same: nothing to do. */
+    NONE,
+
+    /** Only clip looks changed: the preview's effects read them live. */
+    LOOKS,
+
+    /** Anything else: the player loads the project again, which restarts its decoders. */
+    RELOAD,
+    ;
+
+    companion object {
+        /** The change from showing [shown] (null for nothing) to showing [next]. */
+        fun between(shown: RenderPlan?, next: RenderPlan): PreviewChange = when {
+            shown == null -> RELOAD
+            shown == next -> NONE
+            shown.withoutLooks() == next.withoutLooks() -> LOOKS
+            else -> RELOAD
+        }
+
+        private fun RenderPlan.withoutLooks(): RenderPlan =
+            copy(segments = segments.map { it.copy(colorMatrix = null, vignette = 0f) })
+    }
+}
+
 /**
  * The real preview: plans the project at a screen-friendly size and plays it with [PreviewController]. Loading a
- * new composition restarts the decoders, so it happens only when the plan actually changed.
+ * new composition restarts the decoders, so it happens only when the plan changed in more than its looks.
  */
 @OptIn(UnstableApi::class)
 class PlayerPreview(context: Context, private val shortEdge: Int = DEFAULT_SHORT_EDGE) : ProjectPreview {
 
     private val controller = PreviewController(context)
+    private val looks = LiveLooks()
     private var shownPlan: RenderPlan? = null
 
     override val player: Player get() = controller.player
@@ -60,10 +97,27 @@ class PlayerPreview(context: Context, private val shortEdge: Int = DEFAULT_SHORT
     override fun show(project: VideoProject, positionUs: Long) {
         if (project.clips.isEmpty()) return
         val plan = RenderPlanner.plan(project, previewShortEdge = shortEdge)
-        if (plan == shownPlan) return
-        controller.show(CompositionFactory.create(plan, Purpose.PREVIEW), positionUs)
+        if (showWithoutReload(plan)) return
+        looks.set(plan)
+        controller.show(CompositionFactory.create(plan, Purpose.PREVIEW, liveLooks = looks), positionUs)
         shownPlan = plan
     }
+
+    override fun update(project: VideoProject): Boolean =
+        project.clips.isNotEmpty() && showWithoutReload(RenderPlanner.plan(project, previewShortEdge = shortEdge))
+
+    private fun showWithoutReload(plan: RenderPlan): Boolean =
+        when (PreviewChange.between(shownPlan, plan)) {
+            PreviewChange.NONE -> true
+            PreviewChange.LOOKS -> {
+                looks.set(plan)
+                shownPlan = plan
+                // Playing frames pick up the new looks; a paused frame is drawn again.
+                controller.redraw()
+                true
+            }
+            PreviewChange.RELOAD -> false
+        }
 
     override fun play() = controller.play()
 

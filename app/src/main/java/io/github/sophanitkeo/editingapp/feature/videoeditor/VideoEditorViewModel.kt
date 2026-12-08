@@ -6,8 +6,11 @@ import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.sophanitkeo.editingapp.core.model.Badge
+import io.github.sophanitkeo.editingapp.core.model.CanvasSpec
 import io.github.sophanitkeo.editingapp.core.model.Clip
 import io.github.sophanitkeo.editingapp.core.model.ExportSettings
+import io.github.sophanitkeo.editingapp.core.model.Look
+import io.github.sophanitkeo.editingapp.core.model.MusicTrack
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.Player
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
@@ -24,6 +27,7 @@ import io.github.sophanitkeo.editingapp.core.timeline.OverlayFactory
 import io.github.sophanitkeo.editingapp.core.timeline.TimelineMath
 import io.github.sophanitkeo.editingapp.core.timeline.VideoEdits
 import io.github.sophanitkeo.editingapp.core.timeline.durationUs
+import io.github.sophanitkeo.editingapp.data.ProbedAudio
 import io.github.sophanitkeo.editingapp.data.ProbedMedia
 import io.github.sophanitkeo.editingapp.data.ProjectFactory
 import io.github.sophanitkeo.editingapp.data.ProjectRepository
@@ -55,11 +59,20 @@ import kotlinx.coroutines.sync.withPermit
 import java.io.File
 import java.io.IOException
 
-/** A panel that takes the tool bar's place while it's open. Both act on the selected clip. */
-enum class EditorPanel { SPEED, VOLUME }
+/** A panel that takes the tool bar's place while it's open. */
+enum class EditorPanel(
+    /** Acts on the selected clip, and stays open while another clip is selected. Others act on the project. */
+    val forClip: Boolean,
+) {
+    SPEED(forClip = true),
+    VOLUME(forClip = true),
+    LOOK(forClip = true),
+    CANVAS(forClip = false),
+    MUSIC(forClip = false),
+}
 
 /** Slow work that blocks other edits until it's done. */
-enum class EditorWork { ADDING_MEDIA, FREEZING_FRAME }
+enum class EditorWork { ADDING_MEDIA, FREEZING_FRAME, ADDING_MUSIC }
 
 /** Which end of a clip a trim handle moves. */
 enum class TrimEdge { START, END }
@@ -112,6 +125,11 @@ sealed interface EditorMessage {
 
     /** The race clock can only be set on video footage. */
     data object ClockNotPossible : EditorMessage
+
+    data object LookAppliedToAll : EditorMessage
+
+    /** A picked song couldn't be read. */
+    data object MusicFailed : EditorMessage
 }
 
 /**
@@ -141,6 +159,8 @@ class VideoEditorViewModel(
     private val placeNew: (VideoProject, OverlayItem) -> OverlayItem = { _, overlay -> overlay },
     /** The units new stats start in. */
     private val statsUnits: suspend () -> UnitSystem = { UnitSystem.METRIC },
+    /** The length and name of a picked song, or null if it can't be read. */
+    private val probeAudio: suspend (Uri) -> ProbedAudio? = { null },
     private val now: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
@@ -297,14 +317,27 @@ class VideoEditorViewModel(
         finishContinuousEdit()
         _uiState.update { state ->
             val id = clipId?.takeIf { id -> state.project?.clips?.any { it.id == id } == true }
-            state.copy(selectedClipId = id, selectedOverlayId = null, panel = if (id == null) null else state.panel)
+            // A clip's panel follows the selection to another clip; the project's panels close.
+            val panel = state.panel?.takeIf { it.forClip && id != null }
+            state.copy(selectedClipId = id, selectedOverlayId = null, panel = panel)
         }
     }
 
+    /**
+     * Opens [panel]. A clip's panel acts on the selected clip, or on the clip at the playhead if none is selected;
+     * the project's panels leave nothing selected.
+     */
     fun openPanel(panel: EditorPanel) {
-        if (_uiState.value.selectedClip == null) return
         finishContinuousEdit()
-        _uiState.update { it.copy(panel = panel) }
+        val project = present ?: return
+        if (panel.forClip) {
+            val clipId = _uiState.value.selectedClipId
+                ?: TimelineMath.locate(project.clips, _playheadUs.value.coerceAtMost(project.durationUs - 1))?.clip?.id
+                ?: return
+            _uiState.update { it.copy(selectedClipId = clipId, selectedOverlayId = null, panel = panel) }
+        } else {
+            _uiState.update { it.copy(selectedClipId = null, selectedOverlayId = null, panel = panel) }
+        }
     }
 
     fun closePanel() {
@@ -449,6 +482,88 @@ class VideoEditorViewModel(
                 _uiState.update { it.copy(work = null) }
             }
         }
+    }
+
+    // ---- Looks, canvas and music -----------------------------------------------------------------
+
+    /** The selected clip's look as a slider moves: live in the preview, one undo step per gesture. */
+    fun changeLook(look: Look) {
+        val clipId = _uiState.value.selectedClipId ?: return
+        editContinuously { VideoEdits.setLook(it, clipId, look) }
+    }
+
+    /** Gives the selected clip [look] at once, as a tap does: one undo step. */
+    fun pickLook(look: Look) {
+        val clipId = _uiState.value.selectedClipId ?: return
+        edit { VideoEdits.setLook(it, clipId, look) }
+    }
+
+    /** Gives every clip the selected clip's look: one undo step. */
+    fun applyLookToAll() {
+        finishContinuousEdit()
+        val look = _uiState.value.selectedClip?.look ?: return
+        edit { VideoEdits.setLookForAll(it, look) }
+        messages.trySend(EditorMessage.LookAppliedToAll)
+    }
+
+    /** Changes the canvas. Overlays that would stick out of a new shape move back onto it. One undo step. */
+    fun setCanvas(canvas: CanvasSpec) {
+        edit { project ->
+            val changed = VideoEdits.setCanvas(project, canvas)
+            if (changed.canvas.aspect == project.canvas.aspect) {
+                changed
+            } else {
+                changed.copy(overlays = changed.overlays.map { placeNew(changed, it) })
+            }
+        }
+    }
+
+    /**
+     * Puts the song at [uri] under the video and opens its panel. A song replacing another keeps its volume, fades
+     * and repeat setting, and starts from its beginning.
+     */
+    fun addMusic(uri: Uri) {
+        if (_uiState.value.work != null) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(work = EditorWork.ADDING_MUSIC) }
+            try {
+                val song = probeAudio(uri)
+                if (song == null) {
+                    messages.trySend(EditorMessage.MusicFailed)
+                    return@launch
+                }
+                keepAccess(uri)
+                val music = present?.music
+                    ?.copy(uri = song.uri, title = song.title, sourceDurationUs = song.durationUs, startOffsetUs = 0)
+                    ?: MusicTrack(uri = song.uri, title = song.title, sourceDurationUs = song.durationUs)
+                edit { VideoEdits.setMusic(it, music) }
+                openPanel(EditorPanel.MUSIC)
+            } finally {
+                _uiState.update { it.copy(work = null) }
+            }
+        }
+    }
+
+    /** New music settings as a slider moves: one undo step per gesture. */
+    fun changeMusic(music: MusicTrack) {
+        if (present?.music == null) return
+        editContinuously { VideoEdits.setMusic(it, music) }
+    }
+
+    /** New music settings from a tap: one undo step. */
+    fun pickMusic(music: MusicTrack) {
+        if (present?.music == null) return
+        edit { VideoEdits.setMusic(it, music) }
+    }
+
+    fun removeMusic() {
+        edit { VideoEdits.setMusic(it, null) }
+        closePanel()
+    }
+
+    /** The level of every clip's own sound, as a slider moves: one undo step per gesture. */
+    fun setVideoVolume(level: Float) {
+        editContinuously { VideoEdits.setClipAudioLevel(it, level) }
     }
 
     // ---- Overlays -------------------------------------------------------------------------------
@@ -800,6 +915,11 @@ class VideoEditorViewModel(
         publish()
         _playheadUs.update { it.coerceIn(0, _uiState.value.durationUs) }
         scheduleSave()
+        // New looks show at once, even mid-gesture, and changes the preview doesn't show need nothing more.
+        if (!previewOnHold && present?.let(preview::update) == true) {
+            reloadJob?.cancel()
+            return
+        }
         when (reload) {
             Reload.SOON -> scheduleReload(RELOAD_DELAY_MS)
             Reload.NOW -> scheduleReload(0)
@@ -820,7 +940,9 @@ class VideoEditorViewModel(
                 project = project,
                 selectedClipId = selected,
                 selectedOverlayId = selectedOverlay,
-                panel = if (selected == null) null else state.panel,
+                panel = state.panel?.takeIf { panel ->
+                    (!panel.forClip || selected != null) && (panel != EditorPanel.MUSIC || project.music != null)
+                },
                 // Mid-gesture the history is provisional: undo waits until the gesture ends.
                 canUndo = current.canUndo && continuousBase == null,
                 canRedo = current.canRedo && continuousBase == null,

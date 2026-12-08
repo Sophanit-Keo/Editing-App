@@ -1,6 +1,7 @@
 package io.github.sophanitkeo.editingapp.core.timeline
 
 import io.github.sophanitkeo.editingapp.core.model.Badge
+import io.github.sophanitkeo.editingapp.core.model.CanvasSpec
 import io.github.sophanitkeo.editingapp.core.model.Clip
 import io.github.sophanitkeo.editingapp.core.model.ClipTime
 import io.github.sophanitkeo.editingapp.core.model.FrozenFrame
@@ -123,11 +124,13 @@ object VideoEdits {
 
     fun setLook(project: VideoProject, clipId: String, look: Look): VideoProject {
         val clip = project.clip(clipId) ?: return project
-        return project.replaceClip(clip.copy(look = look))
+        return project.replaceClip(clip.copy(look = look.clamped()))
     }
 
-    fun setLookForAll(project: VideoProject, look: Look): VideoProject =
-        project.copy(clips = project.clips.map { it.copy(look = look) })
+    fun setLookForAll(project: VideoProject, look: Look): VideoProject {
+        val clamped = look.clamped()
+        return project.copy(clips = project.clips.map { it.copy(look = clamped) })
+    }
 
     fun setBadge(project: VideoProject, clipId: String, badge: Badge?): VideoProject {
         val clip = project.clip(clipId) ?: return project
@@ -295,6 +298,11 @@ object VideoEdits {
         if (project.scoreEvents.none { it.id == eventId }) return project
         return project.copy(scoreEvents = project.scoreEvents.filterNot { it.id == eventId })
     }
+
+    // ---- Canvas ---------------------------------------------------------------------------------
+
+    /** Changes the frame of the video: its shape, how pictures fit in it, and the color around them. */
+    fun setCanvas(project: VideoProject, canvas: CanvasSpec): VideoProject = project.copy(canvas = canvas)
 
     // ---- Audio ----------------------------------------------------------------------------------
 

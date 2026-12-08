@@ -1,8 +1,9 @@
-package io.github.sophanitkeo.editingapp.feature.videoeditor.overlay
+package io.github.sophanitkeo.editingapp.feature.videoeditor.panels
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,14 +24,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,12 +46,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.sophanitkeo.editingapp.R
 import io.github.sophanitkeo.editingapp.core.model.Rgba
 import io.github.sophanitkeo.editingapp.ui.theme.toColor
 
-/** Colors offered for overlays, with their names for screen readers. */
+/** Colors offered for overlays and backgrounds, with their names for screen readers. */
 object OverlayPalette {
     val RED: Rgba = Rgba.rgb(0xE5, 0x39, 0x35)
     val YELLOW: Rgba = Rgba.rgb(0xFF, 0xD6, 0x00)
@@ -67,9 +75,34 @@ object OverlayPalette {
 }
 
 /**
- * The frame of every overlay panel: tabs, Delete and Done on top, the chosen tab's tools below. The tools sit in
- * one row that scrolls sideways, so the panel stays short and the preview stays big.
+ * The frame of the editor's panels: tabs, actions and Done on top, the chosen tab's tools below. The tools mostly
+ * sit in one row that scrolls sideways, so the panel stays short and the preview stays big.
  */
+@Composable
+internal fun PanelFrame(
+    @StringRes tabs: List<Int>,
+    tab: Int,
+    onTab: (Int) -> Unit,
+    onDone: () -> Unit,
+    modifier: Modifier = Modifier,
+    actions: @Composable RowScope.() -> Unit = {},
+    content: @Composable () -> Unit,
+) {
+    Column(modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+                tabs.forEachIndexed { index, label -> PanelTab(stringResource(label), index == tab) { onTab(index) } }
+            }
+            actions()
+            IconButton(onClick = onDone) {
+                Icon(Icons.Filled.Check, contentDescription = stringResource(R.string.action_done))
+            }
+        }
+        Box(Modifier.fillMaxWidth().heightIn(min = 64.dp), contentAlignment = Alignment.CenterStart) { content() }
+    }
+}
+
+/** The frame of an overlay's panel: [PanelFrame] with Delete. */
 @Composable
 internal fun OverlayPanelFrame(
     @StringRes tabs: List<Int>,
@@ -79,22 +112,19 @@ internal fun OverlayPanelFrame(
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
-) {
-    Column(modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
-                tabs.forEachIndexed { index, label -> PanelTab(stringResource(label), index == tab) { onTab(index) } }
-            }
-            IconButton(onClick = onDelete) {
-                Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_delete_overlay))
-            }
-            IconButton(onClick = onDone) {
-                Icon(Icons.Filled.Check, contentDescription = stringResource(R.string.action_done))
-            }
+) = PanelFrame(
+    tabs = tabs,
+    tab = tab,
+    onTab = onTab,
+    onDone = onDone,
+    modifier = modifier,
+    actions = {
+        IconButton(onClick = onDelete) {
+            Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_delete_overlay))
         }
-        Box(Modifier.fillMaxWidth().heightIn(min = 64.dp), contentAlignment = Alignment.CenterStart) { content() }
-    }
-}
+    },
+    content = content,
+)
 
 @Composable
 private fun PanelTab(label: String, selected: Boolean, onClick: () -> Unit) {
@@ -117,15 +147,92 @@ private fun PanelTab(label: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
+/**
+ * A slider for a value that lives elsewhere (the project). It follows the finger while dragged and the [value]
+ * otherwise, for example after a preset or an undo.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ValueSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+) {
+    val state = remember(valueRange) { SliderState(value = value, trackRange = valueRange) }
+    SideEffect {
+        if (!state.isDragging && state.value != value) state.value = value
+    }
+    Slider(
+        state = state,
+        onValueChange = {
+            state.value = it
+            onValueChange(it)
+        },
+        onValueChangeFinished = onValueChangeFinished,
+        enabled = enabled,
+        colors = SliderDefaults.colors(inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant),
+        modifier = modifier,
+    )
+}
+
+/** A row with a label, a slider and the value as text: one setting of a panel. */
+@Composable
+internal fun LabeledSlider(
+    label: String,
+    value: Float,
+    valueText: String,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    modifier: Modifier = Modifier,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    enabled: Boolean = true,
+) {
+    Row(modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            modifier = Modifier.width(84.dp),
+        )
+        ValueSlider(
+            value = value,
+            onValueChange = onValueChange,
+            onValueChangeFinished = onValueChangeFinished,
+            enabled = enabled,
+            valueRange = valueRange,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            valueText,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            modifier = Modifier.width(56.dp),
+        )
+    }
+}
+
+/** Space between the tools of a [ToolRow]. */
+internal val ToolSpacing = 8.dp
+
 /** A row of tools that scrolls sideways. */
 @Composable
-internal fun ToolRow(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+internal fun ToolRow(
+    modifier: Modifier = Modifier,
+    state: ScrollState = rememberScrollState(),
+    content: @Composable RowScope.() -> Unit,
+) {
     Row(
         modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
+            .horizontalScroll(state)
             .padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(ToolSpacing),
         verticalAlignment = Alignment.CenterVertically,
         content = content,
     )

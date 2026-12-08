@@ -72,6 +72,7 @@
     <string name="editor_preview_error">This part can\'t be played. The file may have been moved or deleted.</string>
     <string name="editor_adding">Adding clips…</string>
     <string name="editor_freezing">Grabbing the frame…</string>
+    <string name="editor_adding_music">Adding the song…</string>
     <string name="panel_speed">Speed</string>
     <string name="panel_volume">Clip sound</string>
     <string name="speed_smooth_hint">Filmed at %1$s fps: stays smooth down to %2$s.</string>
@@ -139,6 +140,61 @@
     <string name="settings_about">About</string>
     <string name="settings_version">Version %s</string>
     <string name="settings_privacy">Everything happens on your phone. Projects never leave it unless you share an export.</string>
+
+    <!-- Look, canvas and music -->
+    <string name="tool_look">Look</string>
+    <string name="tool_canvas">Canvas</string>
+    <string name="tool_music">Music</string>
+    <string name="action_reset">Reset</string>
+    <string name="panel_tab_filters">Filters</string>
+    <string name="panel_tab_adjust">Adjust</string>
+    <string name="look_apply_all">Apply to all</string>
+    <string name="look_strength">Strength</string>
+    <string name="filter_none">Original</string>
+    <string name="filter_vivid">Vivid</string>
+    <string name="filter_stadium_lights">Stadium</string>
+    <string name="filter_golden_hour">Golden hour</string>
+    <string name="filter_dawn_run">Dawn run</string>
+    <string name="filter_clay_court">Clay court</string>
+    <string name="filter_grass_court">Grass court</string>
+    <string name="filter_night_ride">Night ride</string>
+    <string name="filter_mono_grit">Mono grit</string>
+    <string name="filter_matte">Matte</string>
+    <string name="filter_finish_line">Finish line</string>
+    <string name="adjust_brightness">Brightness</string>
+    <string name="adjust_contrast">Contrast</string>
+    <string name="adjust_saturation">Saturation</string>
+    <string name="adjust_warmth">Warmth</string>
+    <string name="adjust_tint">Tint</string>
+    <string name="adjust_vignette">Vignette</string>
+    <string name="message_look_applied_all">Every clip now has this look.</string>
+    <string name="panel_tab_ratio">Ratio</string>
+    <string name="panel_tab_background">Background</string>
+    <string name="canvas_ratio_9_16_hint">Reels, TikTok</string>
+    <string name="canvas_ratio_4_5_hint">Feed</string>
+    <string name="canvas_ratio_1_1_hint">Square</string>
+    <string name="canvas_ratio_16_9_hint">YouTube</string>
+    <string name="canvas_fit">Fit</string>
+    <string name="canvas_fill">Fill</string>
+    <string name="canvas_fit_hint">Shows all of each picture, with bars around it</string>
+    <string name="canvas_fill_hint">Fills the frame, cropping the edges</string>
+    <string name="canvas_background_hint">Shows around pictures that don\'t fill the frame.</string>
+    <string name="canvas_background_fill_hint">With Fill, pictures cover the background. Choose Fit to see it.</string>
+    <string name="panel_tab_volume">Volume</string>
+    <string name="panel_tab_start">Start</string>
+    <string name="panel_tab_fades">Fades</string>
+    <string name="music_volume">Music</string>
+    <string name="music_video_volume">Video</string>
+    <string name="music_start_at">Starts at %1$s of %2$s</string>
+    <string name="music_loop">Repeat song</string>
+    <string name="music_fade_in">Fade in</string>
+    <string name="music_fade_out">Fade out</string>
+    <string name="music_seconds">%1$s s</string>
+    <string name="music_untitled">Song</string>
+    <string name="timeline_add_music">Add music</string>
+    <string name="action_replace_music">Replace song</string>
+    <string name="action_remove_music">Remove music</string>
+    <string name="message_music_failed">Couldn\'t open this audio file.</string>
 
     <!-- Words drawn into videos and photos. Short and in capitals, like TV graphics. -->
     <!-- Overlay tools and panels -->

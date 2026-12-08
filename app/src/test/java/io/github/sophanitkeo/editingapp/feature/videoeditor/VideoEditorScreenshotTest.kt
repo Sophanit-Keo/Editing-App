@@ -7,24 +7,35 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
+import io.github.sophanitkeo.editingapp.core.model.Adjustments
+import io.github.sophanitkeo.editingapp.core.model.AspectRatio
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
+import io.github.sophanitkeo.editingapp.core.model.CanvasSpec
 import io.github.sophanitkeo.editingapp.core.model.Clip
 import io.github.sophanitkeo.editingapp.core.model.ClipTime
 import io.github.sophanitkeo.editingapp.core.model.Competitor
+import io.github.sophanitkeo.editingapp.core.model.FilterId
+import io.github.sophanitkeo.editingapp.core.model.FitMode
 import io.github.sophanitkeo.editingapp.core.model.FontId
+import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
+import io.github.sophanitkeo.editingapp.core.model.MusicTrack
 import io.github.sophanitkeo.editingapp.core.model.Player
 import io.github.sophanitkeo.editingapp.core.model.Rgba
 import io.github.sophanitkeo.editingapp.core.model.ScoreEvent
@@ -42,6 +53,7 @@ import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayPanelActions
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.StickerSheetContent
+import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.MusicLaneActions
 import io.github.sophanitkeo.editingapp.media.PreviewState
 import io.github.sophanitkeo.editingapp.render.OverlayFonts
 import io.github.sophanitkeo.editingapp.render.OverlayRenderer
@@ -149,8 +161,14 @@ class VideoEditorScreenshotTest {
 
     @Test
     fun editorWithNothingSelected() {
-        show(VideoEditorUiState(loading = false, project = project, canUndo = true))
+        var choosingSong = 0
+        show(
+            VideoEditorUiState(loading = false, project = project, canUndo = true),
+            VideoEditorActions(musicLane = MusicLaneActions(onAdd = { choosingSong++ })),
+        )
         compose.onRoot().captureRoboImage("src/test/screenshots/video_editor.png")
+        tapMusicLane()
+        assertEquals(1, choosingSong)
     }
 
     @Test
@@ -204,6 +222,75 @@ class VideoEditorScreenshotTest {
             playheadUs = 14_500_000L,
         )
         compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_stats.png")
+    }
+
+    @Test
+    fun lookPanel() {
+        val graded = project.copy(
+            clips = project.clips.map {
+                if (it.id == "rally") {
+                    it.copy(
+                        look = Look(
+                            filter = FilterId.CLAY_COURT,
+                            filterIntensity = 0.7f,
+                            adjustments = Adjustments(contrast = 0.2f, warmth = 0.35f, vignette = 0.4f),
+                        ),
+                    )
+                } else {
+                    it
+                }
+            },
+        )
+        show(
+            VideoEditorUiState(loading = false, project = graded, selectedClipId = "rally", panel = EditorPanel.LOOK),
+            playheadUs = 3_000_000L,
+        )
+        compose.onNodeWithText("70%").assertExists()
+        compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_look.png")
+
+        compose.onNodeWithText("Adjust").performClick()
+        compose.onNodeWithText("Warmth").performClick()
+        compose.onNodeWithText("+35").assertExists()
+        compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_look_adjust.png")
+    }
+
+    @Test
+    fun canvasPanel() {
+        val feed = project.copy(canvas = CanvasSpec(aspect = AspectRatio.RATIO_4_5, fit = FitMode.FIT, background = Rgba.WHITE))
+        show(VideoEditorUiState(loading = false, project = feed, panel = EditorPanel.CANVAS))
+        compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_canvas.png")
+    }
+
+    @Test
+    fun musicPanel() {
+        var opened = 0
+        // A 5.5 s loop under 19 s of video: it plays three and a half times.
+        val withMusic = project.copy(
+            music = MusicTrack(
+                uri = "content://media/vamos",
+                title = "Vamos (stadium mix)",
+                sourceDurationUs = 5_500_000,
+                volume = 0.7f,
+                fadeInUs = 1_500_000,
+                fadeOutUs = 2_000_000,
+            ),
+            clipAudioLevel = 0.4f,
+        )
+        show(
+            VideoEditorUiState(loading = false, project = withMusic, panel = EditorPanel.MUSIC),
+            VideoEditorActions(musicLane = MusicLaneActions(onOpen = { opened++ })),
+            playheadUs = 4_000_000L,
+        )
+        compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_music.png")
+        tapMusicLane()
+        assertEquals(1, opened)
+    }
+
+    /** Taps the music lane, under the clips: there are no overlay lanes in these projects. */
+    private fun tapMusicLane() {
+        compose.onNodeWithContentDescription("Timeline", substring = true).performTouchInput {
+            click(Offset(centerX, 104.dp.toPx()))
+        }
     }
 
     @Test

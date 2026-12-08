@@ -84,8 +84,16 @@ import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayPanel
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayPlacer
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.StickerSheetContent
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.TextInputDialog
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.CanvasPanel
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.CanvasPanelActions
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.LookPanel
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.LookPanelActions
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.MusicPanel
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.MusicPanelActions
+import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.MusicLaneActions
 import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.OverlayBarActions
 import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.Timeline
+import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.rememberMusicBar
 import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.rememberOverlayBars
 import io.github.sophanitkeo.editingapp.media.FrameGrabber
 import io.github.sophanitkeo.editingapp.media.PlayerPreview
@@ -94,6 +102,9 @@ import io.github.sophanitkeo.editingapp.render.OverlayRenderer
 import kotlinx.coroutines.flow.first
 
 private const val MAX_ADDED_ITEMS = 50
+
+/** What the song picker offers. */
+private const val AUDIO_TYPES = "audio/*"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -117,6 +128,7 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
             exportChoices = container.videoEncoders::choicesFor,
             placeNew = placer::place,
             statsUnits = { container.settingsRepository.settings.first().units },
+            probeAudio = container.mediaProbe::probeAudio,
         )
     }
     val overlayRenderer = remember(container) { container.overlayRenderer() }
@@ -132,6 +144,11 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
     val pickMedia = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(MAX_ADDED_ITEMS),
     ) { uris -> viewModel.addMedia(uris) }
+    // Songs come from the system's file picker, which needs no permission and lets the app keep access.
+    val pickMusic = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(viewModel::addMusic)
+    }
+    val chooseSong = { pickMusic.launch(arrayOf(AUDIO_TYPES)) }
 
     // Notifications show the export's progress and result. Asked once per visit; exports work without them.
     var askedForNotifications by rememberSaveable { mutableStateOf(false) }
@@ -167,6 +184,8 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
                     resources.getQuantityString(R.plurals.home_import_skipped, message.count, message.count)
                 EditorMessage.SaveFailed -> resources.getString(R.string.message_save_failed)
                 EditorMessage.ClockNotPossible -> resources.getString(R.string.message_clock_not_possible)
+                EditorMessage.LookAppliedToAll -> resources.getString(R.string.message_look_applied_all)
+                EditorMessage.MusicFailed -> resources.getString(R.string.message_music_failed)
             }
             snackbarHostState.showSnackbar(text)
         }
@@ -277,6 +296,9 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
                 onStats = viewModel::addStats,
                 onClock = viewModel::addRaceClock,
                 onStickers = { pickingSticker = true },
+                onMusic = { if (state.project?.music == null) chooseSong() else viewModel.openPanel(EditorPanel.MUSIC) },
+                onLook = { viewModel.openPanel(EditorPanel.LOOK) },
+                onCanvas = { viewModel.openPanel(EditorPanel.CANVAS) },
             ),
             onSpeedChange = { viewModel.setSpeed(it) },
             onSpeedPreset = { viewModel.setSpeed(it, final = true) },
@@ -301,6 +323,24 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
                 onUndoPoint = viewModel::undoPoint,
                 onSetClock = viewModel::setRaceClock,
             ),
+            lookPanel = LookPanelActions(
+                onChange = viewModel::changeLook,
+                onChangeFinished = viewModel::finishContinuousEdit,
+                onPick = viewModel::pickLook,
+                onApplyToAll = viewModel::applyLookToAll,
+                onDone = viewModel::closePanel,
+            ),
+            canvasPanel = CanvasPanelActions(onCanvas = viewModel::setCanvas, onDone = viewModel::closePanel),
+            musicPanel = MusicPanelActions(
+                onChange = viewModel::changeMusic,
+                onChangeFinished = viewModel::finishContinuousEdit,
+                onPick = viewModel::pickMusic,
+                onVideoVolume = viewModel::setVideoVolume,
+                onReplace = chooseSong,
+                onRemove = viewModel::removeMusic,
+                onDone = viewModel::closePanel,
+            ),
+            musicLane = MusicLaneActions(onOpen = { viewModel.openPanel(EditorPanel.MUSIC) }, onAdd = chooseSong),
         ),
         preview = { modifier -> PlayerView(viewModel.player, modifier) },
         overlayRenderer = overlayRenderer,
@@ -361,6 +401,10 @@ class VideoEditorActions(
     val onTransformOverlayEnd: () -> Unit = {},
     val overlayBars: OverlayBarActions = OverlayBarActions(),
     val overlayPanel: OverlayPanelActions = OverlayPanelActions(),
+    val lookPanel: LookPanelActions = LookPanelActions(),
+    val canvasPanel: CanvasPanelActions = CanvasPanelActions(),
+    val musicPanel: MusicPanelActions = MusicPanelActions(),
+    val musicLane: MusicLaneActions = MusicLaneActions(),
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -464,6 +508,9 @@ fun VideoEditorContent(
                     overlayBars = rememberOverlayBars(project),
                     selectedOverlayId = state.selectedOverlayId,
                     overlayActions = actions.overlayBars,
+                    music = rememberMusicBar(project),
+                    musicSelected = state.panel == EditorPanel.MUSIC,
+                    musicActions = actions.musicLane,
                 )
                 WorkIndicator(state.work)
                 BottomTools(state, playheadUs, actions)
@@ -552,6 +599,7 @@ private fun WorkIndicator(work: EditorWork?) {
         when (work) {
             EditorWork.ADDING_MEDIA -> R.string.editor_adding
             EditorWork.FREEZING_FRAME -> R.string.editor_freezing
+            EditorWork.ADDING_MUSIC -> R.string.editor_adding_music
         },
     )
     Column(Modifier.fillMaxWidth()) {
@@ -571,6 +619,7 @@ private fun BottomTools(state: VideoEditorUiState, playheadUs: () -> Long, actio
     val outputFps = project.export.frameRate.fps
     val clip = state.selectedClip
     val overlay = state.selectedOverlay
+    val music = project.music
     Box(
         Modifier
             .fillMaxWidth()
@@ -593,6 +642,10 @@ private fun BottomTools(state: VideoEditorUiState, playheadUs: () -> Long, actio
                 onToggleMute = actions.onToggleMute,
                 onDone = actions.onClosePanel,
             )
+            state.panel == EditorPanel.LOOK && clip != null -> LookPanel(clip, actions.lookPanel)
+            state.panel == EditorPanel.CANVAS -> CanvasPanel(project.canvas, actions.canvasPanel)
+            state.panel == EditorPanel.MUSIC && music != null ->
+                MusicPanel(music, videoVolume = project.clipAudioLevel, actions = actions.musicPanel)
             overlay != null -> OverlayPanel(overlay, project, playheadUs, actions.overlayPanel)
             else -> EditorToolbar(state, actions.tools)
         }

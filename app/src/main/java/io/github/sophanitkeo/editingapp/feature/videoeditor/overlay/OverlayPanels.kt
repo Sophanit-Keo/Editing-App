@@ -77,6 +77,14 @@ import io.github.sophanitkeo.editingapp.core.render.ScoreState
 import io.github.sophanitkeo.editingapp.core.sports.ScoreTimeline
 import io.github.sophanitkeo.editingapp.core.sports.StatFormatter
 import io.github.sophanitkeo.editingapp.core.sports.StatParser
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.ChoiceChip
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.ColorDot
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.ColorSwatches
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.GroupLabel
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.OverlayPanelFrame
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.ToolDivider
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.ToolRow
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.isLightColor
 import io.github.sophanitkeo.editingapp.render.OverlayFonts
 import io.github.sophanitkeo.editingapp.render.OverlayIcons
 import io.github.sophanitkeo.editingapp.render.OverlayStrings
