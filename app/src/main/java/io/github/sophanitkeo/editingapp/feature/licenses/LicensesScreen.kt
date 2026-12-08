@@ -50,7 +50,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
-/** The fonts, libraries and services the app is built with. Notices with bundled texts open in [onOpen], by id. */
+/** The fonts, songs, libraries and services the app is built with. Notices with bundled texts open in [onOpen], by id. */
 @Composable
 fun LicensesScreen(onBack: () -> Unit, onOpen: (noticeId: String) -> Unit) {
     val uriHandler = LocalUriHandler.current

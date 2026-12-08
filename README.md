@@ -16,10 +16,11 @@ the phone, with no accounts or servers.
 | Video editor | **Done.** Live preview, timeline with thumbnails, trim, split, reorder, speed, volume, instant replay, freeze frame, undo and redo, autosave. |
 | Export | **Done.** 720p, 1080p or 4K, 30 or 60 fps, H.264 or HEVC, in the background with a progress notification. Saves to the gallery (`Movies/Editing App`), then share or open. |
 | Sports overlays | **Done.** Text in five sports fonts, tennis and points scoreboards scored at the playhead, stats cards, a race clock, badges and stickers. Drag, pinch and turn them on the preview, and set when they show on the timeline. Exports draw them with the same code as the preview. |
-| Looks, canvas and music | **Done.** Ten sports filters with a strength slider and six adjustments, shown live in the preview; 9:16, 4:5, 1:1 or 16:9 with fit or fill and a background color; a song from the phone with volume, start, repeat and fades, on its own timeline lane, and a separate level for the clips' own sound. |
+| Looks, canvas and music | **Done.** Ten sports filters with a strength slider and six adjustments, shown live in the preview; 9:16, 4:5, 1:1 or 16:9 with fit or fill and a background color; a built-in song or one from the phone, with volume, start, repeat and fades, on its own timeline lane, and a separate level for the clips' own sound. |
+| Video templates and built-in music | **Done.** Year in review, Race day and Personal best, on Home: pick up to 50 photos and videos, and the app puts them in order and cuts them on the beat of a built-in song, with titles, month names, a race clock and a finish card. Four built-in songs, two made for this app and two CC0 ones, which you can play before choosing; the video editor offers them too. |
 | Photo editor | **Done.** Crop to a fixed shape or freely, turn and flip; the same filters and adjustments as video, plus vignette; Focus, which blurs the background or spotlights the athlete (found on the phone by ML Kit); four templates (race result, activity stats, match result, athlete spotlight); text, scores, stats and stickers; hold to compare; undo, redo and autosave. Exports a JPEG or PNG of up to 4096 px to the gallery (`Pictures/Editing App`), then share or open. |
 | When things go wrong | **Done.** Clips, songs and photos whose files were moved or deleted are marked, the rest still plays, and Relink picks the file again. The preview tells a missing file from a clip this phone can't decode, with Try again. A full phone gets a message instead of a crash, and export checks for room first. Without Google Play services, Focus says why it's off. |
-| Open-source licenses | **Done.** Settings lists every font, library and service the app ships, with its license. |
+| Open-source licenses | **Done.** Settings lists every font, song, library and service the app ships, with its license. |
 | Trying it on a phone | **Next.** The app hasn't run on a real phone yet: [docs/PHONE_TEST.md](docs/PHONE_TEST.md) is the checklist. |
 
 [docs/PLAN.md](docs/PLAN.md) has the full plan and the milestones.
@@ -36,6 +37,10 @@ which the tests can't play.
 | Race result photo | Photo templates | Export |
 |---|---|---|
 | <img src="app/src/test/screenshots/photo_editor.png" width="240" alt="Photo editor with a race result"> | <img src="app/src/test/screenshots/photo_editor_templates.png" width="240" alt="Photo editor with the templates panel"> | <img src="app/src/test/screenshots/export_sheet.png" width="240" alt="Export settings"> |
+
+| Video template | Template videos | Built-in songs |
+|---|---|---|
+| <img src="app/src/test/screenshots/template_sheet.png" width="240" alt="The Year in review template with its songs"> | <img src="app/src/test/screenshots/template_frames.png" width="240" alt="Moments from the three template videos: titles, months, race clock and finish cards"> | <img src="app/src/test/screenshots/song_chooser.png" width="240" alt="The song chooser with the built-in songs"> |
 
 Every reference screenshot is in [app/src/test/screenshots](app/src/test/screenshots).
 
@@ -71,6 +76,15 @@ Every reference screenshot is in [app/src/test/screenshots](app/src/test/screens
   flip and zoom; the transform from the decoded photo to the screen; decode plans that read only the part that's
   kept; and the export size. Four templates are plain overlays laid out to fit any crop shape, and scoreboards on
   photos show results typed in by hand.
+- **Video templates:** Year in review, Race day and Personal best turn picked photos and videos into a ready-made
+  project. Footage goes oldest first, and every shot lasts a whole number of beats of the song, so cuts land on the
+  music and the video ends on a bar. Long videos play their middle; short ones play whole beats, a little slower if
+  they must.
+  - *Year in review* opens on the year, names each new month and closes with the next year.
+  - *Race day* opens on the event and the date, runs the race clock from the first video, and ends on a finish card.
+  - *Personal best* slows down the finish and lands it on the song's drop, with a PB card.
+- **Music library:** the built-in songs with their tempo, first beat and drops, which templates cut to. Previews start
+  just before a song's first drop.
 - **Project files:** versioned JSON with a migration hook. Saves are atomic, and fields the app doesn't know are
   ignored.
 
@@ -85,6 +99,8 @@ core/                       Plain-Kotlin editing logic (JVM library)
     look/                   Color matrices for filters and adjustments
     render/                 Render plan, canvas sizes, export bitrates, overlay scenes and placement
     photo/                  Photo geometry, crop dragging, overlays and templates
+    music/                  Built-in songs: tempo, beats and drops
+    template/               Video templates: shots cut on the beat, titles, overlays and settings
     store/                  Project files: JSON, migrations, atomic saves
   src/test/kotlin/...       JVM unit tests
 app/                        The Android app (Jetpack Compose)
@@ -94,15 +110,17 @@ app/                        The Android app (Jetpack Compose)
     export/                 Background exports: the worker, the gallery, notifications, encoder choices
     render/                 Drawing shared by preview, export and photos: overlays, fonts, icons
     photo/                  Photos: decoding, drawing, focus on the athlete (ML Kit) and export
-    feature/                Screens: home, video editor, photo editor, settings, licenses
+    feature/                Screens: home, video templates, video editor, song chooser, photo editor, settings, licenses
     navigation/             Routes between screens
     ui/                     Theme and shared components
+  src/main/assets/          Built-in songs and license texts
   src/test/...              Robolectric unit tests and Roborazzi screenshot tests
   src/test/screenshots/     Reference screenshots
   src/androidTest/...       Tests that run on a device or emulator
 docs/PLAN.md                Product plan, architecture, milestones and status
 docs/PHONE_TEST.md          Checklist for trying the app on a phone
 tools/licenses/             Collects the open-source notices of Google's libraries for the licenses screen
+tools/music/                Makes the built-in songs: the original ones from code, and the CC0 ones, downloaded and checked
 .github/workflows/          CI: build, tests, lint, APK, and device tests on an emulator
 ```
 
@@ -139,15 +157,20 @@ Conventions:
 - Tests that type into a dialog run on Robolectric's default screen, not the Pixel 7 profile of the screenshot tests:
   there, a dialog with a focused text field never lets a test go idle.
 
-## Fonts and licenses
+## Fonts, music and licenses
 
 Overlays use five fonts under the SIL Open Font License 1.1: Bebas Neue, Oswald, Anton, Teko and Barlow Condensed,
 plus the phone's own font. Letters these fonts lack, such as Khmer or Thai ones, come from the phone's fonts. The font
 files are Google Fonts releases, taken from the `@expo-google-fonts` npm packages; they live in
 `app/src/main/res/font/`.
 
-The app shows every license it must pass on in Settings, under Open-source licenses: the fonts, the libraries and
-Google's services. The texts are in `app/src/main/assets/licenses/`, and the list is
+The built-in songs are in `app/src/main/assets/music/`. Golden Days and Victory Lap were made for this app, entirely
+in code, in `tools/music/`. Elevate (by Fupi) and Bravery Run (by MintoDog) come from OpenGameArt.org, dedicated to the
+public domain under CC0 1.0. [tools/music/README.md](tools/music/README.md) says how the songs are made, and what to
+do when one changes or another is added.
+
+The app shows every license it must pass on in Settings, under Open-source licenses: the fonts, the songs by others,
+the libraries and Google's services. The texts are in `app/src/main/assets/licenses/`, and the list is
 `feature/licenses/Notices.kt`. When a dependency is added or updated:
 
 1. Check `./gradlew :app:dependencies --configuration releaseRuntimeClasspath` against `Notices.kt`, and add what's new.

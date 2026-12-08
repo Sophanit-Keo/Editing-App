@@ -131,6 +131,32 @@ class LicenseTextTest {
     }
 
     @Test
+    fun `items numbered in roman numerals start their own lines`() {
+        val text = """
+            Copyright and Related Rights include, but are not limited to, the
+            following:
+
+              i. the right to reproduce, adapt, distribute, perform, display,
+                 communicate, and translate a Work;
+             ii. moral rights retained by the original author(s) and/or performer(s);
+            iii. publicity and privacy rights pertaining to a person's image or
+                 likeness depicted in a Work;
+        """.trimIndent()
+
+        assertEquals(
+            listOf(
+                Paragraph("Copyright and Related Rights include, but are not limited to, the following:"),
+                Paragraph(
+                    "i. the right to reproduce, adapt, distribute, perform, display, communicate, and translate a " +
+                        "Work;\nii. moral rights retained by the original author(s) and/or performer(s);\niii. " +
+                        "publicity and privacy rights pertaining to a person's image or likeness depicted in a Work;",
+                ),
+            ),
+            LicenseText.layOut(text),
+        )
+    }
+
+    @Test
     fun `comment lines keep their line breaks`() {
         val text = """
             #  The BSD License

@@ -11,7 +11,6 @@ import kotlin.math.max
 internal class ClockLayout private constructor(
     clock: RaceClockOverlay,
     private val text: String,
-    private val faded: Boolean,
     kit: LayoutKit,
 ) : ItemLayout {
     private val unit = kit.unit
@@ -38,7 +37,6 @@ internal class ClockLayout private constructor(
     override fun draw(canvas: Canvas) {
         val left = -boxWidth / 2f
         val top = -boxHeight / 2f
-        val save = if (faded) canvas.saveLayerAlpha(left, top, -left, -top, FADED_ALPHA) else canvas.save()
         canvas.drawRoundRect(RectF(left, top, -left, -top), unit, unit, background)
         canvas.drawRect(left, top, left + stripe, -top, accent)
         val textLeft = left + stripe + padding
@@ -47,18 +45,16 @@ internal class ClockLayout private constructor(
         }
         val timeCenter = top + labelTop + labelRow + timeRow / 2f
         canvas.drawText(text, textLeft, timeCenter + timePaint.capCenterOffset(), timePaint)
-        canvas.restoreToCount(save)
     }
 
     companion object {
         /** Shown while the clock hasn't been set: it reads as a clock, but faded. */
         const val PLACEHOLDER: String = "–:––"
-        private const val FADED_ALPHA = 128
 
         /** Null when there's nothing to draw: no race time and no placeholders wanted. */
         fun of(clock: RaceClockOverlay, text: String?, kit: LayoutKit): ItemLayout? = when {
-            text != null -> ClockLayout(clock, text, faded = false, kit)
-            kit.target.placeholders -> ClockLayout(clock, PLACEHOLDER, faded = true, kit)
+            text != null -> ClockLayout(clock, text, kit)
+            kit.target.placeholders -> FadedLayout(ClockLayout(clock, PLACEHOLDER, kit), kit.unit)
             else -> null
         }
     }

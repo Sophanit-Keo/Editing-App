@@ -19,6 +19,7 @@ import io.github.sophanitkeo.editingapp.core.model.SportIcon
 import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import io.github.sophanitkeo.editingapp.core.music.LibrarySong
 import io.github.sophanitkeo.editingapp.core.render.OverlayPlacement
 import io.github.sophanitkeo.editingapp.core.sports.RaceClock
 import io.github.sophanitkeo.editingapp.core.sports.ScoreTimeline
@@ -616,16 +617,27 @@ class VideoEditorViewModel(
                     return@launch
                 }
                 keepAccess(uri)
-                val music = present?.music
-                    ?.copy(uri = song.uri, title = song.title, sourceDurationUs = song.durationUs, startOffsetUs = 0)
-                    ?: MusicTrack(uri = song.uri, title = song.title, sourceDurationUs = song.durationUs)
-                edit { VideoEdits.setMusic(it, music) }
+                edit { VideoEdits.setMusic(it, musicFor(song.uri, song.title, song.durationUs)) }
                 openPanel(EditorPanel.MUSIC)
             } finally {
                 _uiState.update { it.copy(work = null) }
             }
         }
     }
+
+    /** Puts [song], one that comes with the app, under the video like [addMusic], and opens the music panel. */
+    fun chooseSong(song: LibrarySong) {
+        if (_uiState.value.work != null) return
+        if (present?.music?.uri != song.uri) {
+            edit { VideoEdits.setMusic(it, musicFor(song.uri, song.title, song.durationUs)) }
+        }
+        openPanel(EditorPanel.MUSIC)
+    }
+
+    /** A song in place of the one under the video, keeping its volume, fades and repeat setting, from its start. */
+    private fun musicFor(uri: String, title: String, durationUs: Long): MusicTrack =
+        present?.music?.copy(uri = uri, title = title, sourceDurationUs = durationUs, startOffsetUs = 0)
+            ?: MusicTrack(uri = uri, title = title, sourceDurationUs = durationUs)
 
     /** New music settings as a slider moves: one undo step per gesture. */
     fun changeMusic(music: MusicTrack) {

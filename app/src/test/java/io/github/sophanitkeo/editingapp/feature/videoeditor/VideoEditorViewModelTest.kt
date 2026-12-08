@@ -37,6 +37,7 @@ import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.model.VideoCodec
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import io.github.sophanitkeo.editingapp.core.music.MusicLibrary
 import io.github.sophanitkeo.editingapp.core.render.OverlayPlacement
 import io.github.sophanitkeo.editingapp.core.render.RenderPlan
 import io.github.sophanitkeo.editingapp.core.render.RenderPlanner
@@ -1279,6 +1280,43 @@ class VideoEditorViewModelTest {
         assertNull(vm.uiState.value.panel)
         vm.undo()
         assertEquals(expected, vm.music)
+    }
+
+    @Test
+    fun `a song that comes with the app goes under the video in place of the last, with its settings`() = runTest(dispatcher) {
+        val anthem = Uri.parse("content://media/anthem")
+        songs = mapOf(anthem to ProbedAudio(anthem.toString(), "Anthem", 180_000_000))
+        val vm = editor()
+        vm.addMusic(anthem)
+        advanceUntilIdle()
+        vm.pickMusic(vm.music!!.copy(volume = 0.4f, startOffsetUs = 30_000_000, loop = false))
+        vm.closePanel()
+        val before = vm.music
+
+        vm.chooseSong(MusicLibrary.VICTORY_LAP)
+        advanceUntilIdle()
+
+        val victoryLap = MusicTrack(
+            uri = "asset:///music/victory-lap.m4a",
+            title = "Victory Lap",
+            sourceDurationUs = 138_000_000,
+            volume = 0.4f,
+            loop = false,
+        )
+        assertEquals(victoryLap, vm.music)
+        assertEquals(EditorPanel.MUSIC, vm.uiState.value.panel)
+        // The preview plays it once it has settled.
+        assertEquals(vm.music, preview.shown.last().first.music)
+        // Its access is the app's own: nothing to keep.
+        assertEquals(listOf(anthem), kept)
+
+        // The song it has already only opens the panel.
+        vm.closePanel()
+        vm.chooseSong(MusicLibrary.VICTORY_LAP)
+        assertEquals(victoryLap, vm.music)
+        assertEquals(EditorPanel.MUSIC, vm.uiState.value.panel)
+        vm.undo()
+        assertEquals(before, vm.music)
     }
 
     @Test

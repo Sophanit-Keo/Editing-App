@@ -23,6 +23,7 @@ An Android app for editing videos and photos, built for sports.
 | M7 Look, canvas and music | **Done; unit- and screenshot-tested.** Needs a try on a phone: live looks redraw a paused frame by seeking to it, which only a device can confirm. |
 | M8 Photo editor | **Done; unit- and screenshot-tested.** Needs a try on a phone: Focus depends on Google Play services downloading ML Kit's model, which only a device can show. |
 | M9 Polish and handoff | **Done; unit- and screenshot-tested.** Missing files with Relink, clearer errors, the licenses screen, and a checklist for the first run on a phone: [PHONE_TEST.md](PHONE_TEST.md). That run is what's next. |
+| M10 Video templates and built-in music | **Done; unit- and screenshot-tested.** Year in review, Race day and Personal best, cut on the beat of four built-in songs, and a song chooser in the editor. Needs a try on a phone: how the songs sound, and whether cuts land on the beat in the preview and in exports. |
 
 ### What exists
 The plain-Kotlin core is its own Gradle module, `:core`, not packages inside `:app` as first sketched below. The
@@ -167,6 +168,18 @@ Polish and handoff, built in M9:
 Some of M9's list was already in place: export checks for room before it starts (M5), and Focus explains itself
 without Google Play services (M8).
 
+Video templates and built-in music, built in M10:
+
+| Part | What it does |
+|---|---|
+| `core.music.MusicLibrary` | The four built-in songs: title, artist, where they come from, mood, length, tempo and drops. They play from the app's assets (`asset:///music/<id>.m4a`), and every song's first beat is at the start of its file, so a beat's time is simple math. Previews start two bars before the first drop. |
+| `core.template.VideoTemplates` | Turns picked photos and videos into a project in a template's shape. Footage goes oldest first; files without a date keep their order, after the rest. Each shot lasts a whole number of beats: long videos play their middle, short ones play whole beats, a little slower if they must, and the last shot ends on a bar. Then the template's titles and overlays go on, in the phone's language and time zone, with 9:16 fill, a look, the song and a lower level for the clips' own sound. |
+| `tools/music/` | Makes the songs: a small synthesizer in numpy and scipy renders the two original ones from code, and the two CC0 ones are downloaded and checked against pinned SHA-256s. All are brought to the same loudness and encoded to AAC with an exact edit list. [tools/music/README.md](../tools/music/README.md) has the details. |
+| `media.SongPreview` | Plays a song before it's chosen, with audio focus, and stops when headphones come out, when the app goes to the background, or when the sheet closes. |
+| `feature.music` | The song chooser: the built-in songs, each with play and stop, and a song from the phone. The editor's Music tool opens it. A built-in song replaces the old one with its settings kept. |
+| `feature.templates`, `HomeViewModel.makeFromTemplate` | Home's Templates row, with a poster for each template drawn in its own type, and the sheet that offers its songs and picks the footage (up to 50 items, with the system photo picker). The project is made from what was picked, with access kept only to the files it uses, and opens in the editor. |
+| `render.StatsLayout`, `render.FadedLayout` | Stats with no numbers yet, like a template's finish card, show faded in the editors, as an unset race clock does, and are left out of videos and saved photos. |
+
 **Waiting on a device:** the tests in `app/src/androidTest` (`TimestampProbeTest`, `ExportSmokeTest`,
 `FrameGrabberTest`, `MediaProbeDeviceTest`, `GallerySaverTest`, which saves photos as well as videos) need an emulator
 or a phone. The CI job runs them, but GitHub hasn't started any job for this repository yet: it reports that the
@@ -185,7 +198,7 @@ The probe checks exactly that; if it fails, that function is the one place to ch
 - SDK packages: `platforms;android-37.2` and `build-tools;37.0.0`. Without Android Studio, the `android` command-line
   tool installs them: `android sdk install platform-tools platforms/android-37.2 build-tools/37.0.0`. Then point
   `sdk.dir` in `local.properties` (gitignored) or `ANDROID_HOME` at the SDK.
-- Licenses: the README's "Fonts and licenses" says what to update when a dependency changes.
+- Licenses: the README's "Fonts, music and licenses" says what to update when a dependency or a song changes.
 - Screenshot tests render with Robolectric's native graphics. After an intended UI change, run
   `./gradlew :app:recordRoborazziDebug`, look at the new images in `app/src/test/screenshots/`, and commit them. CI
   runs `verifyRoborazziDebug`, which fails when a screen no longer matches its image, and uploads the comparison.
@@ -354,6 +367,10 @@ After each milestone, `assembleDebug`, the unit tests and lint must pass before 
   - Error and empty states: missing media, no Google Play services, low storage, unsupported codecs.
   - A licenses screen, and a README with screenshots.
   - A checklist for a full check on a phone, which comes next.
+- **M10 Video templates and built-in music:** done (see Status).
+  - Four built-in songs, two made for the app in code and two CC0 ones, with their beats and drops.
+  - The song chooser, with a preview of each song.
+  - Year in review, Race day and Personal best, cut on the beat, from photos and videos picked on Home.
 
 ## Verification
 - **JVM unit tests:** edge cases of timeline edits (split, trim, speed, replay, freeze), tennis scoring (deuce,
@@ -389,7 +406,8 @@ After each milestone, `assembleDebug`, the unit tests and lint must pass before 
     to the video: pace, speed, heart rate, power, an elevation profile, and a route trace with a moving dot. Also a
     route sticker for photos.
   - Automatic highlight suggestions from audio peaks such as ball strikes or crowd noise.
-  - Transitions, cuts synced to the music's beat, and drawing or spotlights on freeze frames.
-  - Side-by-side comparison, a template gallery, a logo watermark, and more languages.
+  - Transitions, and drawing or spotlights on freeze frames. Templates already cut on the beat (M10); beat marks on
+    the timeline would bring that to editing by hand.
+  - Side-by-side comparison, more video templates, a logo watermark, and more languages.
 - **Phase 3, release:** release signing, R8 and baseline profiles, Play Console setup (including the foreground-service
   declaration), the store listing, and optional crash reporting.

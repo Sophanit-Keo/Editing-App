@@ -18,16 +18,18 @@ object TemplateText {
         PhotoTemplate.ATHLETE_SPOTLIGHT -> R.string.template_athlete_spotlight
     }
 
+    /** A name for an event of [sport] to start with: "City 10K" for running, and so on. */
+    @StringRes
+    fun eventRes(sport: Sport): Int = when (sport) {
+        Sport.RUNNING -> R.string.template_event_running
+        Sport.CYCLING -> R.string.template_event_cycling
+        Sport.TENNIS -> R.string.template_event_tennis
+        Sport.OTHER -> R.string.template_event_other
+    }
+
     /** Placeholder words suited to a photo of [sport]: "City 10K" and "Morning run" for running, and so on. */
     fun words(resources: Resources, sport: Sport): TemplateWords = TemplateWords(
-        eventName = resources.getString(
-            when (sport) {
-                Sport.RUNNING -> R.string.template_event_running
-                Sport.CYCLING -> R.string.template_event_cycling
-                Sport.TENNIS -> R.string.template_event_tennis
-                Sport.OTHER -> R.string.template_event_other
-            },
-        ),
+        eventName = resources.getString(eventRes(sport)),
         activityTitle = resources.getString(
             when (sport) {
                 Sport.RUNNING -> R.string.template_activity_running

@@ -23,3 +23,6 @@ google-services.json
 .vscode/
 *.swp
 .DS_Store
+
+# Python
+__pycache__/

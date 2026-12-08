@@ -18,13 +18,13 @@ sealed interface LicenseBlock {
  *   four words, such as "PREAMBLE" above the paragraph it heads, and a paragraph of one line right after a divider,
  *   such as a name between two rules.
  * - Inside a paragraph, a line that ends well short of the others ends there on purpose, like a copyright line above
- *   a license, so its line break stays. So does the break before a list item, such as "* Redistributions" or
- *   "(a) You must".
+ *   a license, so its line break stays. So does the break before a list item, such as "* Redistributions",
+ *   "(a) You must" or "iii. publicity".
  * - A paragraph of comment lines, each starting with "#", keeps all its line breaks: it's laid out for its page.
  */
 object LicenseText {
     private val RULE = Regex("""\s*[-=_*]{3,}\s*""")
-    private val LIST_ITEM = Regex("""^(?:[*•-]|\(?(?:\d{1,3}|[a-zA-Z])[.)])\s""")
+    private val LIST_ITEM = Regex("""^(?:[*•-]|\(?(?:\d{1,3}|[a-zA-Z]|[ivx]{2,5})[.)])\s""")
     private val SPACES = Regex("""\s+""")
 
     /** How short a line ends, against a paragraph's longest, for its line break to stay. */

@@ -27,7 +27,8 @@ import kotlin.math.sin
 
 /**
  * The canvas overlays are drawn on: [width]×[height] pixels. With [placeholders], overlays that have nothing to show
- * yet, such as a race clock that hasn't been set, appear faded so they can be found and edited; videos leave them out.
+ * yet, such as a race clock that hasn't been set or stats without numbers, appear faded so they can be found and
+ * edited; videos and saved photos leave them out.
  */
 data class OverlayTarget(val width: Int, val height: Int, val placeholders: Boolean = false) {
     /** 1% of the short edge: graphics are measured in it, so they look the same at every size and shape. */
@@ -40,6 +41,22 @@ internal interface ItemLayout {
     val boxHeight: Float
 
     fun draw(canvas: Canvas)
+}
+
+/** [layout] at half strength: an overlay with nothing to show yet, drawn only where it can be found and edited. */
+internal class FadedLayout(private val layout: ItemLayout, private val unit: Float) : ItemLayout by layout {
+    override fun draw(canvas: Canvas) {
+        // A little room around the box, for shadows.
+        val right = layout.boxWidth / 2f + 2 * unit
+        val bottom = layout.boxHeight / 2f + 2 * unit
+        val save = canvas.saveLayerAlpha(-right, -bottom, right, bottom, ALPHA)
+        layout.draw(canvas)
+        canvas.restoreToCount(save)
+    }
+
+    private companion object {
+        const val ALPHA = 128
+    }
 }
 
 /**

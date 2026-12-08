@@ -6,11 +6,16 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
 import io.github.sophanitkeo.editingapp.core.model.MediaKind
 import io.github.sophanitkeo.editingapp.core.model.PhotoProject
+import io.github.sophanitkeo.editingapp.core.model.StatsOverlay
 import io.github.sophanitkeo.editingapp.core.model.Sport
+import io.github.sophanitkeo.editingapp.core.model.TextOverlay
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import io.github.sophanitkeo.editingapp.core.music.MusicLibrary
 import io.github.sophanitkeo.editingapp.core.store.ProjectKind
 import io.github.sophanitkeo.editingapp.core.store.ProjectStore
+import io.github.sophanitkeo.editingapp.core.template.TemplateWording
+import io.github.sophanitkeo.editingapp.core.template.VideoTemplate
 import io.github.sophanitkeo.editingapp.data.ProbedMedia
 import io.github.sophanitkeo.editingapp.data.ProjectFactory
 import io.github.sophanitkeo.editingapp.data.ProjectRepository
@@ -36,6 +41,8 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.io.File
+import java.time.LocalDateTime
+import java.time.ZoneOffset
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -79,8 +86,25 @@ class HomeViewModelTest {
         keepAccess = { kept += it },
         releaseAccess = { released += it },
         defaultName = { sport -> "New ${sport.name.lowercase()}" },
+        templateWording = { sport -> Words(sport) },
+        templateName = { "${it.name.lowercase()} video" },
+        zone = { ZoneOffset.UTC },
         now = { 2_000L },
     )
+
+    /** Template words that say what they're for. */
+    private class Words(sport: Sport) : TemplateWording {
+        override val yearSubtitle = "Year"
+        override fun month(month: Int) = "Month $month"
+        override fun nextYear(year: Int) = "Next $year"
+        override val raceDay = "Race day"
+        override val eventName = "${sport.name.lowercase()} event"
+        override fun date(epochMs: Long) = "Day $epochMs"
+        override val personalBest = "PB"
+    }
+
+    /** 2026, [month] and [day], at 9:00 UTC. */
+    private fun day(month: Int, day: Int): Long = LocalDateTime.of(2026, month, day, 9, 0).toInstant(ZoneOffset.UTC).toEpochMilli()
 
     @Test
     fun `importing videos creates a project in the picked order and opens it`() = runTest(dispatcher) {
@@ -105,6 +129,40 @@ class HomeViewModelTest {
         assertEquals(Sport.TENNIS, project.sport)
         assertEquals("New tennis", project.name)
         assertEquals(listOf(a, b), kept)
+    }
+
+    @Test
+    fun `a template makes its video from what's picked, keeps access to what it uses, and opens it`() = runTest(dispatcher) {
+        val march = Uri.parse("content://media/march")
+        val january = Uri.parse("content://media/january")
+        val blip = Uri.parse("content://media/blip")
+        val broken = Uri.parse("content://media/broken")
+        settings.setSport(Sport.CYCLING)
+        settings.setUnits(UnitSystem.IMPERIAL)
+        advanceUntilIdle()
+        val vm = viewModel(
+            mapOf(
+                march to video(march, 10).copy(recordedAtEpochMs = day(3, 14)),
+                january to image(january).copy(recordedAtEpochMs = day(1, 2)),
+                // Too short to fill a beat even in slow motion.
+                blip to ProbedMedia(blip.toString(), MediaKind.VIDEO, 50_000, MediaInfo(1920, 1080), day(2, 1)),
+            ),
+        )
+
+        vm.makeFromTemplate(VideoTemplate.RACE_DAY, MusicLibrary.BRAVERY_RUN, listOf(march, broken, january, blip))
+
+        assertEquals(HomeEvent.ImportSkipped(1), vm.eventFlow.first())
+        val open = vm.eventFlow.first() as HomeEvent.OpenProject
+        assertEquals(ProjectKind.VIDEO, open.kind)
+        val project = projects.load(open.id) as VideoProject
+        assertEquals("race_day video", project.name)
+        assertEquals(Sport.CYCLING, project.sport)
+        // Oldest first, and the blip left out.
+        assertEquals(listOf(january.toString(), march.toString()), project.clips.map { it.uri })
+        assertEquals(MusicLibrary.BRAVERY_RUN.uri, project.music?.uri)
+        assertEquals("cycling event", project.overlays.filterIsInstance<TextOverlay>().first().text)
+        assertEquals(UnitSystem.IMPERIAL, project.overlays.filterIsInstance<StatsOverlay>().single().units)
+        assertEquals(listOf(march, january), kept)
     }
 
     @Test

@@ -9,8 +9,14 @@ import io.github.sophanitkeo.editingapp.core.model.PhotoProject
 import io.github.sophanitkeo.editingapp.core.model.Project
 import io.github.sophanitkeo.editingapp.core.model.Sport
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import io.github.sophanitkeo.editingapp.core.music.LibrarySong
 import io.github.sophanitkeo.editingapp.core.store.ProjectKind
 import io.github.sophanitkeo.editingapp.core.store.ProjectSummary
+import io.github.sophanitkeo.editingapp.core.template.TemplateMedia
+import io.github.sophanitkeo.editingapp.core.template.TemplateWording
+import io.github.sophanitkeo.editingapp.core.template.VideoTemplate
+import io.github.sophanitkeo.editingapp.core.template.VideoTemplates
+import io.github.sophanitkeo.editingapp.data.AppSettings
 import io.github.sophanitkeo.editingapp.data.ProbedMedia
 import io.github.sophanitkeo.editingapp.data.ProjectFactory
 import io.github.sophanitkeo.editingapp.data.ProjectNames
@@ -31,6 +37,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.IOException
+import java.time.ZoneId
 
 data class HomeUiState(
     val projects: List<ProjectSummary> = emptyList(),
@@ -65,6 +72,12 @@ class HomeViewModel(
     /** Gives back access to files no project uses any more. */
     private val releaseAccess: (Uri) -> Unit,
     private val defaultName: (Sport) -> String,
+    /** The words video templates start with, for a sport, in the app's language. */
+    private val templateWording: (Sport) -> TemplateWording,
+    /** The name of a new video made from a template. */
+    private val templateName: (VideoTemplate) -> String,
+    /** The phone's time zone, for the months and days footage was taken on. */
+    private val zone: () -> ZoneId = ZoneId::systemDefault,
     private val now: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
@@ -84,16 +97,33 @@ class HomeViewModel(
     }
 
     /** Creates a video project from picked videos and photos, in the order they were picked. */
-    fun importVideo(uris: List<Uri>) = import(uris) { media, sport ->
-        factory.videoProject(defaultName(sport), sport, media)
+    fun importVideo(uris: List<Uri>) = import(uris) { media, appSettings ->
+        factory.videoProject(defaultName(appSettings.sport), appSettings.sport, media)
     }
 
     /** Creates a photo project from a picked image. */
-    fun importPhoto(uri: Uri?) = import(listOfNotNull(uri)) { media, sport ->
-        factory.photoProject(defaultName(sport), sport, media.first())
+    fun importPhoto(uri: Uri?) = import(listOfNotNull(uri)) { media, appSettings ->
+        factory.photoProject(defaultName(appSettings.sport), appSettings.sport, media.first())
     }
 
-    private fun import(uris: List<Uri>, create: (List<ProbedMedia>, Sport) -> Project) {
+    /** Makes a video in the shape of [template] from picked photos and videos, set to [song], and opens it. */
+    fun makeFromTemplate(template: VideoTemplate, song: LibrarySong, uris: List<Uri>) = import(uris) { media, appSettings ->
+        VideoTemplates.build(
+            template = template,
+            media = media.map { TemplateMedia(it.uri, it.kind, it.durationUs, it.info, it.recordedAtEpochMs) },
+            song = song,
+            sport = appSettings.sport,
+            words = templateWording(appSettings.sport),
+            zone = zone(),
+            id = factory.id(),
+            name = templateName(template),
+            nowEpochMs = now(),
+            units = appSettings.units,
+            newId = factory::id,
+        )
+    }
+
+    private fun import(uris: List<Uri>, create: (List<ProbedMedia>, AppSettings) -> Project) {
         if (uris.isEmpty() || importing.value) return
         importing.value = true
         viewModelScope.launch {
@@ -105,9 +135,11 @@ class HomeViewModel(
                     events.send(HomeEvent.ImportFailed)
                     return@launch
                 }
-                val project = create(media, settings.settings.first().sport)
+                val project = create(media, settings.settings.first())
                 if (!save(project)) return@launch
-                media.forEach { keepAccess(it.uri.toUri()) }
+                // Only the files the project uses: a template leaves out videos too short to cut to the beat.
+                val used = mediaUris(project)
+                media.filter { it.uri in used }.forEach { keepAccess(it.uri.toUri()) }
                 val skipped = uris.size - media.size
                 if (skipped > 0) events.send(HomeEvent.ImportSkipped(skipped))
                 events.send(HomeEvent.OpenProject(project.kind, project.id))

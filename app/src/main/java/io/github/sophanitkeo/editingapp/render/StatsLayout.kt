@@ -7,6 +7,7 @@ import androidx.core.graphics.withTranslation
 import io.github.sophanitkeo.editingapp.core.model.FontId
 import io.github.sophanitkeo.editingapp.core.model.Rgba
 import io.github.sophanitkeo.editingapp.core.model.Sport
+import io.github.sophanitkeo.editingapp.core.model.StatField
 import io.github.sophanitkeo.editingapp.core.model.StatType
 import io.github.sophanitkeo.editingapp.core.model.StatsLayout as Style
 import io.github.sophanitkeo.editingapp.core.model.StatsOverlay
@@ -18,21 +19,33 @@ internal data class StatCell(val label: String, val value: String, val unit: Str
 
 /** Activity stats in one of three styles: a bar of stats, a stacked card, or one big number. */
 internal object StatsLayout {
+    /**
+     * Null when there's nothing to draw: no stats, or none filled in yet and no placeholders wanted. Stats with no
+     * numbers at all, such as a template's before they're typed in, are drawn faded where they can be edited.
+     */
     fun of(stats: StatsOverlay, sport: Sport, strings: OverlayStrings, kit: LayoutKit): ItemLayout? {
+        // A big number shows only the first stat.
+        val fields = if (stats.layout == Style.BIG_NUMBER) stats.fields.take(1) else stats.fields
+        if (fields.isEmpty()) return null
+        val filledIn = fields.any { it.isFilledIn }
+        if (!filledIn && !kit.target.placeholders) return null
         val formatter = StatFormatter(stats.units, sport, kit.locale)
-        val cells = stats.fields.map { field ->
+        val cells = fields.map { field ->
             val shown = formatter.format(field)
             val label = field.label ?: if (field.stat == StatType.CUSTOM) "" else strings.stat(field.stat)
             StatCell(label.trim().uppercase(kit.locale), shown.value, shown.unit)
         }
-        if (cells.isEmpty()) return null
         val title = stats.title?.trim()?.uppercase(kit.locale)?.takeIf { it.isNotEmpty() }
-        return when (stats.layout) {
+        val layout = when (stats.layout) {
             Style.BAR -> StatsBarLayout(cells, title, stats.accent, kit)
             Style.CARD -> StatsCardLayout(cells, title, stats.accent, kit)
             Style.BIG_NUMBER -> BigNumberLayout(cells.first(), title, stats.accent, kit)
         }
+        return if (filledIn) layout else FadedLayout(layout, kit.unit)
     }
+
+    private val StatField.isFilledIn: Boolean
+        get() = if (stat == StatType.CUSTOM) !text.isNullOrBlank() else value != null
 
     val PANEL: Rgba = Rgba.NIGHT.withAlpha(0xE0)
     val SOFT_WHITE: Rgba = Rgba.WHITE.withAlpha(0xBF)

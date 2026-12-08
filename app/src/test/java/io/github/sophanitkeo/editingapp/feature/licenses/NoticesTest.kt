@@ -3,6 +3,9 @@ package io.github.sophanitkeo.editingapp.feature.licenses
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.sophanitkeo.editingapp.R
+import io.github.sophanitkeo.editingapp.core.music.MusicLibrary
+import io.github.sophanitkeo.editingapp.core.music.SongSource
 import io.github.sophanitkeo.editingapp.feature.licenses.LicenseBlock.Heading
 import io.github.sophanitkeo.editingapp.feature.licenses.LicenseBlock.Paragraph
 import org.junit.Assert.assertEquals
@@ -13,7 +16,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
-/** The fonts, libraries and services listed, against the texts the app bundles. */
+/** The fonts, songs, libraries and services listed, against the texts the app bundles. */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [36])
 class NoticesTest {
@@ -34,6 +37,15 @@ class NoticesTest {
         val bundled = context.assets.list(Notices.DIR).orEmpty().toSet()
         assertEquals(bundled, notices.flatMap { it.texts }.toSet())
         bundled.forEach { assertTrue(it, read(it).isNotBlank()) }
+    }
+
+    @Test
+    fun `every song by someone else is credited`() {
+        val credited = Notices.sections.single { it.title == R.string.licenses_music }.notices
+        val others = MusicLibrary.songs.filter { it.source != SongSource.ORIGINAL }
+        assertEquals(others.map { it.title to it.artist }, credited.map { it.name to it.by })
+        assertEquals(listOf("Elevate", "Bravery Run"), credited.map { it.name })
+        credited.forEach { assertEquals(listOf("cc0-1.0.txt"), it.texts) }
     }
 
     @Test
@@ -63,6 +75,11 @@ class NoticesTest {
         assertTrue(Heading("SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007") in font)
         assertTrue(Heading("PREAMBLE") in font)
         assertTrue(Heading("DISCLAIMER") in font)
+
+        // CC0's list of rights keeps an item to a line.
+        val cc0 = LicenseText.layOut(read("cc0-1.0.txt"))
+        assertTrue(cc0.any { it is Paragraph && it.text.startsWith("2. Waiver. To the greatest extent permitted") })
+        assertTrue(cc0.any { it is Paragraph && "and/or performer(s);\niii. publicity and privacy rights" in it.text })
 
         // The Google notices: each piece of software is headed by its name.
         val google = LicenseText.layOut(read("google-notices.txt"))

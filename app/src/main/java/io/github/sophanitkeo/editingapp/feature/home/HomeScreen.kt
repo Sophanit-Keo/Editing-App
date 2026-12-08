@@ -36,11 +36,13 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -49,6 +51,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -67,21 +70,36 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.sophanitkeo.editingapp.LocalAppContainer
 import io.github.sophanitkeo.editingapp.R
 import io.github.sophanitkeo.editingapp.core.model.Sport
+import io.github.sophanitkeo.editingapp.core.music.MusicLibrary
 import io.github.sophanitkeo.editingapp.core.sports.DurationFormat
 import io.github.sophanitkeo.editingapp.core.store.ProjectKind
 import io.github.sophanitkeo.editingapp.core.store.ProjectSummary
+import io.github.sophanitkeo.editingapp.core.template.VideoTemplate
+import io.github.sophanitkeo.editingapp.core.template.VideoTemplates
 import io.github.sophanitkeo.editingapp.data.ProjectNames
+import io.github.sophanitkeo.editingapp.feature.templates.TemplateRow
+import io.github.sophanitkeo.editingapp.feature.templates.TemplateSheetActions
+import io.github.sophanitkeo.editingapp.feature.templates.TemplateSheetContent
+import io.github.sophanitkeo.editingapp.feature.templates.VideoTemplateText
+import io.github.sophanitkeo.editingapp.media.PlayerSongPreview
 import io.github.sophanitkeo.editingapp.ui.icon
 import io.github.sophanitkeo.editingapp.ui.label
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.Locale
 
 private const val MAX_PICKED_ITEMS = 50
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     onOpenProject: (ProjectKind, String) -> Unit,
@@ -90,7 +108,8 @@ fun HomeScreen(
     val container = LocalAppContainer.current
     val context = LocalContext.current
     val viewModel: HomeViewModel = viewModel {
-        val names = ProjectNames(context.applicationContext)
+        val appContext = context.applicationContext
+        val names = ProjectNames(appContext)
         HomeViewModel(
             projects = container.projectRepository,
             settings = container.settingsRepository,
@@ -99,6 +118,10 @@ fun HomeScreen(
             keepAccess = { container.mediaAccess.keep(it) },
             releaseAccess = container.mediaAccess::release,
             defaultName = { names.default(it) },
+            templateWording = { sport ->
+                VideoTemplateText.wording(appContext.resources, sport, Locale.getDefault(), ZoneId.systemDefault())
+            },
+            templateName = { appContext.getString(VideoTemplateText.nameRes(it)) },
         )
     }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -111,6 +134,26 @@ fun HomeScreen(
     val pickPhoto = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia(),
     ) { uri -> viewModel.importPhoto(uri) }
+
+    // A template being set up, and its song. They stay while the photo picker is open for it.
+    var template by rememberSaveable { mutableStateOf<VideoTemplate?>(null) }
+    var songId by rememberSaveable { mutableStateOf<String?>(null) }
+    var templateSheetOpen by rememberSaveable { mutableStateOf(false) }
+    val pickForTemplate = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(MAX_PICKED_ITEMS),
+    ) { uris ->
+        val chosen = template
+        val song = songId?.let(MusicLibrary::find)
+        if (chosen != null && song != null) viewModel.makeFromTemplate(chosen, song, uris)
+    }
+    val songPreview = remember { PlayerSongPreview(context.applicationContext) }
+    DisposableEffect(songPreview) { onDispose { songPreview.release() } }
+    val playingSong by songPreview.playing.collectAsStateWithLifecycle()
+    val closeTemplate = {
+        songPreview.stop()
+        templateSheetOpen = false
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { songPreview.stop() }
 
     LaunchedEffect(viewModel) {
         viewModel.eventFlow.collect { event ->
@@ -134,6 +177,29 @@ fun HomeScreen(
         }
     }
 
+    val year = remember { LocalDate.now().year }
+    val openTemplate = template
+    if (templateSheetOpen && openTemplate != null) {
+        ModalBottomSheet(onDismissRequest = closeTemplate) {
+            TemplateSheetContent(
+                template = openTemplate,
+                sport = state.sport,
+                year = year,
+                song = songId?.let(MusicLibrary::find) ?: VideoTemplates.defaultSong(openTemplate),
+                playingUri = playingSong,
+                actions = TemplateSheetActions(
+                    onPlay = { songPreview.play(it.uri, it.previewStartUs) },
+                    onStop = songPreview::stop,
+                    onSong = { songId = it.id },
+                    onPick = {
+                        closeTemplate()
+                        pickForTemplate.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                    },
+                ),
+            )
+        }
+    }
+
     HomeContent(
         state = state,
         snackbarHostState = snackbarHostState,
@@ -148,6 +214,11 @@ fun HomeScreen(
         onRename = viewModel::rename,
         onDelete = viewModel::delete,
         onOpenSettings = onOpenSettings,
+        onTemplate = {
+            template = it
+            songId = VideoTemplates.defaultSong(it).id
+            templateSheetOpen = true
+        },
     )
 }
 
@@ -163,6 +234,7 @@ fun HomeContent(
     onRename: (id: String, name: String) -> Unit,
     onDelete: (id: String) -> Unit,
     onOpenSettings: () -> Unit,
+    onTemplate: (VideoTemplate) -> Unit = {},
     now: Long = System.currentTimeMillis(),
 ) {
     var renaming by remember { mutableStateOf<ProjectSummary?>(null) }
@@ -209,6 +281,21 @@ fun HomeContent(
             }
             if (state.importing) {
                 item { ImportingRow() }
+            }
+            item {
+                Text(
+                    text = stringResource(R.string.home_templates),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp),
+                )
+            }
+            item {
+                TemplateRow(
+                    sport = state.sport,
+                    year = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).year,
+                    enabled = !state.importing,
+                    onOpen = onTemplate,
+                )
             }
             if (state.loaded && state.projects.isEmpty()) {
                 item { EmptyState() }

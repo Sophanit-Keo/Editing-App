@@ -2,9 +2,12 @@ package io.github.sophanitkeo.editingapp.feature.licenses
 
 import androidx.annotation.StringRes
 import io.github.sophanitkeo.editingapp.R
+import io.github.sophanitkeo.editingapp.core.music.LibrarySong
+import io.github.sophanitkeo.editingapp.core.music.MusicLibrary
+import io.github.sophanitkeo.editingapp.core.music.SongSource
 
 /**
- * A font, library or service this app is built with, and the terms it comes under.
+ * A font, song, library or service this app is built with, and the terms it comes under.
  *
  * Names of software, of its makers and of licenses are proper names, so they're kept here as they're written. What's
  * said about them, and the names that are descriptions instead, are in strings.xml.
@@ -54,6 +57,12 @@ object Notices {
     private fun apache(id: String, name: String, by: String, @StringRes about: Int? = null) =
         Notice(id = id, name = name, by = by, license = APACHE, about = about, texts = apacheText)
 
+    /** A song by someone else in the music library, which they dedicated to the public domain. */
+    private fun song(song: LibrarySong) =
+        Notice(id = "song-${song.id}", name = song.title, by = song.artist, license = CC0, texts = listOf("cc0-1.0.txt"))
+
+    private const val CC0 = "CC0 1.0 Universal"
+
     val sections = listOf(
         NoticeSection(
             R.string.licenses_fonts,
@@ -65,6 +74,8 @@ object Notices {
                 font("teko", "Teko", "The Teko Project Authors"),
             ),
         ),
+        // The songs made for this app are part of it; these are the others'.
+        NoticeSection(R.string.licenses_music, MusicLibrary.songs.filter { it.source == SongSource.CC0 }.map(::song)),
         NoticeSection(
             R.string.licenses_libraries,
             listOf(

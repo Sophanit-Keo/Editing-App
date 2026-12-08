@@ -2,13 +2,15 @@ package io.github.sophanitkeo.editingapp.data
 
 import android.content.ContentResolver
 import android.content.Intent
+import android.content.res.AssetManager
 import android.net.Uri
 
 /**
  * Access to the user's photos and videos. The photo picker grants access for a short time only;
- * [keep] makes it last, so projects still open after the app restarts.
+ * [keep] makes it last, so projects still open after the app restarts. Songs that come with the app are read
+ * from its [assets], by `asset:///` URIs.
  */
-class MediaAccess(private val resolver: ContentResolver) {
+class MediaAccess(private val resolver: ContentResolver, private val assets: AssetManager) {
 
     /** Keeps read access to [uri] across restarts. False if the provider doesn't allow that. */
     fun keep(uri: Uri): Boolean = try {
@@ -29,8 +31,16 @@ class MediaAccess(private val resolver: ContentResolver) {
 
     /** Whether the file can still be opened. It may have been deleted or its access revoked. */
     fun canRead(uri: Uri): Boolean = try {
-        resolver.openAssetFileDescriptor(uri, "r")?.use { true } ?: false
+        if (uri.scheme == ASSET_SCHEME) {
+            assets.open(uri.path.orEmpty().removePrefix("/")).use { true }
+        } else {
+            resolver.openAssetFileDescriptor(uri, "r")?.use { true } ?: false
+        }
     } catch (e: Exception) {
         false
+    }
+
+    private companion object {
+        const val ASSET_SCHEME = "asset"
     }
 }

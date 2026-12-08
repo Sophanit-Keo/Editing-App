@@ -63,7 +63,7 @@ class AppContainer(context: Context) {
 
     val mediaProbe = MediaProbe(appContext)
 
-    val mediaAccess = MediaAccess(appContext.contentResolver)
+    val mediaAccess = MediaAccess(appContext.contentResolver, appContext.assets)
 
     val projectFactory = ProjectFactory()
 

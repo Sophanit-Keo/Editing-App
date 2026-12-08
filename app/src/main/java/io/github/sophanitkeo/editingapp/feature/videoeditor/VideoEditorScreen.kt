@@ -50,6 +50,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -90,6 +91,8 @@ import io.github.sophanitkeo.editingapp.export.ExportStatus
 import io.github.sophanitkeo.editingapp.export.MediaIntents
 import io.github.sophanitkeo.editingapp.export.SavedVideo
 import io.github.sophanitkeo.editingapp.export.VIDEO_MIME_TYPE
+import io.github.sophanitkeo.editingapp.feature.music.SongChooserActions
+import io.github.sophanitkeo.editingapp.feature.music.SongChooserContent
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayContext
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayLayer
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayPanel
@@ -110,6 +113,7 @@ import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.rememberMus
 import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.rememberOverlayBars
 import io.github.sophanitkeo.editingapp.media.FrameGrabber
 import io.github.sophanitkeo.editingapp.media.PlayerPreview
+import io.github.sophanitkeo.editingapp.media.PlayerSongPreview
 import io.github.sophanitkeo.editingapp.media.PreviewProblem
 import io.github.sophanitkeo.editingapp.media.PreviewState
 import io.github.sophanitkeo.editingapp.render.OverlayRenderer
@@ -161,11 +165,24 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
     val pickMedia = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(MAX_ADDED_ITEMS),
     ) { uris -> viewModel.addMedia(uris) }
-    // Songs come from the system's file picker, which needs no permission and lets the app keep access.
+    // Songs of the user's own come from the system's file picker, which needs no permission and lets the app keep
+    // access.
     val pickMusic = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(viewModel::addMusic)
     }
-    val chooseSong = { pickMusic.launch(arrayOf(AUDIO_TYPES)) }
+    // The songs that come with the app play on their own while someone chooses, with the video paused.
+    val songPreview = remember { PlayerSongPreview(context.applicationContext) }
+    DisposableEffect(songPreview) { onDispose { songPreview.release() } }
+    val playingSong by songPreview.playing.collectAsStateWithLifecycle()
+    var choosingSong by rememberSaveable { mutableStateOf(false) }
+    val chooseSong = {
+        viewModel.pause()
+        choosingSong = true
+    }
+    val closeSongs = {
+        songPreview.stop()
+        choosingSong = false
+    }
     // The clip whose file is being picked again, kept while the picker is open.
     var relinking by rememberSaveable { mutableStateOf<String?>(null) }
     val pickRelinked = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -231,6 +248,7 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
     }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         viewModel.pause()
+        songPreview.stop()
         viewModel.saveNow()
     }
     // Files can be deleted, or come back, while the app is away.
@@ -278,6 +296,26 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
             hint = R.string.dialog_text_hint,
             singleLine = false,
         )
+    }
+    if (choosingSong) {
+        ModalBottomSheet(onDismissRequest = closeSongs) {
+            SongChooserContent(
+                chosenUri = project?.music?.uri,
+                playingUri = playingSong,
+                actions = SongChooserActions(
+                    onPlay = { songPreview.play(it.uri, it.previewStartUs) },
+                    onStop = songPreview::stop,
+                    onChoose = {
+                        closeSongs()
+                        viewModel.chooseSong(it)
+                    },
+                    onFromPhone = {
+                        closeSongs()
+                        pickMusic.launch(arrayOf(AUDIO_TYPES))
+                    },
+                ),
+            )
+        }
     }
     if (pickingSticker) {
         ModalBottomSheet(onDismissRequest = { pickingSticker = false }) {

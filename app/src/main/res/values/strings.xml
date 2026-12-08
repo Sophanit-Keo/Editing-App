@@ -142,12 +142,13 @@
     <string name="settings_version">Version %s</string>
     <string name="settings_privacy">Everything happens on your phone. Projects never leave it unless you share an export.</string>
     <string name="settings_licenses">Open-source licenses</string>
-    <string name="settings_licenses_summary">The fonts, libraries and services this app is built with</string>
+    <string name="settings_licenses_summary">The fonts, music, libraries and services this app is built with</string>
 
     <!-- Open-source licenses. Names of fonts, libraries, their makers and their licenses stay as they're written. -->
     <string name="licenses_title">Open-source licenses</string>
-    <string name="licenses_intro">This app is built with these fonts, libraries and services. Tap one to read its license.</string>
+    <string name="licenses_intro">This app is built with these fonts, songs, libraries and services. Tap one to read its license.</string>
     <string name="licenses_fonts">Fonts</string>
+    <string name="licenses_music">Music</string>
     <string name="licenses_libraries">Libraries</string>
     <string name="licenses_google">Google services</string>
     <string name="licenses_annotations">Java annotations</string>
@@ -225,6 +226,35 @@
     <string name="music_missing">Missing: %1$s</string>
     <string name="music_missing_note">This song\'s file is missing: it may have been moved or deleted. Choose it again, or another song.</string>
     <string name="action_choose_song">Choose song</string>
+
+    <!-- Song chooser -->
+    <string name="songs_title">Choose a song</string>
+    <string name="songs_note">Tap a song to use it, or play it first.</string>
+    <string name="songs_play">Play %1$s</string>
+    <string name="songs_stop">Stop %1$s</string>
+    <!-- A song's artist, mood and tempo, for example "Fupi · Uplifting · 174 BPM". -->
+    <string name="songs_details">%1$s · %2$s · %3$d BPM</string>
+    <string name="song_mood_uplifting">Uplifting</string>
+    <string name="song_mood_driving">Driving</string>
+    <string name="songs_from_phone">From your phone</string>
+    <string name="songs_from_phone_note">A song from your files</string>
+
+    <!-- Video templates -->
+    <string name="home_templates">Templates</string>
+    <string name="video_template_year">Year in review</string>
+    <string name="video_template_race">Race day</string>
+    <string name="video_template_pb">Personal best</string>
+    <string name="video_template_year_description">Your year in one video. Pick up to 50 photos and videos: they play in the order you took them, cut to the beat, with a title for each new month.</string>
+    <string name="video_template_race_description">Your race from start to finish. The race clock runs from your first video, and the last one gets a FINISH badge and your stats.</string>
+    <string name="video_template_pb_description">A quick build-up to your big moment. The last video you took is the finish: it lands on the song\'s drop with a PB badge and your time, in slow motion if you filmed it that way.</string>
+    <string name="video_template_song">Song</string>
+    <string name="video_template_pick">Pick photos and videos</string>
+    <string name="video_template_pick_note">Up to 50. You can change anything in the editor afterwards.</string>
+    <!-- The words template videos start with. People can change them in the editor. -->
+    <string name="video_template_year_subtitle">My year in sport</string>
+    <string name="video_template_next_year">See you in %1$d</string>
+    <string name="video_template_race_day">Race day</string>
+    <string name="video_template_personal_best">New personal best</string>
 
     <!-- Missing files -->
     <string name="tool_relink">Relink</string>

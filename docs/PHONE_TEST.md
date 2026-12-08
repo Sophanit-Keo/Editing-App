@@ -13,6 +13,8 @@ GitHub Actions doesn't start jobs for this repository. So this checklist is the 
 - Footage to edit:
   - a few sports clips, ideally one in 4K or HDR and one in slow motion (120 or 240 fps);
   - a few photos with a person in them;
+  - photos and videos from different months of this year, straight from the camera so they keep their dates, and a
+    few videos of one race;
   - a song file, such as an MP3 or M4A.
 
 ## Installing
@@ -56,7 +58,22 @@ deletes its projects.
 - [ ] **(device only)** Look: tap filters and drag Strength and the adjustments while the video is paused. The
       paused frame changes within a moment. Then try it while it plays.
 - [ ] Canvas: switch 9:16, 4:5, 1:1 and 16:9, Fit and Fill, and the background color.
-- [ ] Music: choose a song. Set its volume against the video's, where it starts, Repeat song, and the fades.
+- [ ] Music: the song chooser lists the four built-in songs. Play a few: most start a little before their big
+      moment, and a song stops when you play another or close the list. Choose one. Then Replace, From your phone, and pick a song
+      file. Set its volume against the video's, where it starts, Repeat song, and the fades.
+
+### Video templates
+- [ ] On Home, under Templates, open Year in review. Play its songs in the sheet, choose one, then Pick photos and
+      videos: choose 10 to 20 from different months. The editor opens on a video: oldest first, the year and "My
+      year in sport" at the start, each new month named, and "See you in" next year at the end. Photos without a
+      date, such as screenshots, come last.
+- [ ] **(device only)** Play it: the cuts land on the song's beat, and the video ends on the end of a musical phrase.
+- [ ] Race day, with the race videos: the event name and the date open it, the race clock runs from the start of the
+      first video, and the end shows FINISH with a stats bar. The bar is faded until you tap it and type your numbers:
+      without them, it's left out of the video. Put your race's name in the opening title and on the stats bar.
+- [ ] Personal best: the last clip slows down and lands on the song's drop, under a PB badge. Type your time into the
+      big number.
+- [ ] **(device only)** Export a template video: the song plays in time with the cuts and fades out at the end.
 
 ### Export a video
 - [ ] Export at 1080p, 30 fps, in 9:16. The notification shows progress. Leave the app: the export goes on.
@@ -87,7 +104,8 @@ deletes its projects.
 - [ ] Missing photo: the same with a photo project's photo. The editor says it's missing and offers Relink.
 - [ ] If you have a clip this phone can't play, such as an 8K video from another phone: the preview says the clip's
       format is the problem, with Try again.
-- [ ] Settings, then Open-source licenses: the list opens, and a license opens from it.
+- [ ] Settings, then Open-source licenses: the list opens, with the two CC0 songs under Music, and a license opens
+      from it.
 
 ## Reporting a problem
 

@@ -132,7 +132,7 @@ class LicensesScreenTest {
         compose.setContent { EditingAppTheme { LicensesContent(snackbars, onBack = {}, onSelect = {}) } }
 
         compose.onNodeWithText("Open-source licenses").assertExists()
-        compose.onNodeWithText("This app is built with these fonts, libraries and services. Tap one to read its license.")
+        compose.onNodeWithText("This app is built with these fonts, songs, libraries and services. Tap one to read its license.")
             .assertExists()
     }
 }

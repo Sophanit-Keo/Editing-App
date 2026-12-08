@@ -215,6 +215,25 @@ class OverlayRendererTest {
     }
 
     @Test
+    fun statsWithoutNumbersAreLeftOutOfVideos() {
+        val target = OverlayTarget(1080, 1920)
+        val empty = StatsOverlay(
+            id = "s",
+            startUs = 0,
+            endUs = 1,
+            fields = listOf(StatField(StatType.DISTANCE), StatField(StatType.CUSTOM, label = "Aces", text = " ")),
+        )
+        assertNull(renderer.measure(SceneItem(empty), Sport.RUNNING, target))
+        // The editors show them, faded, so they can be filled in.
+        assertNotNull(renderer.measure(SceneItem(empty), Sport.RUNNING, target.copy(placeholders = true)))
+        // One number is enough to show them all.
+        val one = empty.copy(fields = listOf(StatField(StatType.DISTANCE), StatField(StatType.TIME, 2_712.0)))
+        assertNotNull(renderer.measure(SceneItem(one), Sport.RUNNING, target))
+        // A big number shows only its first stat.
+        assertNull(renderer.measure(SceneItem(one.copy(layout = StatsLayout.BIG_NUMBER)), Sport.RUNNING, target))
+    }
+
+    @Test
     fun hitTestingFollowsScaleAndTurn() {
         val target = OverlayTarget(1000, 1000)
         val sticker = StickerOverlay(id = "k", startUs = 0, endUs = 1, icon = SportIcon.RUN)
