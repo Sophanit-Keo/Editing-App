@@ -144,6 +144,16 @@ class PhotoEditorScreenshotTest {
     }
 
     @Test
+    fun missingPhoto() {
+        val portrait = withTemplate(PhotoEdits.setCropAspect(project, CropAspect.RATIO_4_5), PhotoTemplate.RACE_RESULT)
+        show(
+            PhotoEditorUiState(loading = false, project = portrait, template = PhotoTemplate.RACE_RESULT, canUndo = true),
+            PhotoPreviewState.Failed(missing = true),
+        )
+        compose.onRoot().captureRoboImage("src/test/screenshots/photo_editor_missing.png")
+    }
+
+    @Test
     fun matchResult() {
         val tennis = withTemplate(
             PhotoEdits.setCropAspect(project.copy(sport = Sport.TENNIS), CropAspect.RATIO_4_5),

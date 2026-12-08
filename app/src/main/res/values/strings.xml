@@ -353,7 +353,8 @@
     <string name="crop_free">Free</string>
     <string name="crop_original">Original</string>
     <string name="crop_box">Crop box. Drag inside to move it, or a corner to resize it.</string>
-    <string name="photo_preview_failed">This photo can\'t be opened. It may have been moved or deleted.</string>
+    <string name="photo_preview_failed">This phone can\'t open this photo\'s file. Choose another copy of it, such as a JPEG, to go on editing.</string>
+    <string name="action_choose_photo">Choose photo</string>
     <string name="focus_off">Off</string>
     <string name="focus_blur">Blur background</string>
     <string name="focus_spotlight">Spotlight</string>
@@ -373,7 +374,7 @@
     <string name="photo_export_saving">Saving…</string>
     <string name="photo_export_done_title">Your photo is ready</string>
     <string name="photo_export_failed_title">The photo wasn\'t saved</string>
-    <string name="photo_export_failed_unreadable">The original photo can\'t be read. It may have been moved or deleted.</string>
+    <string name="photo_export_failed_unreadable">The original photo can\'t be read: it may have been moved or deleted. Relink it in the editor, then export again.</string>
     <string name="photo_export_failed_storage">Couldn\'t save the photo. Check that your phone has free space.</string>
     <string name="photo_export_failed_permission">To save photos to your gallery, allow access to your phone\'s storage.</string>
     <string name="photo_export_failed_unknown">Something went wrong while saving the photo.</string>

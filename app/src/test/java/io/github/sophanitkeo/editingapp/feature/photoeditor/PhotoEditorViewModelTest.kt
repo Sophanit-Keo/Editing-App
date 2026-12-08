@@ -1,6 +1,7 @@
 package io.github.sophanitkeo.editingapp.feature.photoeditor
 
 import android.graphics.Bitmap
+import android.net.Uri
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
@@ -9,10 +10,13 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.sophanitkeo.editingapp.core.model.Adjustments
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.CropAspect
+import io.github.sophanitkeo.editingapp.core.model.CropSpec
 import io.github.sophanitkeo.editingapp.core.model.FilterId
 import io.github.sophanitkeo.editingapp.core.model.FocusEffect
 import io.github.sophanitkeo.editingapp.core.model.FocusMode
 import io.github.sophanitkeo.editingapp.core.model.Look
+import io.github.sophanitkeo.editingapp.core.model.MediaInfo
+import io.github.sophanitkeo.editingapp.core.model.MediaKind
 import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.PhotoExportSettings
@@ -31,6 +35,7 @@ import io.github.sophanitkeo.editingapp.core.photo.PhotoTemplate
 import io.github.sophanitkeo.editingapp.core.photo.PhotoTemplates
 import io.github.sophanitkeo.editingapp.core.photo.TemplateWords
 import io.github.sophanitkeo.editingapp.core.store.ProjectStore
+import io.github.sophanitkeo.editingapp.data.ProbedMedia
 import io.github.sophanitkeo.editingapp.data.ProjectFactory
 import io.github.sophanitkeo.editingapp.data.ProjectRepository
 import io.github.sophanitkeo.editingapp.export.SavedPhoto
@@ -45,6 +50,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -83,6 +89,28 @@ class PhotoEditorViewModelTest {
     private val decoded = mutableListOf<Pair<String, Int>>()
     private val bitmap = Bitmap.createBitmap(8, 6, Bitmap.Config.ARGB_8888)
 
+    /** Files that can't be opened: moved or deleted. */
+    private val gone = mutableSetOf<String>()
+
+    /** Files that open, but aren't photos this phone can read. */
+    private val undecodable = mutableSetOf<String>()
+
+    /** What the fake decoder reads from files other than the project's photo. */
+    private val bitmaps = mutableMapOf<String, Bitmap>()
+
+    /** What picked files are, for relinking. */
+    private val probed = mutableMapOf<String, ProbedMedia>()
+
+    /** Files the editor kept access to. */
+    private val kept = mutableListOf<String>()
+
+    /** A copy of the photo, which can be picked in its place. */
+    private val copyUri = "content://media/photo-copy"
+    private val copyBitmap = Bitmap.createBitmap(8, 6, Bitmap.Config.ARGB_8888)
+
+    private fun image(uri: String, width: Int, height: Int) =
+        ProbedMedia(uri, MediaKind.IMAGE, durationUs = 0, info = MediaInfo(width = width, height = height), recordedAtEpochMs = null)
+
     private val photo = PhotoProject(
         id = "p1",
         name = "Finish line",
@@ -114,7 +142,6 @@ class PhotoEditorViewModelTest {
 
     private suspend fun TestScope.editor(
         saved: PhotoProject? = photo,
-        readable: Boolean = true,
         units: UnitSystem = UnitSystem.METRIC,
         masker: SubjectMasker = SubjectMasker { SubjectMask.Unsupported },
         exportPhoto: suspend (PhotoProject, Bitmap?) -> SavedPhoto = { project, mask ->
@@ -131,8 +158,11 @@ class PhotoEditorViewModelTest {
                     factory = ProjectFactory(newId = { "id${nextId++}" }, now = { 2_000L }),
                     decode = { uri, maxLongEdge ->
                         decoded += uri to maxLongEdge
-                        if (readable) DecodedPhoto(bitmap, NormalizedRect.FULL) else null
+                        if (uri in gone || uri in undecodable) null else DecodedPhoto(bitmaps[uri] ?: bitmap, NormalizedRect.FULL)
                     },
+                    probe = { uri -> probed[uri.toString()]?.takeUnless { it.uri in gone } },
+                    keepAccess = { kept += it.toString() },
+                    canRead = { it !in gone },
                     saveScope = saveScope,
                     placeNew = { _, overlay ->
                         placed += overlay.id
@@ -209,12 +239,139 @@ class PhotoEditorViewModelTest {
     fun `a missing project or an unreadable photo says so`() = runTest(dispatcher) {
         val missing = editor(saved = null)
         assertTrue(missing.uiState.value.missing)
-        assertEquals(PhotoPreviewState.Failed, missing.preview.value)
+        assertEquals(PhotoPreviewState.Failed(missing = true), missing.preview.value)
         store.clear()
 
-        val unreadable = editor(readable = false)
+        gone += photo.sourceUri
+        val unreadable = editor()
         assertEquals(photo, unreadable.uiState.value.project)
-        assertEquals(PhotoPreviewState.Failed, unreadable.preview.value)
+        assertEquals(PhotoPreviewState.Failed(missing = true), unreadable.preview.value)
+        store.clear()
+
+        // The file is there, but this phone can't read it.
+        gone.clear()
+        undecodable += photo.sourceUri
+        assertEquals(PhotoPreviewState.Failed(missing = false), editor().preview.value)
+    }
+
+    @Test
+    fun `a missing photo can be picked again, keeping every edit through undo and redo`() = runTest(dispatcher) {
+        gone += photo.sourceUri
+        val looked = photo.copy(look = Look(filter = FilterId.VIVID))
+        val vm = editor(saved = looked)
+        vm.rotate()
+        probed[copyUri] = image(copyUri, 2000, 1500)
+        bitmaps[copyUri] = copyBitmap
+
+        vm.relink(Uri.parse(copyUri))
+        assertTrue(vm.uiState.value.relinking)
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.relinking)
+        assertSame(copyBitmap, vm.shown.photo.bitmap)
+        val relinked = looked.copy(sourceUri = copyUri, sourceWidth = 2000, sourceHeight = 1500)
+        assertEquals(relinked.copy(rotationQuarterTurns = 1, crop = vm.project.crop), vm.project)
+        assertEquals(listOf(copyUri), kept)
+        // Undo doesn't bring back the file that's gone.
+        vm.undo()
+        assertEquals(relinked, vm.project)
+        vm.redo()
+        assertEquals(1, vm.project.rotationQuarterTurns)
+        assertEquals(copyUri, vm.project.sourceUri)
+        advanceUntilIdle()
+        assertEquals(copyUri, (projects.load("p1") as PhotoProject).sourceUri)
+    }
+
+    @Test
+    fun `on a photo of another shape, the crop starts again and templates are laid out again`() = runTest(dispatcher) {
+        gone += photo.sourceUri
+        val vm = editor()
+        vm.applyTemplate(PhotoTemplate.RACE_RESULT)
+        probed[copyUri] = image(copyUri, 3000, 4500)
+
+        vm.relink(Uri.parse(copyUri))
+        advanceUntilIdle()
+
+        assertEquals(CropSpec(), vm.project.crop)
+        assertEquals(2f / 3f, PhotoGeometry.shownAspect(vm.project), 1e-4f)
+        assertEquals(layout(PhotoTemplate.RACE_RESULT, vm.project, firstId = 0), vm.overlays)
+        assertEquals(PhotoTemplate.RACE_RESULT, vm.uiState.value.template)
+    }
+
+    @Test
+    fun `a file that isn't a photo this phone can read can't take its place`() = runTest(dispatcher) {
+        gone += photo.sourceUri
+        val vm = editor()
+        val video = "content://media/video"
+        probed[video] = ProbedMedia(video, MediaKind.VIDEO, 5_000_000, MediaInfo(width = 1920, height = 1080), null)
+        probed["content://media/raw"] = image("content://media/raw", 4000, 3000)
+        undecodable += "content://media/raw"
+
+        for (uri in listOf(video, "content://media/raw", "content://media/unknown")) {
+            vm.relink(Uri.parse(uri))
+            advanceUntilIdle()
+            assertEquals(PhotoMessage.RelinkFailed, vm.messageFlow.first())
+        }
+
+        assertEquals(photo, vm.project)
+        assertFalse(vm.uiState.value.canUndo)
+        assertEquals(PhotoPreviewState.Failed(missing = true), vm.preview.value)
+        assertFalse(vm.uiState.value.relinking)
+        assertTrue(kept.isEmpty())
+    }
+
+    @Test
+    fun `a photo that goes missing while the app is away says so, and shows again once it's back`() = runTest(dispatcher) {
+        val vm = editor()
+
+        vm.checkPhoto()
+        advanceUntilIdle()
+        assertSame(bitmap, vm.shown.photo.bitmap)
+
+        gone += photo.sourceUri
+        vm.checkPhoto()
+        advanceUntilIdle()
+        assertEquals(PhotoPreviewState.Failed(missing = true), vm.preview.value)
+
+        gone.clear()
+        vm.checkPhoto()
+        advanceUntilIdle()
+        assertSame(bitmap, vm.shown.photo.bitmap)
+    }
+
+    @Test
+    fun `the athlete is looked for again in a relinked photo`() = runTest(dispatcher) {
+        val vm = editor(
+            saved = photo.copy(focus = FocusEffect(FocusMode.SPOTLIGHT)),
+            masker = segmenter(SubjectMask.Found(athlete)),
+        )
+        assertEquals(listOf(bitmap), looked)
+        gone += photo.sourceUri
+        vm.checkPhoto()
+        advanceUntilIdle()
+        probed[copyUri] = image(copyUri, 4000, 3000)
+        bitmaps[copyUri] = copyBitmap
+
+        vm.relink(Uri.parse(copyUri))
+        advanceUntilIdle()
+
+        assertEquals(listOf(bitmap, copyBitmap), looked)
+        assertEquals(SubjectStatus.FOUND, vm.subject)
+        assertSame(copyBitmap, vm.shown.photo.bitmap)
+        assertNotNull(vm.shown.focused)
+    }
+
+    @Test
+    fun `an export that finds the photo gone shows it missing`() = runTest(dispatcher) {
+        val vm = editor(exportPhoto = { _, _ -> throw PhotoExportException(PhotoExportFailure.UNREADABLE) })
+        gone += photo.sourceUri
+
+        vm.openExport()
+        vm.startExport()
+        advanceUntilIdle()
+
+        assertEquals(PhotoExportStatus.Failed(PhotoExportFailure.UNREADABLE), vm.exportStatus)
+        assertEquals(PhotoPreviewState.Failed(missing = true), vm.preview.value)
     }
 
     @Test

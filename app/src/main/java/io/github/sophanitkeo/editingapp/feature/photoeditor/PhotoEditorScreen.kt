@@ -8,14 +8,17 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -23,7 +26,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.Compare
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -55,8 +60,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -92,7 +99,9 @@ import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.LookPanelActi
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.LookThumbnail
 import io.github.sophanitkeo.editingapp.photo.PhotoDecoder
 import io.github.sophanitkeo.editingapp.render.OverlayRenderer
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -108,6 +117,9 @@ fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
             projects = container.projectRepository,
             factory = container.projectFactory,
             decode = { uri, maxLongEdge -> decoder.decode(uri.toUri(), maxLongEdge) },
+            probe = container.mediaProbe::probe,
+            keepAccess = { container.mediaAccess.keep(it) },
+            canRead = { uri -> withContext(Dispatchers.IO) { container.mediaAccess.canRead(uri.toUri()) } },
             saveScope = container.appScope,
             placeNew = placer::place,
             statsUnits = { container.settingsRepository.settings.first().units },
@@ -129,6 +141,7 @@ fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
         viewModel.messageFlow.collect { message ->
             val text = when (message) {
                 PhotoMessage.SaveFailed -> resources.getString(R.string.message_save_failed)
+                PhotoMessage.RelinkFailed -> resources.getString(R.string.message_relink_failed)
             }
             snackbarHostState.showSnackbar(text)
         }
@@ -145,7 +158,13 @@ fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
         }
     }
 
+    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) viewModel.relink(uri)
+    }
+
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.saveNow() }
+    // Meanwhile, the photo may have been deleted, or come back.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.checkPhoto() }
     BackHandler(enabled = state.panel != null || state.selectedOverlayId != null) {
         if (state.panel != null) viewModel.closePanel() else viewModel.selectOverlay(null)
     }
@@ -215,6 +234,7 @@ fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
             onExport = viewModel::openExport,
             onUndo = viewModel::undo,
             onRedo = viewModel::redo,
+            onRelink = { pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
             tools = PhotoTools(
                 onCrop = { viewModel.openPanel(PhotoPanel.CROP) },
                 onLook = { viewModel.openPanel(PhotoPanel.LOOK) },
@@ -267,6 +287,8 @@ class PhotoEditorActions(
     val onExport: () -> Unit = {},
     val onUndo: () -> Unit = {},
     val onRedo: () -> Unit = {},
+    /** Pick the photo again, or another, when it can't be read. */
+    val onRelink: () -> Unit = {},
     val tools: PhotoTools = PhotoTools(),
     val onClosePanel: () -> Unit = {},
     /** The crop box moved or resized by a finger. Continuous, until [onCropEnd]. */
@@ -339,6 +361,13 @@ fun PhotoEditorContent(
                     .padding(padding),
                 contentAlignment = Alignment.Center,
             ) { CircularProgressIndicator() }
+            // Until the photo can be read again, there's nothing to edit.
+            preview is PhotoPreviewState.Failed -> Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+                contentAlignment = Alignment.Center,
+            ) { PhotoProblem(missing = preview.missing, relinking = state.relinking, onRelink = actions.onRelink) }
             else -> Column(
                 Modifier
                     .fillMaxSize()
@@ -386,13 +415,8 @@ private fun PhotoArea(
         ) {
             when (preview) {
                 PhotoPreviewState.Loading -> CircularProgressIndicator(Modifier.size(32.dp), strokeWidth = 3.dp)
-                PhotoPreviewState.Failed -> Text(
-                    stringResource(R.string.photo_preview_failed),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(24.dp),
-                )
+                // Shown in the photo's place instead.
+                is PhotoPreviewState.Failed -> Unit
                 is PhotoPreviewState.Ready -> {
                     PhotoCanvas(
                         if (comparing) preview.photo else preview.edited,
@@ -423,6 +447,48 @@ private fun PhotoArea(
                     onTransformEnd = actions.onTransformOverlayEnd,
                     modifier = Modifier.fillMaxSize(),
                 )
+            }
+        }
+    }
+}
+
+/**
+ * Why the photo can't be shown: its file is [missing], or this phone can't read it. Either way, the user can pick it
+ * again, or another photo in its place.
+ */
+@Composable
+private fun PhotoProblem(missing: Boolean, relinking: Boolean, onRelink: () -> Unit, modifier: Modifier = Modifier) {
+    Column(
+        modifier
+            .padding(32.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            if (missing) Icons.Filled.LinkOff else Icons.Filled.BrokenImage,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(48.dp),
+        )
+        Text(
+            stringResource(if (missing) R.string.editor_photo_missing else R.string.photo_preview_failed),
+            style = MaterialTheme.typography.bodyLarge,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 16.dp),
+        )
+        if (relinking) {
+            Row(
+                Modifier
+                    .padding(top = 20.dp)
+                    .heightIn(min = 40.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                Text(stringResource(R.string.editor_relinking), Modifier.padding(start = 12.dp))
+            }
+        } else {
+            Button(onClick = onRelink, modifier = Modifier.padding(top = 20.dp)) {
+                Text(stringResource(if (missing) R.string.action_relink else R.string.action_choose_photo))
             }
         }
     }

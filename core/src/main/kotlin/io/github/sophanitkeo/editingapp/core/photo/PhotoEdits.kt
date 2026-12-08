@@ -7,6 +7,7 @@ import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
 import io.github.sophanitkeo.editingapp.core.model.PhotoExportSettings
 import io.github.sophanitkeo.editingapp.core.model.PhotoProject
 import io.github.sophanitkeo.editingapp.core.model.Size
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -157,6 +158,23 @@ object PhotoGeometry {
         }
     }
 
+    /**
+     * [rect] made [ratio] (its width over its height, in normalized units) around its center, by shortening the side
+     * that's too long. [rect] itself if it has that shape already, give or take rounding.
+     */
+    fun fitRatio(rect: NormalizedRect, ratio: Float): NormalizedRect {
+        val current = rect.width / rect.height
+        if (ratio.isNaN() || ratio <= 0f || !current.isFinite() || abs(current / ratio - 1f) < SAME_RATIO) return rect
+        val width = if (current > ratio) rect.height * ratio else rect.width
+        val height = if (current > ratio) rect.height else rect.width / ratio
+        val centerX = (rect.left + rect.right) / 2f
+        val centerY = (rect.top + rect.bottom) / 2f
+        return NormalizedRect(centerX - width / 2f, centerY - height / 2f, centerX + width / 2f, centerY + height / 2f)
+    }
+
+    /** Ratios this close count as the same. */
+    private const val SAME_RATIO = 1e-4f
+
     /** Keeps [rect] inside the image and at least [MIN_CROP_FRACTION] on each side. */
     fun constrain(rect: NormalizedRect): NormalizedRect {
         val width = (rect.right - rect.left).coerceIn(MIN_CROP_FRACTION, 1f)
@@ -252,6 +270,30 @@ object PhotoEdits {
         project.copy(crop = project.crop.copy(rect = PhotoGeometry.constrain(rect)))
 
     fun resetCrop(project: PhotoProject): PhotoProject = project.copy(crop = CropSpec())
+
+    /**
+     * Points [project] at the photo at [uri], [width]×[height] upright, in place of its own photo, which can't be read
+     * any more: the same photo moved or copied, perhaps smaller, or another photo when the first is gone. Every edit
+     * stays. On a photo of the same shape the crop keeps its place; on another shape it starts again, as the largest
+     * centered crop of its ratio or, for a free crop, the whole photo.
+     */
+    fun relink(project: PhotoProject, uri: String, width: Int, height: Int): PhotoProject {
+        if (width <= 0 || height <= 0) return project
+        val moved = project.copy(sourceUri = uri, sourceWidth = width, sourceHeight = height)
+        if (moved == project) return project
+        val sameShape = project.sourceWidth > 0 &&
+            project.sourceHeight > 0 &&
+            abs(width.toFloat() * project.sourceHeight / (height.toFloat() * project.sourceWidth) - 1f) < SAME_SHAPE
+        if (!sameShape) {
+            return if (project.crop.aspect == CropAspect.FREE) moved.copy(crop = CropSpec()) else setCropAspect(moved, project.crop.aspect)
+        }
+        // A pixel more or less can make a crop of a fixed ratio a little off; it's made exact again.
+        val ratio = PhotoGeometry.normalizedCropRatio(moved) ?: return moved
+        return moved.copy(crop = moved.crop.copy(rect = PhotoGeometry.fitRatio(moved.crop.rect, ratio)))
+    }
+
+    /** Photos whose shapes are this close, relatively, are the same photo at another size. */
+    private const val SAME_SHAPE = 0.01f
 
     /** Undoes turning, mirroring and cropping: the photo as it was taken. */
     fun resetGeometry(project: PhotoProject): PhotoProject =

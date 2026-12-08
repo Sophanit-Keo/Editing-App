@@ -215,17 +215,48 @@ class PhotoEditorScreenTest {
     }
 
     @Test
-    fun `a photo that can't be read says so, and can't be exported`() {
-        show(ready(), preview = PhotoPreviewState.Failed)
-        compose.onNodeWithText("This photo can't be opened", substring = true).assertExists()
+    fun `a missing photo says so, with a way to pick it again`() {
+        show(
+            ready(),
+            preview = PhotoPreviewState.Failed(missing = true),
+            actions = PhotoEditorActions(onRelink = { calls += "relink" }),
+        )
+
+        compose.onNodeWithText("This photo is missing", substring = true).assertExists()
         compose.onNodeWithText("Export").assertIsNotEnabled()
+        // Until it's back, there's nothing to edit.
+        compose.onNodeWithText("Crop").assertDoesNotExist()
+        compose.onNodeWithText("Relink").performClick()
+        assertEquals(listOf("relink"), calls)
+    }
+
+    @Test
+    fun `a photo this phone can't read says so, with a way to choose another copy`() {
+        show(
+            ready(),
+            preview = PhotoPreviewState.Failed(missing = false),
+            actions = PhotoEditorActions(onRelink = { calls += "relink" }),
+        )
+
+        compose.onNodeWithText("This phone can't open this photo's file", substring = true).assertExists()
+        compose.onNodeWithText("Export").assertIsNotEnabled()
+        compose.onNodeWithText("Choose photo").performClick()
+        assertEquals(listOf("relink"), calls)
+    }
+
+    @Test
+    fun `while the picked photo is read, it says so`() {
+        show(ready().copy(relinking = true), preview = PhotoPreviewState.Failed(missing = true))
+
+        compose.onNodeWithText("Reading the file…").assertExists()
+        compose.onNodeWithText("Relink").assertDoesNotExist()
     }
 
     @Test
     fun `a project that's gone says so, with a way back`() {
         show(
             PhotoEditorUiState(loading = false, missing = true),
-            preview = PhotoPreviewState.Failed,
+            preview = PhotoPreviewState.Failed(missing = true),
             actions = PhotoEditorActions(onBack = { calls += "back" }),
         )
 

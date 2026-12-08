@@ -1,6 +1,7 @@
 package io.github.sophanitkeo.editingapp.feature.photoeditor
 
 import android.graphics.Bitmap
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -9,6 +10,7 @@ import io.github.sophanitkeo.editingapp.core.model.CropAspect
 import io.github.sophanitkeo.editingapp.core.model.FocusEffect
 import io.github.sophanitkeo.editingapp.core.model.FocusMode
 import io.github.sophanitkeo.editingapp.core.model.Look
+import io.github.sophanitkeo.editingapp.core.model.MediaKind
 import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.PhotoExportSettings
@@ -24,6 +26,7 @@ import io.github.sophanitkeo.editingapp.core.photo.PhotoTemplate
 import io.github.sophanitkeo.editingapp.core.photo.PhotoTemplates
 import io.github.sophanitkeo.editingapp.core.photo.TemplateWords
 import io.github.sophanitkeo.editingapp.core.timeline.History
+import io.github.sophanitkeo.editingapp.data.ProbedMedia
 import io.github.sophanitkeo.editingapp.data.ProjectFactory
 import io.github.sophanitkeo.editingapp.data.ProjectRepository
 import io.github.sophanitkeo.editingapp.export.SavedPhoto
@@ -90,6 +93,8 @@ data class PhotoEditorUiState(
     val units: UnitSystem = UnitSystem.METRIC,
     /** Whether the athlete has been found, which the focus effect needs. */
     val subject: SubjectStatus = SubjectStatus.NOT_LOOKED,
+    /** A photo picked to take the place of one that can't be read is being read. */
+    val relinking: Boolean = false,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
 ) {
@@ -106,8 +111,11 @@ sealed interface PhotoPreviewState {
         val edited: DecodedPhoto get() = focused ?: photo
     }
 
-    /** The photo can't be read: it was moved or deleted, or the app lost access to it. */
-    data object Failed : PhotoPreviewState
+    /**
+     * The photo can't be shown: its file is [missing] (moved or deleted, or the app lost access to it), or it's there
+     * but this phone can't read it.
+     */
+    data class Failed(val missing: Boolean) : PhotoPreviewState
 }
 
 /** Where exporting the photo is. */
@@ -129,6 +137,9 @@ data class PhotoExportUiState(
 /** Short messages for the snackbar. */
 sealed interface PhotoMessage {
     data object SaveFailed : PhotoMessage
+
+    /** The file picked to relink the photo isn't a photo this phone can read. */
+    data object RelinkFailed : PhotoMessage
 }
 
 /**
@@ -144,6 +155,9 @@ sealed interface PhotoMessage {
  *
  * The focus effect needs to know where the athlete is. The editor looks for them once, when focus is first needed, and
  * keeps their mask for the preview and the export.
+ *
+ * The photo itself can go missing: moved or deleted, or no longer shared with the app. The editor says so, and the
+ * user can pick it again, or another photo, with [relink].
  */
 class PhotoEditorViewModel(
     private val projectId: String,
@@ -151,6 +165,12 @@ class PhotoEditorViewModel(
     private val factory: ProjectFactory,
     /** Decodes the photo at [uri] upright, at most `maxLongEdge` pixels on its long edge; null if it can't be read. */
     private val decode: suspend (uri: String, maxLongEdge: Int) -> DecodedPhoto?,
+    /** What a picked file is, for relinking the photo; null if it can't be read. */
+    private val probe: suspend (Uri) -> ProbedMedia? = { null },
+    /** Keeps access to a picked file after the app restarts. */
+    private val keepAccess: (Uri) -> Unit = {},
+    /** Whether the file at the URI can be opened: it may have been moved or deleted, or access to it revoked. */
+    private val canRead: suspend (uri: String) -> Boolean = { true },
     /** For the last save, which must finish after the editor has closed. */
     private val saveScope: CoroutineScope,
     /** A new overlay moved, if needed, so all of it is on the photo. */
@@ -204,8 +224,11 @@ class PhotoEditorViewModel(
     private val saveLock = Mutex()
     private var lastSaved: PhotoProject? = null
 
-    /** The photo as decoded for the preview: the whole photo, upright, as it was taken. */
+    /** The photo as decoded for the preview: the whole photo, upright, as it was taken. Null while it can't be read. */
     private var original: DecodedPhoto? = null
+
+    /** Checking that the photo can still be read, as the app comes back to the front. */
+    private var checkJob: Job? = null
 
     /** Where the athlete is across the whole upright photo, once found. */
     private var subjectMask: Bitmap? = null
@@ -239,22 +262,94 @@ class PhotoEditorViewModel(
         }
         if (project == null) {
             _uiState.value = PhotoEditorUiState(loading = false, missing = true)
-            _preview.value = PhotoPreviewState.Failed
+            _preview.value = PhotoPreviewState.Failed(missing = true)
             return
         }
         units = statsUnits()
         history = History.of(project)
         lastSaved = project
         publish()
-        val photo = decode(project.sourceUri, PREVIEW_LONG_EDGE)
+        showPhoto(project.sourceUri)
+    }
+
+    /** Reads the photo at [uri] for the preview, or says why it can't be shown. */
+    private suspend fun showPhoto(uri: String) {
+        val photo = decode(uri, PREVIEW_LONG_EDGE)
         if (photo == null) {
-            _preview.value = PhotoPreviewState.Failed
+            showFailed(missing = !canRead(uri))
             return
         }
+        show(photo)
+    }
+
+    private fun show(photo: DecodedPhoto) {
         original = photo
         _preview.value = PhotoPreviewState.Ready(photo)
         if (needsSubject()) findSubject()
         updateFocusInputs()
+    }
+
+    private fun showFailed(missing: Boolean) {
+        original = null
+        focusInputs.value = null
+        _preview.value = PhotoPreviewState.Failed(missing)
+    }
+
+    // ---- A missing photo ------------------------------------------------------------------------
+
+    /**
+     * Uses the photo at [uri] in place of the project's own, which can't be read: the same photo moved or copied, or
+     * another one. Every edit stays, all through the undo history, but on a photo of another shape the crop starts
+     * again (see [PhotoEdits.relink]). If the file isn't a photo this phone can read, a message says so.
+     */
+    fun relink(uri: Uri) {
+        if (history == null || _uiState.value.relinking) return
+        checkJob?.cancel()
+        _uiState.update { it.copy(relinking = true) }
+        viewModelScope.launch {
+            try {
+                val image = probe(uri)?.takeIf { it.kind == MediaKind.IMAGE }
+                val width = image?.info?.displayWidth ?: 0
+                val height = image?.info?.displayHeight ?: 0
+                val photo = if (image != null && width > 0 && height > 0) decode(image.uri, PREVIEW_LONG_EDGE) else null
+                if (image == null || photo == null) {
+                    messages.trySend(PhotoMessage.RelinkFailed)
+                    return@launch
+                }
+                keepAccess(uri)
+                // A gesture may have begun while the file was read.
+                finishContinuousEdit()
+                history = history?.map { reshape(PhotoEdits.relink(it, image.uri, width, height), it) }
+                // The athlete found before was in the photo that's gone.
+                forgetSubject()
+                show(photo)
+                onProjectChanged()
+            } finally {
+                _uiState.update { it.copy(relinking = false) }
+            }
+        }
+    }
+
+    /**
+     * Checks again that the photo can be read, as when the app comes back to the front: meanwhile, it may have been
+     * deleted, or come back.
+     */
+    fun checkPhoto() {
+        val project = present ?: return
+        if (checkJob?.isActive == true || _uiState.value.relinking) return
+        checkJob = viewModelScope.launch {
+            when (_preview.value) {
+                is PhotoPreviewState.Ready -> if (!canRead(project.sourceUri)) showFailed(missing = true)
+                is PhotoPreviewState.Failed -> showPhoto(project.sourceUri)
+                PhotoPreviewState.Loading -> Unit
+            }
+        }
+    }
+
+    private fun forgetSubject() {
+        subjectJob?.cancel()
+        subjectMask = null
+        setSubject(SubjectStatus.NOT_LOOKED)
     }
 
     // ---- Panels and selection -------------------------------------------------------------------
@@ -403,8 +498,10 @@ class PhotoEditorViewModel(
     }
 
     private suspend fun showFocus(inputs: FocusInputs?) {
-        val photo = original ?: return
+        val photo = inputs?.photo ?: original ?: return
         val focused = inputs?.let { withContext(workDispatcher) { focusedOrNull(it) } }
+        // Meanwhile, the photo may have gone missing, or been relinked.
+        if (photo !== original) return
         _preview.value = PhotoPreviewState.Ready(photo, focused)
     }
 
@@ -541,6 +638,8 @@ class PhotoEditorViewModel(
                 throw e
             } catch (e: PhotoExportException) {
                 Log.w(TAG, "Couldn't export project $projectId", e)
+                // The editor shows the photo it read before; if it's gone since, it says so.
+                if (e.failure == PhotoExportFailure.UNREADABLE && !canRead(project.sourceUri)) showFailed(missing = true)
                 PhotoExportStatus.Failed(e.failure)
             } catch (e: Exception) {
                 Log.w(TAG, "Couldn't export project $projectId", e)
