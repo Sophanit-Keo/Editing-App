@@ -17,7 +17,7 @@ the phone, with no accounts or servers.
 | Export | **Done.** 720p, 1080p or 4K, 30 or 60 fps, H.264 or HEVC, in the background with a progress notification. Saves to the gallery (`Movies/Editing App`), then share or open. |
 | Sports overlays | **Done.** Text in five sports fonts, tennis and points scoreboards scored at the playhead, stats cards, a race clock, badges and stickers. Drag, pinch and turn them on the preview, and set when they show on the timeline. Exports draw them with the same code as the preview. |
 | Looks, canvas and music | **Done.** Ten sports filters with a strength slider and six adjustments, shown live in the preview; 9:16, 4:5, 1:1 or 16:9 with fit or fill and a background color; a song from the phone with volume, start, repeat and fades, on its own timeline lane, and a separate level for the clips' own sound. |
-| Photo editor | **To do.** Next up. |
+| Photo editor | **Done.** Crop to a fixed shape or freely, turn and flip; the same filters and adjustments as video, plus vignette; Focus, which blurs the background or spotlights the athlete (found on the phone by ML Kit); four templates (race result, activity stats, match result, athlete spotlight); text, scores, stats and stickers; hold to compare; undo, redo and autosave. Exports a JPEG or PNG of up to 4096 px to the gallery (`Pictures/Editing App`), then share or open. |
 
 [docs/PLAN.md](docs/PLAN.md) has the full plan and the milestones.
 
@@ -49,7 +49,10 @@ the phone, with no accounts or servers.
   filters) and video (Media3 `RgbMatrix`) share the same matrix.
 - **Render plan:** everything preview and export need is worked out in plain Kotlin before playback or export starts:
   segments, sizes, music fades, frame rate and bitrate. The Android layer then only translates it to Media3.
-- **Photos:** crop with fixed or free ratios, rotate, flip, zoom, and work out the export size.
+- **Photos:** crop with fixed or free ratios, including dragging the crop box by its edges and corners; rotate,
+  flip and zoom; the transform from the decoded photo to the screen; decode plans that read only the part that's
+  kept; and the export size. Four templates are plain overlays laid out to fit any crop shape, and scoreboards on
+  photos show results typed in by hand.
 - **Project files:** versioned JSON with a migration hook. Saves are atomic, and fields the app doesn't know are
   ignored.
 
@@ -63,7 +66,7 @@ core/                       Plain-Kotlin editing logic (JVM library)
     sports/                 Tennis scoring, score timeline, race clock, stat formatting and parsing
     look/                   Color matrices for filters and adjustments
     render/                 Render plan, canvas sizes, export bitrates, overlay scenes and placement
-    photo/                  Photo crop, rotation and export geometry
+    photo/                  Photo geometry, crop dragging, overlays and templates
     store/                  Project files: JSON, migrations, atomic saves
   src/test/kotlin/...       JVM unit tests
 app/                        The Android app (Jetpack Compose)
@@ -72,6 +75,7 @@ app/                        The Android app (Jetpack Compose)
     media/                  Media3 preview and export: compositions, effects, audio, frame grabs
     export/                 Background exports: the worker, the gallery, notifications, encoder choices
     render/                 Drawing shared by preview, export and photos: overlays, fonts, icons
+    photo/                  Photos: decoding, drawing, focus on the athlete (ML Kit) and export
     feature/                Screens: home, video editor, photo editor, settings
     navigation/             Routes between screens
     ui/                     Theme and shared components

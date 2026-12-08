@@ -21,8 +21,8 @@ An Android app for editing videos and photos, built for sports.
 | M5 Export end-to-end | **Done; unit- and screenshot-tested.** The first debug APK went out for a try on a phone. |
 | M6 Sports overlays | **Done; unit- and screenshot-tested.** Needs a try on a phone, and the device tests (see below). |
 | M7 Look, canvas and music | **Done; unit- and screenshot-tested.** Needs a try on a phone: live looks redraw a paused frame by seeking to it, which only a device can confirm. |
-| M8 Photo editor | **Next.** |
-| M9 | To do. |
+| M8 Photo editor | **Done; unit- and screenshot-tested.** Needs a try on a phone: Focus depends on Google Play services downloading ML Kit's model, which only a device can show. |
+| M9 Polish and handoff | **Next.** |
 
 ### What exists
 The plain-Kotlin core is its own Gradle module, `:core`, not packages inside `:app` as first sketched below. The
@@ -136,12 +136,29 @@ Compose over the video, and only export puts them into the Media3 composition. A
 time (footage without a recording time, before it's set by hand) shows faded in the editor and is left out of videos.
 New text shows for a few seconds from the playhead; scoreboards, stats and race clocks cover the whole video.
 
+The photo editor, built in M8:
+
+| Part | What it does |
+|---|---|
+| `core.photo.PhotoGeometry`, `Affine`, `CropDrag` | The photo as shown: turned in quarter turns, then mirrored, then cropped, with crop boxes in the coordinates of the photo as shown. One affine transform takes the decoded bitmap onto the canvas, for the preview and the export alike. Decode plans read only the part of the original that's kept, with no more pixels than needed. Dragging the crop box moves it, or one of its edges or corners, keeps fixed shapes and keeps it on the photo. |
+| `core.photo.PhotoTemplates`, `PhotoOverlays`, `PhotoScene` | Race Result, Activity Stats, Tennis Match Result and Athlete Spotlight, as plain overlays laid out in the renderer's units (1% of the photo's short edge), so they fit a tall 9:16 crop and a wide 16:9 one alike; their words suit the photo's sport. Scoreboards on photos show results typed in by hand. |
+| `photo.PhotoDecoder` | Reads photos upright, as the camera's orientation tag says, downsampled to the size needed, and only the region asked for. |
+| `photo.PhotoRenderer`, `FocusPainter`, `PixelEffects` | Draws an edited photo as the preview shows it: geometry, then focus, look, vignette and overlays. The blur cuts the athlete out first and fills the gap from the background around it, so the athlete doesn't smear into a dark halo. |
+| `photo.SubjectMasker` | Finds the athlete with ML Kit's subject segmentation, on the phone, as a soft mask over the whole photo. The editor looks once, when focus is first needed, and tries again every 5 s for 2 minutes while Google Play services downloads the model. Without Play services, without anyone in the photo, or after a failure (with Try again), the Focus panel says why its effects are off. |
+| `photo.PhotoExporter` | Draws the photo again from the original at its export size, with the athlete's mask for focus, encodes a JPEG at the chosen quality or a PNG, and saves it to `Pictures/Editing App` with `GallerySaver`. Short of memory, it tries once more at 2048 px. |
+| `PhotoEditorViewModel`, `PhotoEditorScreen` | Undo and redo, autosave 0.8 s after the last change, and the tool bar: templates, crop (turn, flip, shapes), look, focus, text, score, stats and stickers. The overlay layer, overlay panels, look panel and placer are the video editor's. Hold the compare button to see the photo without its look, focus and overlays. |
+| `PhotoCanvas` | The preview: the whole photo decoded once at up to 2048 px, turned and cropped on the GPU, with its look as a color filter (the export's math). Focus works on a copy made in the background, one at a time, so slider drags stay smooth. |
+| `PhotoExportSheet` | JPEG with a quality from 60 to 100, or PNG; the output size; then Open and Share, or what went wrong. |
+
+Photo projects are saved and listed on the home screen like video projects, so a photo is a draft until it's
+exported. As for video, export settings belong to the project but aren't edits.
+
 **Waiting on a device:** the tests in `app/src/androidTest` (`TimestampProbeTest`, `ExportSmokeTest`,
-`FrameGrabberTest`, `MediaProbeDeviceTest`, `GallerySaverTest`) need an emulator or a phone. The CI job runs them, but GitHub hasn't
-started any job for this repository yet: it reports that the account is locked because of a billing issue. Until
-then, `TimelineOverlay.timelineUsFor` assumes, from reading the Media3 sources, that effects on the whole composition
-see timeline time at any clip speed, in both preview and export. The probe checks exactly that; if it fails, that
-function is the one place to change.
+`FrameGrabberTest`, `MediaProbeDeviceTest`, `GallerySaverTest`, which saves photos as well as videos) need an emulator
+or a phone. The CI job runs them, but GitHub hasn't started any job for this repository yet: it reports that the
+account is locked because of a billing issue. Until then, `TimelineOverlay.timelineUsFor` assumes, from reading the
+Media3 sources, that effects on the whole composition see timeline time at any clip speed, in both preview and export.
+The probe checks exactly that; if it fails, that function is the one place to change.
 
 ### Build notes
 - Gradle 9.9.3 through the wrapper, with its checksum pinned. Android Gradle Plugin 9.5.3, which compiles Kotlin
@@ -240,18 +257,19 @@ function is the one place to change.
 core/   (Gradle module, plain Kotlin; done)
   model/  timeline/  sports/  look/  render/  photo/  store/
 
-app/src/main/java/io/github/sophanitkeo/editingapp/   (Android; M1 done, the rest to do)
+app/src/main/java/io/github/sophanitkeo/editingapp/   (Android)
   EditingApp.kt · AppContainer.kt · MainActivity.kt · navigation/AppNavigation.kt
   data/      ProjectRepository (wraps core's ProjectStore; filesDir/projects/<id>/project.json + cover.jpg),
              SettingsRepository, MediaProbe (duration, size, rotation, fps, audio, HDR, recording time),
              MediaAccess, ProjectFactory, ProjectNames
-  render/    OverlayRenderer (Android Canvas), FontRegistry, IconRenderer
-  media/     CompositionFactory, PreviewController (CompositionPlayer), ThumbnailLoader, FrameGrabber,
-             effects/ (TimelineOverlay, LiveLookMatrix)
-  export/    ExportWorker, ExportRepository, MediaStoreSaver
-  photo/     PhotoDecoder (downsampling + EXIF rotation), PhotoRenderer, SubjectMasker, Blur
-  ui/        theme and shared components (tool bar, sliders, bottom sheets, color picker)
-  feature/   home · videoeditor (screen, ViewModel, timeline/, panels/) · photoeditor · export · settings
+  render/    OverlayRenderer (Android Canvas) and its layouts, OverlayFonts, OverlayIcons, OverlayStrings
+  media/     CompositionFactory, PreviewController (CompositionPlayer), ProjectPreview, FrameGrabber,
+             VideoExporter, audio/, effects/ (TimelineOverlay, LiveLooks, FrameDecor)
+  export/    ExportWorker, ExportQueue, GallerySaver, ExportNotifications, ExportChoices, MediaIntents
+  photo/     PhotoDecoder (downsampling + EXIF rotation), PhotoRenderer, FocusPainter, PixelEffects,
+             SubjectMasker (ML Kit), PhotoExporter
+  ui/        theme and sport icons
+  feature/   home · videoeditor (screen, ViewModel, timeline/, panels/, overlay/) · photoeditor · settings
 ```
 
 Design rules:
@@ -315,8 +333,8 @@ After each milestone, `assembleDebug`, the unit tests and lint must pass before 
   - Export support for all of them.
 - **M7 Look, canvas and music:** done (see Status). Filter presets and live adjustments, vignette, canvas ratio and
   fit or fill, the music track and clip volume.
-- **M8 Photo editor:** decoder, crop, rotate and flip, look, text and badges, the four templates, Focus (ML Kit),
-  export and drafts.
+- **M8 Photo editor:** done (see Status). Decoder, crop, rotate and flip, look, text and badges, the four templates,
+  Focus (ML Kit), export and drafts.
 - **M9 Polish:**
   - Error and empty states: missing media, no Google Play services, low storage, unsupported codecs.
   - A licenses screen, and a README with screenshots.
