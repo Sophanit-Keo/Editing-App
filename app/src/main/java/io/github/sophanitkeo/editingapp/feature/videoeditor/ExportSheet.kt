@@ -104,21 +104,21 @@ private fun ColumnScope.Settings(project: VideoProject, state: ExportUiState, fa
         modifier = Modifier.padding(top = 4.dp),
     )
 
-    Choice(
+    SegmentedChoice(
         title = stringResource(R.string.export_resolution),
         options = state.choices.resolutions,
         selected = settings.resolution,
         label = { stringResource(it.label) },
         onSelect = { change(settings.copy(resolution = it)) },
     )
-    Choice(
+    SegmentedChoice(
         title = stringResource(R.string.export_frame_rate),
         options = FrameRateCap.entries,
         selected = settings.frameRate,
         label = { stringResource(R.string.export_fps, it.fps) },
         onSelect = { change(settings.copy(frameRate = it)) },
     )
-    Choice(
+    SegmentedChoice(
         title = stringResource(R.string.export_quality),
         options = Quality.entries,
         selected = settings.quality,
@@ -126,7 +126,7 @@ private fun ColumnScope.Settings(project: VideoProject, state: ExportUiState, fa
         onSelect = { change(settings.copy(quality = it)) },
     )
     if (state.choices.codecs.size > 1) {
-        Choice(
+        SegmentedChoice(
             title = stringResource(R.string.export_format),
             options = state.choices.codecs,
             selected = settings.codec,
@@ -173,8 +173,9 @@ private fun ColumnScope.Settings(project: VideoProject, state: ExportUiState, fa
     }
 }
 
+/** A setting with a few options, side by side, under its [title]. */
 @Composable
-private fun <T> Choice(
+internal fun <T> SegmentedChoice(
     title: String,
     options: List<T>,
     selected: T,
@@ -366,7 +367,7 @@ fun ExportButton(status: ExportStatus, onClick: () -> Unit, enabled: Boolean = t
     }
 }
 
-private val CompactButtonPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+internal val CompactButtonPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
 
 /** A quiet button for secondary actions: the theme's tonal color is the orange accent, which competes with the green. */
 @Composable

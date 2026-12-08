@@ -77,7 +77,8 @@ import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.sports.DurationFormat
 import io.github.sophanitkeo.editingapp.export.ExportStatus
 import io.github.sophanitkeo.editingapp.export.SavedVideo
-import io.github.sophanitkeo.editingapp.export.VideoIntents
+import io.github.sophanitkeo.editingapp.export.MediaIntents
+import io.github.sophanitkeo.editingapp.export.VIDEO_MIME_TYPE
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayContext
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayLayer
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayPanel
@@ -353,13 +354,13 @@ private fun Context.has(permission: String): Boolean =
 
 private fun Context.share(video: SavedVideo) {
     val uri = video.uri?.toUri() ?: return
-    startActivity(VideoIntents.share(uri, getString(R.string.action_share)))
+    startActivity(MediaIntents.share(uri, VIDEO_MIME_TYPE, getString(R.string.action_share)))
 }
 
 private fun Context.open(video: SavedVideo) {
     val uri = video.uri?.toUri() ?: return
     try {
-        startActivity(VideoIntents.view(uri))
+        startActivity(MediaIntents.view(uri, VIDEO_MIME_TYPE))
     } catch (e: ActivityNotFoundException) {
         Toast.makeText(this, R.string.export_open_failed, Toast.LENGTH_SHORT).show()
     }

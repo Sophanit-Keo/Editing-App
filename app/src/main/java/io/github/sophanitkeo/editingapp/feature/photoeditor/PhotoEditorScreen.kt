@@ -1,6 +1,14 @@
 package io.github.sophanitkeo.editingapp.feature.photoeditor
 
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -16,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Compare
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -23,11 +32,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,6 +63,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -64,6 +76,9 @@ import io.github.sophanitkeo.editingapp.core.model.PhotoProject
 import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.photo.PhotoGeometry
 import io.github.sophanitkeo.editingapp.core.photo.PhotoScene
+import io.github.sophanitkeo.editingapp.export.MediaIntents
+import io.github.sophanitkeo.editingapp.export.SavedPhoto
+import io.github.sophanitkeo.editingapp.feature.videoeditor.CompactButtonPadding
 import io.github.sophanitkeo.editingapp.feature.videoeditor.MissingProject
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayContext
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayLayer
@@ -98,11 +113,13 @@ fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
             statsUnits = { container.settingsRepository.settings.first().units },
             templateWords = { sport -> TemplateText.words(appContext.resources, sport) },
             masker = container.subjectMasker,
+            exportPhoto = container.photoExporter::export,
         )
     }
     val overlayRenderer = remember(container) { container.overlayRenderer() }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val preview by viewModel.preview.collectAsStateWithLifecycle()
+    val exportState by viewModel.exportState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val resources = LocalResources.current
     var addingText by rememberSaveable { mutableStateOf(false) }
@@ -116,9 +133,47 @@ fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
             snackbarHostState.showSnackbar(text)
         }
     }
+    // Before Android 10, saving to the gallery needs storage access.
+    val askForStorage = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) viewModel.startExport() else viewModel.onStoragePermissionDenied()
+    }
+    val startExport = {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !context.canWriteStorage()) {
+            askForStorage.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            viewModel.startExport()
+        }
+    }
+
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.saveNow() }
     BackHandler(enabled = state.panel != null || state.selectedOverlayId != null) {
         if (state.panel != null) viewModel.closePanel() else viewModel.selectOverlay(null)
+    }
+
+    val exportedProject = state.project
+    if (exportState.sheetOpen && exportedProject != null) {
+        // While the photo is being saved, the sheet stays open to show how it went.
+        val saving by rememberUpdatedState(exportState.status == PhotoExportStatus.Saving)
+        ModalBottomSheet(
+            onDismissRequest = { if (!saving) viewModel.closeExport() },
+            sheetState = rememberBottomSheetState(
+                SheetValue.Hidden,
+                setOf(SheetValue.Hidden, SheetValue.Expanded),
+                confirmValueChange = { it != SheetValue.Hidden || !saving },
+            ),
+        ) {
+            PhotoExportSheetContent(
+                project = exportedProject,
+                status = exportState.status,
+                actions = PhotoExportActions(
+                    onSettingsChange = viewModel::setExportSettings,
+                    onExport = startExport,
+                    onShare = { photo -> context.share(photo) },
+                    onOpen = { photo -> context.open(photo) },
+                    onClose = viewModel::closeExport,
+                ),
+            )
+        }
     }
 
     if (addingText) {
@@ -157,6 +212,7 @@ fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
         overlayRenderer = overlayRenderer,
         actions = PhotoEditorActions(
             onBack = onBack,
+            onExport = viewModel::openExport,
             onUndo = viewModel::undo,
             onRedo = viewModel::redo,
             tools = PhotoTools(
@@ -208,6 +264,7 @@ fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
 /** Everything the photo editor screen can ask for. Defaults do nothing, for previews and tests. */
 class PhotoEditorActions(
     val onBack: () -> Unit = {},
+    val onExport: () -> Unit = {},
     val onUndo: () -> Unit = {},
     val onRedo: () -> Unit = {},
     val tools: PhotoTools = PhotoTools(),
@@ -254,6 +311,17 @@ fun PhotoEditorContent(
                     }
                     IconButton(onClick = actions.onRedo, enabled = state.canRedo) {
                         Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = stringResource(R.string.action_redo))
+                    }
+                    if (state.project != null) {
+                        Button(
+                            onClick = actions.onExport,
+                            // A photo that can't be read can't be exported either.
+                            enabled = preview is PhotoPreviewState.Ready,
+                            contentPadding = CompactButtonPadding,
+                            modifier = Modifier.padding(start = 4.dp, end = 12.dp),
+                        ) {
+                            Text(stringResource(R.string.action_export))
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
@@ -425,5 +493,22 @@ private fun BottomTools(
             overlay != null -> OverlayPanel(overlay, OverlayContext.Photo(project.sport), actions.overlayPanel)
             else -> PhotoToolbar(actions.tools)
         }
+    }
+}
+
+private fun Context.canWriteStorage(): Boolean =
+    ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+
+private fun Context.share(photo: SavedPhoto) {
+    val uri = photo.uri?.toUri() ?: return
+    startActivity(MediaIntents.share(uri, photo.mimeType, getString(R.string.action_share)))
+}
+
+private fun Context.open(photo: SavedPhoto) {
+    val uri = photo.uri?.toUri() ?: return
+    try {
+        startActivity(MediaIntents.view(uri, photo.mimeType))
+    } catch (e: ActivityNotFoundException) {
+        Toast.makeText(this, R.string.photo_open_failed, Toast.LENGTH_SHORT).show()
     }
 }

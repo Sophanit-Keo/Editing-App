@@ -4,6 +4,7 @@ import io.github.sophanitkeo.editingapp.core.model.CropAspect
 import io.github.sophanitkeo.editingapp.core.model.CropSpec
 import io.github.sophanitkeo.editingapp.core.model.FocusMode
 import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
+import io.github.sophanitkeo.editingapp.core.model.PhotoExportSettings
 import io.github.sophanitkeo.editingapp.core.model.PhotoProject
 import io.github.sophanitkeo.editingapp.core.model.Size
 import kotlin.math.max
@@ -217,6 +218,9 @@ object PhotoGeometry {
 /** Edits to a [PhotoProject], as pure functions. */
 object PhotoEdits {
 
+    /** The largest exported photo's long edge, in pixels: sharp on any screen, and still quick to save and share. */
+    const val MAX_EXPORT_LONG_EDGE: Int = 4096
+
     /**
      * Turns the photo as shown a quarter turn clockwise. A mirrored photo is turned before it's mirrored (see
      * [PhotoGeometry.toShown]), and mirroring reverses turns, so its stored turns go the other way.
@@ -262,6 +266,14 @@ object PhotoEdits {
         val clamped = if (strength.isNaN()) project.focus.strength else strength.coerceIn(0f, 1f)
         return project.copy(focus = project.focus.copy(strength = clamped))
     }
+
+    /** Exports with [settings], made valid: a JPEG quality from 1 to 100 and a long edge up to the largest allowed. */
+    fun setExportSettings(project: PhotoProject, settings: PhotoExportSettings): PhotoProject = project.copy(
+        export = settings.copy(
+            jpegQuality = settings.jpegQuality.coerceIn(1, 100),
+            maxLongEdgePx = settings.maxLongEdgePx.coerceIn(1, MAX_EXPORT_LONG_EDGE),
+        ),
+    )
 
     /** Zooms the crop around its center by [factor] (above 1 zooms in), keeping it inside the image. */
     fun zoomCrop(project: PhotoProject, factor: Float): PhotoProject {

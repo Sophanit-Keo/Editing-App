@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.os.storage.StorageManager
 import androidx.annotation.OptIn
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.core.net.toUri
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.ExportException
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
@@ -30,6 +31,9 @@ import io.github.sophanitkeo.editingapp.media.VideoExporter
 import io.github.sophanitkeo.editingapp.media.effects.OverlayTimelineLayer
 import io.github.sophanitkeo.editingapp.media.effects.TimelineLayer
 import io.github.sophanitkeo.editingapp.photo.MlKitSubjectMasker
+import io.github.sophanitkeo.editingapp.photo.PhotoDecoder
+import io.github.sophanitkeo.editingapp.photo.PhotoExporter
+import io.github.sophanitkeo.editingapp.photo.PhotoRenderer
 import io.github.sophanitkeo.editingapp.photo.SubjectMasker
 import io.github.sophanitkeo.editingapp.render.OverlayFonts
 import io.github.sophanitkeo.editingapp.render.OverlayRenderer
@@ -75,6 +79,18 @@ class AppContainer(context: Context) {
 
     /** Finds the athlete in photos, for the photo editor's focus tool. */
     val subjectMasker: SubjectMasker by lazy { MlKitSubjectMasker(appContext) }
+
+    /** Saves edited photos in the gallery. Each export draws with a renderer of its own. */
+    val photoExporter: PhotoExporter by lazy {
+        val decoder = PhotoDecoder(appContext)
+        PhotoExporter(
+            decode = { uri, maxLongEdge, region -> decoder.decode(uri.toUri(), maxLongEdge, region) },
+            render = { project, photo, width, height, mask ->
+                PhotoRenderer(overlayRenderer()).render(project, photo, width, height, mask)
+            },
+            save = gallerySaver::savePhoto,
+        )
+    }
 
     /** Exports run in WorkManager, which starts on first use. */
     val exportQueue: ExportQueue by lazy { WorkExportQueue(appContext) }

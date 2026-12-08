@@ -59,8 +59,9 @@ class ExportNotifications(private val context: Context) {
         if (uri == null) {
             builder.setContentIntent(openApp())
         } else {
-            builder.setContentIntent(activity(id, VideoIntents.view(uri)))
-            builder.addAction(0, context.getString(R.string.action_share), activity(id + 1, VideoIntents.share(uri, null)))
+            val share = MediaIntents.share(uri, VIDEO_MIME_TYPE, null)
+            builder.setContentIntent(activity(id, MediaIntents.view(uri, VIDEO_MIME_TYPE)))
+            builder.addAction(0, context.getString(R.string.action_share), activity(id + 1, share))
         }
         post(id, builder.build())
     }

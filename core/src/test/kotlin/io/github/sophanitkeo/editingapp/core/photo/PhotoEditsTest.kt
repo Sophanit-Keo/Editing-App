@@ -7,6 +7,7 @@ import io.github.sophanitkeo.editingapp.core.model.FocusEffect
 import io.github.sophanitkeo.editingapp.core.model.FocusMode
 import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
 import io.github.sophanitkeo.editingapp.core.model.PhotoExportSettings
+import io.github.sophanitkeo.editingapp.core.model.PhotoFormat
 import io.github.sophanitkeo.editingapp.core.model.PhotoProject
 import io.github.sophanitkeo.editingapp.core.model.Size
 import io.github.sophanitkeo.editingapp.core.photo
@@ -200,6 +201,15 @@ class PhotoEditsTest {
         assertEquals(1f, PhotoEdits.setFocusStrength(blurred, 1.5f).focus.strength)
         assertEquals(0f, PhotoEdits.setFocusStrength(blurred, -0.2f).focus.strength)
         assertEquals(blurred, PhotoEdits.setFocusStrength(blurred, Float.NaN))
+    }
+
+    @Test
+    fun `export settings are kept valid`() {
+        val png = PhotoEdits.setExportSettings(photo(), PhotoExportSettings(PhotoFormat.PNG, jpegQuality = 80, maxLongEdgePx = 2048))
+        assertEquals(PhotoExportSettings(PhotoFormat.PNG, 80, 2048), png.export)
+        val wild = PhotoEdits.setExportSettings(photo(), PhotoExportSettings(jpegQuality = 140, maxLongEdgePx = 10_000))
+        assertEquals(PhotoExportSettings(jpegQuality = 100, maxLongEdgePx = PhotoEdits.MAX_EXPORT_LONG_EDGE), wild.export)
+        assertEquals(1, PhotoEdits.setExportSettings(photo(), PhotoExportSettings(jpegQuality = 0, maxLongEdgePx = 0)).export.jpegQuality)
     }
 
     @Test

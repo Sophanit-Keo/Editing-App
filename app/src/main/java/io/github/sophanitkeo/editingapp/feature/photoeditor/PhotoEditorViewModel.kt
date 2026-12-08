@@ -11,6 +11,7 @@ import io.github.sophanitkeo.editingapp.core.model.FocusMode
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
+import io.github.sophanitkeo.editingapp.core.model.PhotoExportSettings
 import io.github.sophanitkeo.editingapp.core.model.PhotoProject
 import io.github.sophanitkeo.editingapp.core.model.Sport
 import io.github.sophanitkeo.editingapp.core.model.SportIcon
@@ -25,8 +26,11 @@ import io.github.sophanitkeo.editingapp.core.photo.TemplateWords
 import io.github.sophanitkeo.editingapp.core.timeline.History
 import io.github.sophanitkeo.editingapp.data.ProjectFactory
 import io.github.sophanitkeo.editingapp.data.ProjectRepository
+import io.github.sophanitkeo.editingapp.export.SavedPhoto
 import io.github.sophanitkeo.editingapp.photo.DecodedPhoto
 import io.github.sophanitkeo.editingapp.photo.FocusPainter
+import io.github.sophanitkeo.editingapp.photo.PhotoExportException
+import io.github.sophanitkeo.editingapp.photo.PhotoExportFailure
 import io.github.sophanitkeo.editingapp.photo.SubjectMask
 import io.github.sophanitkeo.editingapp.photo.SubjectMasker
 import kotlinx.coroutines.CancellationException
@@ -106,6 +110,22 @@ sealed interface PhotoPreviewState {
     data object Failed : PhotoPreviewState
 }
 
+/** Where exporting the photo is. */
+sealed interface PhotoExportStatus {
+    data object Idle : PhotoExportStatus
+
+    data object Saving : PhotoExportStatus
+
+    data class Done(val photo: SavedPhoto) : PhotoExportStatus
+
+    data class Failed(val failure: PhotoExportFailure) : PhotoExportStatus
+}
+
+data class PhotoExportUiState(
+    val sheetOpen: Boolean = false,
+    val status: PhotoExportStatus = PhotoExportStatus.Idle,
+)
+
 /** Short messages for the snackbar. */
 sealed interface PhotoMessage {
     data object SaveFailed : PhotoMessage
@@ -143,6 +163,13 @@ class PhotoEditorViewModel(
     private val masker: SubjectMasker = SubjectMasker { SubjectMask.Unsupported },
     /** Where the focus effect is drawn: heavy work, kept off the main thread. */
     private val workDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    /**
+     * Saves the project in the gallery at full quality, its focus effect drawn with the athlete's mask if found. Throws
+     * a [PhotoExportException] when that fails.
+     */
+    private val exportPhoto: suspend (PhotoProject, Bitmap?) -> SavedPhoto = { _, _ ->
+        throw PhotoExportException(PhotoExportFailure.UNKNOWN)
+    },
     private val now: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
@@ -189,6 +216,12 @@ class PhotoEditorViewModel(
 
     /** The athlete's mask: the export draws the focus effect with it. Null until the athlete has been found. */
     val mask: Bitmap? get() = subjectMask
+
+    private val _exportState = MutableStateFlow(PhotoExportUiState())
+
+    /** The export sheet, and how exporting is going. */
+    val exportState: StateFlow<PhotoExportUiState> = _exportState.asStateFlow()
+    private var exportJob: Job? = null
 
     init {
         viewModelScope.launch { load() }
@@ -378,7 +411,7 @@ class PhotoEditorViewModel(
     private fun focusedOrNull(inputs: FocusInputs): DecodedPhoto? = try {
         FocusPainter.focused(inputs.photo, inputs.mask, inputs.focus)
     } catch (e: OutOfMemoryError) {
-        // The preview goes on without the effect; the export draws it again, in parts if it has to.
+        // The preview goes on without the effect; the export draws it again on its own.
         Log.w(TAG, "No memory for the focus effect", e)
         null
     }
@@ -462,6 +495,66 @@ class PhotoEditorViewModel(
     /** The template tried last of those still on [project] as they were laid out. */
     private fun activeTemplate(project: PhotoProject): AppliedTemplate? =
         tried.lastOrNull { it.untouchedIds(project).isNotEmpty() }
+
+    // ---- Export ---------------------------------------------------------------------------------
+
+    /** Opens the export sheet, ready to export again unless a photo is being saved. */
+    fun openExport() {
+        finishContinuousEdit()
+        _exportState.update { state ->
+            val status = if (state.status == PhotoExportStatus.Saving) state.status else PhotoExportStatus.Idle
+            state.copy(sheetOpen = true, status = status)
+        }
+    }
+
+    fun closeExport() {
+        _exportState.update { it.copy(sheetOpen = false) }
+    }
+
+    /** The format and quality to export with. Not an edit: undo and redo leave them as they are. */
+    fun setExportSettings(settings: PhotoExportSettings) {
+        val current = history ?: return
+        if (PhotoEdits.setExportSettings(current.present, settings) == current.present) return
+        finishContinuousEdit()
+        history = current.map { PhotoEdits.setExportSettings(it, settings) }
+        publish()
+        scheduleSave()
+    }
+
+    /**
+     * Draws the photo at full quality from the original and saves it in the gallery. A focus effect needs the
+     * athlete: if they're still being looked for, the export waits rather than leave the effect out.
+     */
+    fun startExport() {
+        if (exportJob?.isActive == true || present == null) return
+        finishContinuousEdit()
+        _exportState.update { it.copy(status = PhotoExportStatus.Saving) }
+        exportJob = viewModelScope.launch {
+            if (present?.focus?.mode.let { it != null && it != FocusMode.NONE }) {
+                findSubject()
+                subjectJob?.join()
+            }
+            val project = present ?: return@launch
+            val status = try {
+                PhotoExportStatus.Done(exportPhoto(project, subjectMask))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: PhotoExportException) {
+                Log.w(TAG, "Couldn't export project $projectId", e)
+                PhotoExportStatus.Failed(e.failure)
+            } catch (e: Exception) {
+                Log.w(TAG, "Couldn't export project $projectId", e)
+                PhotoExportStatus.Failed(PhotoExportFailure.UNKNOWN)
+            }
+            _exportState.update { it.copy(status = status) }
+        }
+    }
+
+    /** Before Android 10, saving to the gallery needs storage access, and it was refused. */
+    fun onStoragePermissionDenied() {
+        if (exportJob?.isActive == true) return
+        _exportState.update { it.copy(status = PhotoExportStatus.Failed(PhotoExportFailure.STORAGE_PERMISSION)) }
+    }
 
     // ---- Undo and redo --------------------------------------------------------------------------
 

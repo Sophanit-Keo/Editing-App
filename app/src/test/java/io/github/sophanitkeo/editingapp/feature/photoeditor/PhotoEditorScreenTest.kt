@@ -206,9 +206,19 @@ class PhotoEditorScreenTest {
     }
 
     @Test
-    fun `a photo that can't be read says so`() {
+    fun `Export in the top bar opens the export sheet`() {
+        show(ready(), actions = PhotoEditorActions(onExport = { calls += "export" }))
+
+        compose.onNodeWithText("Export").performClick()
+
+        assertEquals(listOf("export"), calls)
+    }
+
+    @Test
+    fun `a photo that can't be read says so, and can't be exported`() {
         show(ready(), preview = PhotoPreviewState.Failed)
         compose.onNodeWithText("This photo can't be opened", substring = true).assertExists()
+        compose.onNodeWithText("Export").assertIsNotEnabled()
     }
 
     @Test

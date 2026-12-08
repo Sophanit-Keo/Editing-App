@@ -5,7 +5,9 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** File names for exported videos: the project's name and when it was exported, e.g. `Club final 2026-12-07 14.32.05.mp4`. */
+/**
+ * File names for exports: the project's name and when it was exported, e.g. `Club final 2026-12-07 14.32.05.mp4`.
+ */
 object ExportNames {
     /** Longest part of a file name taken from the project's name, so the whole name stays well within limits. */
     const val MAX_PROJECT_NAME_CHARS: Int = 60
@@ -16,7 +18,14 @@ object ExportNames {
     private val unsafe = Regex("""[\\/:*?"<>|\p{Cntrl}]""")
     private val spaces = Regex("""\s+""")
 
-    fun video(projectName: String, exportedAtEpochMs: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+    fun video(projectName: String, exportedAtEpochMs: Long, zone: ZoneId = ZoneId.systemDefault()): String =
+        name(projectName, "Video", exportedAtEpochMs, zone, "mp4")
+
+    /** A photo's name, ending in [extension] (`jpg` or `png`). */
+    fun photo(projectName: String, exportedAtEpochMs: Long, extension: String, zone: ZoneId = ZoneId.systemDefault()): String =
+        name(projectName, "Photo", exportedAtEpochMs, zone, extension)
+
+    private fun name(projectName: String, fallback: String, exportedAtEpochMs: Long, zone: ZoneId, extension: String): String {
         val base = projectName
             .replace(unsafe, " ")
             .replace(spaces, " ")
@@ -25,8 +34,8 @@ object ExportNames {
             .trimStart('.')
             .take(MAX_PROJECT_NAME_CHARS)
             .trim()
-            .ifEmpty { "Video" }
-        return "$base ${stamp.format(Instant.ofEpochMilli(exportedAtEpochMs).atZone(zone))}.mp4"
+            .ifEmpty { fallback }
+        return "$base ${stamp.format(Instant.ofEpochMilli(exportedAtEpochMs).atZone(zone))}.$extension"
     }
 
     /** `name.mp4`, then `name (2).mp4`, `name (3).mp4`… : the first of these that [taken] says is free. */

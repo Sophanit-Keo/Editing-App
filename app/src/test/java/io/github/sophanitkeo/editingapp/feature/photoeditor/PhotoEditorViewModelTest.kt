@@ -15,6 +15,8 @@ import io.github.sophanitkeo.editingapp.core.model.FocusMode
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
+import io.github.sophanitkeo.editingapp.core.model.PhotoExportSettings
+import io.github.sophanitkeo.editingapp.core.model.PhotoFormat
 import io.github.sophanitkeo.editingapp.core.model.PhotoProject
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardKind
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
@@ -31,9 +33,13 @@ import io.github.sophanitkeo.editingapp.core.photo.TemplateWords
 import io.github.sophanitkeo.editingapp.core.store.ProjectStore
 import io.github.sophanitkeo.editingapp.data.ProjectFactory
 import io.github.sophanitkeo.editingapp.data.ProjectRepository
+import io.github.sophanitkeo.editingapp.export.SavedPhoto
 import io.github.sophanitkeo.editingapp.photo.DecodedPhoto
+import io.github.sophanitkeo.editingapp.photo.PhotoExportException
+import io.github.sophanitkeo.editingapp.photo.PhotoExportFailure
 import io.github.sophanitkeo.editingapp.photo.SubjectMask
 import io.github.sophanitkeo.editingapp.photo.SubjectMasker
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -111,6 +117,10 @@ class PhotoEditorViewModelTest {
         readable: Boolean = true,
         units: UnitSystem = UnitSystem.METRIC,
         masker: SubjectMasker = SubjectMasker { SubjectMask.Unsupported },
+        exportPhoto: suspend (PhotoProject, Bitmap?) -> SavedPhoto = { project, mask ->
+            exported += project to mask
+            savedPhoto
+        },
     ): PhotoEditorViewModel {
         if (saved != null) projects.save(saved)
         val factory = viewModelFactory {
@@ -132,6 +142,7 @@ class PhotoEditorViewModelTest {
                     templateWords = { words },
                     masker = masker,
                     workDispatcher = dispatcher,
+                    exportPhoto = exportPhoto,
                     now = { 5_000L },
                 )
             }
@@ -149,6 +160,12 @@ class PhotoEditorViewModelTest {
 
     /** Where the fake segmenter finds the athlete. */
     private val athlete = Bitmap.createBitmap(8, 6, Bitmap.Config.ALPHA_8).apply { eraseColor(0xFF000000.toInt()) }
+
+    /** What was exported, with the athlete's mask it was given. */
+    private val exported = mutableListOf<Pair<PhotoProject, Bitmap?>>()
+    private val savedPhoto = SavedPhoto("content://media/external/images/media/7", "Finish line.jpg", "image/jpeg")
+
+    private val PhotoEditorViewModel.exportStatus: PhotoExportStatus get() = exportState.value.status
 
     /** The photos the fake segmenter was given. */
     private val looked = mutableListOf<Bitmap>()
@@ -571,5 +588,102 @@ class PhotoEditorViewModelTest {
         vm.openPanel(PhotoPanel.FOCUS)
         advanceUntilIdle()
         assertEquals(SubjectStatus.UNSUPPORTED, vm.subject)
+    }
+
+    // ---- Export ---------------------------------------------------------------------------------
+
+    @Test
+    fun `exporting saves the photo as edited, with the athlete's mask`() = runTest(dispatcher) {
+        val vm = editor(masker = segmenter(SubjectMask.Found(athlete)))
+        vm.openPanel(PhotoPanel.FOCUS)
+        advanceUntilIdle()
+        vm.setFocusMode(FocusMode.BLUR_BACKGROUND)
+        vm.closePanel()
+        vm.rotate()
+
+        vm.openExport()
+        assertEquals(PhotoExportUiState(sheetOpen = true), vm.exportState.value)
+        vm.startExport()
+        assertEquals(PhotoExportStatus.Saving, vm.exportStatus)
+        advanceUntilIdle()
+        assertEquals(PhotoExportStatus.Done(savedPhoto), vm.exportStatus)
+        assertEquals(listOf(vm.project to athlete), exported)
+
+        // Opened again, the sheet is ready for another export.
+        vm.closeExport()
+        vm.openExport()
+        assertEquals(PhotoExportUiState(sheetOpen = true), vm.exportState.value)
+    }
+
+    @Test
+    fun `an export waits for the athlete when the photo focuses on them`() = runTest(dispatcher) {
+        val found = CompletableDeferred<Unit>()
+        val vm = editor(
+            saved = photo.copy(focus = FocusEffect(FocusMode.SPOTLIGHT)),
+            masker = SubjectMasker {
+                found.await()
+                SubjectMask.Found(athlete)
+            },
+        )
+        assertEquals(SubjectStatus.LOOKING, vm.subject)
+
+        vm.openExport()
+        vm.startExport()
+        advanceUntilIdle()
+        assertEquals(PhotoExportStatus.Saving, vm.exportStatus)
+        assertTrue(exported.isEmpty())
+
+        found.complete(Unit)
+        advanceUntilIdle()
+        assertSame(athlete, exported.single().second)
+        assertEquals(PhotoExportStatus.Done(savedPhoto), vm.exportStatus)
+    }
+
+    @Test
+    fun `a failed export says why, and can be tried again`() = runTest(dispatcher) {
+        val failures = ArrayDeque<Exception>(listOf(PhotoExportException(PhotoExportFailure.NOT_SAVED), IllegalStateException("Broken")))
+        val vm = editor(
+            exportPhoto = { project, mask ->
+                failures.removeFirstOrNull()?.let { throw it }
+                exported += project to mask
+                savedPhoto
+            },
+        )
+        vm.openExport()
+        vm.startExport()
+        advanceUntilIdle()
+        assertEquals(PhotoExportStatus.Failed(PhotoExportFailure.NOT_SAVED), vm.exportStatus)
+        vm.startExport()
+        advanceUntilIdle()
+        assertEquals(PhotoExportStatus.Failed(PhotoExportFailure.UNKNOWN), vm.exportStatus)
+        vm.startExport()
+        advanceUntilIdle()
+        assertEquals(PhotoExportStatus.Done(savedPhoto), vm.exportStatus)
+        // The athlete wasn't needed: without focus, nobody looked for them.
+        assertNull(exported.single().second)
+    }
+
+    @Test
+    fun `refused storage access is a failure the sheet shows`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.openExport()
+        vm.onStoragePermissionDenied()
+        assertEquals(PhotoExportStatus.Failed(PhotoExportFailure.STORAGE_PERMISSION), vm.exportStatus)
+    }
+
+    @Test
+    fun `export settings are kept, but aren't an edit to undo`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.rotate()
+        val png = PhotoExportSettings(format = PhotoFormat.PNG, jpegQuality = 80)
+        vm.setExportSettings(png)
+        assertEquals(png, vm.project.export)
+
+        vm.undo()
+        assertEquals(0, vm.project.rotationQuarterTurns)
+        assertEquals(png, vm.project.export)
+        assertFalse(vm.uiState.value.canUndo)
+        advanceUntilIdle()
+        assertEquals(png, (projects.load("p1") as PhotoProject).export)
     }
 }

@@ -36,6 +36,12 @@ class ExportNamesTest {
     }
 
     @Test
+    fun `photos are named the same way, with their own extension`() {
+        assertEquals("Finish line 2026-12-07 14.32.05.jpg", ExportNames.photo("Finish line", at, "jpg", ZoneOffset.UTC))
+        assertEquals("Photo 2026-12-07 14.32.05.png", ExportNames.photo(" : ", at, "png", ZoneOffset.UTC))
+    }
+
+    @Test
     fun `taken names get a number`() {
         val taken = setOf("a.mp4", "a (2).mp4")
         assertEquals("b.mp4", ExportNames.firstFree("b.mp4", taken::contains))
