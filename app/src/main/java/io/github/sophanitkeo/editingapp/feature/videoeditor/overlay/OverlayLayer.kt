@@ -28,6 +28,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
+import io.github.sophanitkeo.editingapp.core.activity.ActivityTrack
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
@@ -56,8 +57,10 @@ fun OverlayLayer(
     onTransform: (overlayId: String, transform: Transform) -> Unit,
     onTransformEnd: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The linked watch activity's data, for its live stats and route. */
+    track: ActivityTrack? = null,
 ) {
-    val timeline = remember(project) { OverlayTimeline(project) }
+    val timeline = remember(project, track) { OverlayTimeline(project, track) }
     OverlayLayer(
         scene = { timeline.sceneAt(shownTimeUs(playheadUs(), project.durationUs)) },
         selectedOverlayId = selectedOverlayId,

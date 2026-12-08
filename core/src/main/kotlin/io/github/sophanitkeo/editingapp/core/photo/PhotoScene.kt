@@ -1,14 +1,18 @@
 package io.github.sophanitkeo.editingapp.core.photo
 
+import io.github.sophanitkeo.editingapp.core.activity.ActivitySync
+import io.github.sophanitkeo.editingapp.core.activity.ActivityTrack
 import io.github.sophanitkeo.editingapp.core.model.FinalSetFormat
 import io.github.sophanitkeo.editingapp.core.model.MatchResult
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.PhotoProject
 import io.github.sophanitkeo.editingapp.core.model.Player
+import io.github.sophanitkeo.editingapp.core.model.RouteOverlay
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardKind
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
 import io.github.sophanitkeo.editingapp.core.model.TennisRules
 import io.github.sophanitkeo.editingapp.core.render.OverlayScene
+import io.github.sophanitkeo.editingapp.core.render.RouteFrame
 import io.github.sophanitkeo.editingapp.core.render.SceneItem
 import io.github.sophanitkeo.editingapp.core.render.ScoreState
 import io.github.sophanitkeo.editingapp.core.sports.SetScore
@@ -16,14 +20,28 @@ import io.github.sophanitkeo.editingapp.core.sports.TennisScore
 import io.github.sophanitkeo.editingapp.core.sports.TiebreakKind
 import kotlin.math.max
 
-/** What's drawn over a photo: every overlay, bottom to top, with scoreboards showing their typed-in results. */
+/**
+ * What's drawn over a photo: every overlay, bottom to top, with scoreboards showing their typed-in results and routes
+ * drawn from the linked watch activity ([track], read from its file), marked where the photo was taken.
+ */
 object PhotoScene {
 
-    fun of(project: PhotoProject): OverlayScene = OverlayScene(project.overlays.map(::itemOf), sport = project.sport)
+    fun of(project: PhotoProject, track: ActivityTrack? = null): OverlayScene =
+        OverlayScene(project.overlays.map { itemOf(it, project, track) }, sport = project.sport)
 
-    fun itemOf(overlay: OverlayItem): SceneItem = when (overlay) {
+    fun itemOf(overlay: OverlayItem, project: PhotoProject? = null, track: ActivityTrack? = null): SceneItem = when (overlay) {
         is ScoreboardOverlay -> SceneItem(overlay, score = MatchResults.scoreOf(overlay))
+        is RouteOverlay -> SceneItem(overlay, route = track?.let { routeOf(overlay, project, it) })
         else -> SceneItem(overlay)
+    }
+
+    private fun routeOf(overlay: RouteOverlay, project: PhotoProject?, track: ActivityTrack): RouteFrame? {
+        val moment = if (overlay.showProgress && project != null) {
+            project.activity?.let { ActivitySync.photoMoment(project, it) }
+        } else {
+            null
+        }
+        return RouteFrame.of(track, overlay.style, moment)
     }
 }
 

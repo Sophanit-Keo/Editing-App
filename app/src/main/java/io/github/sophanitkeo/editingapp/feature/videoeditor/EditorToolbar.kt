@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Scoreboard
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Watch
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -66,6 +67,8 @@ class EditorTools(
     val onText: () -> Unit = {},
     val onScore: () -> Unit = {},
     val onStats: () -> Unit = {},
+    /** The linked watch activity, or the sheet to link one. */
+    val onWatch: () -> Unit = {},
     val onClock: () -> Unit = {},
     val onStickers: () -> Unit = {},
     val onMusic: () -> Unit = {},
@@ -96,6 +99,7 @@ fun EditorToolbar(
             ToolButton(Icons.Filled.TextFields, R.string.tool_text, tools.onText, enabled)
             ToolButton(Icons.Filled.Scoreboard, R.string.tool_score, tools.onScore, enabled)
             ToolButton(Icons.Filled.Insights, R.string.tool_stats, tools.onStats, enabled)
+            ToolButton(Icons.Filled.Watch, R.string.tool_watch, tools.onWatch, enabled)
             ToolButton(Icons.Filled.Timer, R.string.tool_clock, tools.onClock, enabled)
             ToolButton(Icons.Filled.EmojiEvents, R.string.tool_stickers, tools.onStickers, enabled)
             ToolButton(Icons.Filled.PhotoFilter, R.string.tool_look, tools.onLook, enabled)

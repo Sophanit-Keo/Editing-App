@@ -5,6 +5,10 @@ import android.util.Log
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.sophanitkeo.editingapp.core.activity.ActivityEdits
+import io.github.sophanitkeo.editingapp.core.activity.ActivityStats
+import io.github.sophanitkeo.editingapp.core.activity.ActivitySync
+import io.github.sophanitkeo.editingapp.core.activity.ActivityTrack
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.CanvasSpec
 import io.github.sophanitkeo.editingapp.core.model.Clip
@@ -14,6 +18,7 @@ import io.github.sophanitkeo.editingapp.core.model.MusicTrack
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.Player
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
+import io.github.sophanitkeo.editingapp.core.model.RouteStyle
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
 import io.github.sophanitkeo.editingapp.core.model.SportIcon
 import io.github.sophanitkeo.editingapp.core.model.Transform
@@ -26,6 +31,7 @@ import io.github.sophanitkeo.editingapp.core.render.OverlayPlacement
 import io.github.sophanitkeo.editingapp.core.render.TransitionMath
 import io.github.sophanitkeo.editingapp.core.sports.RaceClock
 import io.github.sophanitkeo.editingapp.core.sports.ScoreTimeline
+import io.github.sophanitkeo.editingapp.core.sports.SportDefaults
 import io.github.sophanitkeo.editingapp.core.timeline.History
 import io.github.sophanitkeo.editingapp.core.timeline.MissingMedia
 import io.github.sophanitkeo.editingapp.core.timeline.OverlayFactory
@@ -41,6 +47,9 @@ import io.github.sophanitkeo.editingapp.export.ExportFailure
 import io.github.sophanitkeo.editingapp.export.ExportQueue
 import io.github.sophanitkeo.editingapp.export.ExportRun
 import io.github.sophanitkeo.editingapp.export.ExportStatus
+import io.github.sophanitkeo.editingapp.feature.activity.ActivityPicker
+import io.github.sophanitkeo.editingapp.feature.activity.ActivityServices
+import io.github.sophanitkeo.editingapp.garmin.GarminActivity
 import io.github.sophanitkeo.editingapp.media.PreviewProblem
 import io.github.sophanitkeo.editingapp.media.PreviewState
 import io.github.sophanitkeo.editingapp.media.ProjectPreview
@@ -64,6 +73,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import java.io.File
 import java.io.IOException
+import kotlin.math.roundToLong
 
 /** A panel that takes the tool bar's place while it's open. */
 enum class EditorPanel(
@@ -83,6 +93,9 @@ enum class EditorPanel(
     TRANSITION(forClip = true, followsSelection = false),
     CANVAS(forClip = false),
     MUSIC(forClip = false),
+
+    /** The linked watch activity: overlays that show it, and how the footage lines up with it. */
+    ACTIVITY(forClip = false),
 }
 
 /** Slow work that blocks other edits until it's done. */
@@ -105,6 +118,10 @@ data class VideoEditorUiState(
     val canRedo: Boolean = false,
     /** The project's media files that can't be read: deleted, moved, or no longer shared with the app. */
     val missingMedia: Set<String> = emptySet(),
+    /** The linked watch activity's data, read from its file; null without one, or until it's read. */
+    val activityTrack: ActivityTrack? = null,
+    /** The linked activity's file can't be read: it shows nothing until it's linked again. */
+    val activityUnreadable: Boolean = false,
 ) {
     val selectedClip: Clip? get() = selectedClipId?.let { id -> project?.clips?.firstOrNull { it.id == id } }
 
@@ -175,6 +192,15 @@ sealed interface EditorMessage {
 
     /** The file picked to relink a clip can't be read, or isn't the clip's kind. */
     data object RelinkFailed : EditorMessage
+
+    /** A watch activity is linked: the overlays that show it can be added now. */
+    data object ActivityLinked : EditorMessage
+
+    /** The watch's timer never read the time typed in: the activity is shorter. */
+    data object ActivityTimeNotFound : EditorMessage
+
+    /** There's no footage at the playhead to line up with the activity. */
+    data object ActivitySyncNotPossible : EditorMessage
 }
 
 /**
@@ -209,6 +235,8 @@ class VideoEditorViewModel(
     /** Whether a media file can still be opened. */
     private val canRead: suspend (uri: String) -> Boolean = { true },
     private val now: () -> Long = System::currentTimeMillis,
+    /** For linking watch activities. Without it the editor offers none, as in tests that don't need them. */
+    private val activities: ActivityServices? = null,
 ) : ViewModel() {
 
     private var history: History<VideoProject>? = null
@@ -271,6 +299,14 @@ class VideoEditorViewModel(
     private var selectionBeforeTransition: String? = null
     private var reloadJob: Job? = null
     private var saveJob: Job? = null
+
+    /** Picks the watch activity to link; null without [activities]. */
+    val activityPicker: ActivityPicker? =
+        activities?.let { ActivityPicker(viewModelScope, it.garmin, it.store, it.readFile) }
+
+    /** The activity file whose track is in the state, or being read. */
+    private var trackFile: String? = null
+    private var trackJob: Job? = null
     private val saveLock = Mutex()
     private var lastSaved: VideoProject? = null
 
@@ -313,6 +349,8 @@ class VideoEditorViewModel(
         }
         history = History.of(project)
         lastSaved = project
+        // Files of activities linked before are kept for undo while the project is open; a fresh history needs none.
+        activities?.let { services -> viewModelScope.launch { services.store.prune(projectId, project.activity?.file) } }
         // Before the preview starts, so it starts with stand-ins for missing files rather than an error.
         refreshMissing(MissingMedia.uris(project), reload = false)
         publish()
@@ -895,6 +933,133 @@ class VideoEditorViewModel(
         updateOverlay(clock.copy(clock = config))
     }
 
+    // ---- Watch activity -------------------------------------------------------------------------
+
+    /** The Watch tool: the linked activity's panel, or the sheet to link one. */
+    fun openActivity() {
+        if (present?.activity != null) openPanel(EditorPanel.ACTIVITY) else openActivitySheet()
+    }
+
+    /** Opens the sheet to link an activity, or another one in place of the linked one. */
+    fun openActivitySheet() {
+        val project = present ?: return
+        val picker = activityPicker ?: return
+        finishContinuousEdit()
+        pause()
+        picker.open(ActivitySync.filmedSpans(project, project.activity))
+    }
+
+    /** Downloads [activity] from Garmin Connect and links it to the project. */
+    fun pickGarminActivity(activity: GarminActivity) {
+        activityPicker?.pickGarmin(projectId, activity, ::onActivityLinked)
+    }
+
+    /** Links the activity in the file picked at [uri]. */
+    fun pickActivityFile(uri: Uri) {
+        activityPicker?.pickFile(projectId, uri.toString(), ::onActivityLinked)
+    }
+
+    private fun onActivityLinked(linked: ActivityPicker.Linked) {
+        trackJob?.cancel()
+        trackFile = linked.link.file
+        _uiState.update { it.copy(activityTrack = linked.track, activityUnreadable = linked.track == null) }
+        if (edit { ActivityEdits.link(it, linked.link) }) {
+            openPanel(EditorPanel.ACTIVITY)
+            messages.trySend(EditorMessage.ActivityLinked)
+        }
+    }
+
+    /** Unlinks the activity, with the overlays that showed it. One undo step. */
+    fun unlinkActivity() {
+        if (edit { ActivityEdits.unlink(it) }) closePanel()
+    }
+
+    /** Adds stats that follow the activity as the video plays: the usual ones for its sport, for the whole video. */
+    fun addLiveStats() {
+        viewModelScope.launch {
+            val units = statsUnits()
+            val project = present ?: return@launch
+            val link = project.activity ?: return@launch
+            val track = _uiState.value.activityTrack
+            val fields = if (track != null) {
+                ActivityStats.defaultFields(link.sport, track)
+            } else {
+                SportDefaults.statFields(link.sport).map { it.copy(value = null) }
+            }
+            addOverlay(OverlayFactory.activityStats(factory.id(), project, units, fields))
+        }
+    }
+
+    /** Adds the activity's route seen from above, or its elevation profile, with the athlete's place on it. */
+    fun addRoute(style: RouteStyle) {
+        val project = present ?: return
+        if (project.activity == null) return
+        addOverlay(OverlayFactory.route(factory.id(), project, style))
+    }
+
+    /** Lines the footage up so the watch's timer read [timerMs] at the playhead. One undo step. */
+    fun syncActivityAt(timerMs: Long) {
+        val project = present ?: return
+        val link = project.activity ?: return
+        val track = _uiState.value.activityTrack ?: return
+        val moment = track.momentAtTimer(timerMs)
+        if (moment == null) {
+            messages.trySend(EditorMessage.ActivityTimeNotFound)
+            return
+        }
+        val synced = ActivitySync.calibrateAt(project, link, _playheadUs.value, moment)
+        if (synced == null) {
+            messages.trySend(EditorMessage.ActivitySyncNotPossible)
+            return
+        }
+        edit { ActivityEdits.update(it, synced) }
+    }
+
+    /** What the watch's timer read at the playhead, in milliseconds, or null when the footage there isn't in the activity. */
+    fun activityTimerAtPlayhead(): Long? {
+        val project = present ?: return null
+        val link = project.activity ?: return null
+        val track = _uiState.value.activityTrack ?: return null
+        val moment = ActivitySync.momentAt(project, link, _playheadUs.value)?.takeIf(track::covers) ?: return null
+        return track.timerSecondsAt(moment)?.let { (it * 1000).roundToLong() }
+    }
+
+    /** Moves all footage [deltaMs] later in the activity. One undo step per nudge. */
+    fun nudgeActivity(deltaMs: Long) {
+        val link = present?.activity ?: return
+        edit { ActivityEdits.update(it, ActivitySync.shift(link, deltaMs)) }
+    }
+
+    /** Takes [offsetMs] as how far off the footage's clocks are, such as a suggested time zone. */
+    fun setActivityOffset(offsetMs: Long) {
+        val link = present?.activity ?: return
+        edit { ActivityEdits.update(it, link.copy(offsetMs = offsetMs)) }
+    }
+
+    /** Lines footage up by its recording time alone again. */
+    fun resetActivitySync() {
+        val link = present?.activity ?: return
+        edit { ActivityEdits.update(it, ActivitySync.reset(link)) }
+    }
+
+    /** Reads the linked activity's track when the activity changed, such as after an undo. */
+    private fun refreshTrack() {
+        val link = present?.activity
+        if (link?.file == trackFile) return
+        trackFile = link?.file
+        trackJob?.cancel()
+        val store = activities?.store
+        if (link == null || store == null) {
+            _uiState.update { it.copy(activityTrack = null, activityUnreadable = false) }
+            return
+        }
+        _uiState.update { it.copy(activityTrack = null, activityUnreadable = false) }
+        trackJob = viewModelScope.launch {
+            val track = store.track(projectId, link)
+            _uiState.update { it.copy(activityTrack = track, activityUnreadable = track == null) }
+        }
+    }
+
     // ---- Export ---------------------------------------------------------------------------------
 
     fun openExport() {
@@ -1161,6 +1326,7 @@ class VideoEditorViewModel(
                 panel = state.panel?.takeIf { panel ->
                     (!panel.forClip || selected != null) &&
                         (panel != EditorPanel.MUSIC || project.music != null) &&
+                        (panel != EditorPanel.ACTIVITY || project.activity != null) &&
                         // The transition panel's clip may have moved to the end, where there's no cut after it.
                         (panel != EditorPanel.TRANSITION || project.clips.lastOrNull()?.id != selected)
                 },
@@ -1170,6 +1336,7 @@ class VideoEditorViewModel(
                 missingMedia = missingIn(project),
             )
         }
+        refreshTrack()
     }
 
     /** The files [project] plays that can't be read. */

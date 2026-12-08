@@ -136,7 +136,10 @@ data class ScoreboardOverlay(
     override fun withTransform(transform: Transform) = copy(transform = transform)
 }
 
-/** A card or bar of activity stats such as distance, time and pace. */
+/**
+ * A card or bar of activity stats such as distance, time and pace: the values typed in, or, with
+ * [StatsSource.ACTIVITY], the linked watch activity's values at the moment on screen.
+ */
 @Serializable
 @SerialName("stats")
 data class StatsOverlay(
@@ -149,9 +152,37 @@ data class StatsOverlay(
     val units: UnitSystem = UnitSystem.METRIC,
     val accent: Rgba = Rgba.VOLT,
     val title: String? = null,
+    val source: StatsSource = StatsSource.TYPED,
 ) : OverlayItem {
     override fun withTiming(startUs: Long, endUs: Long) = copy(startUs = startUs, endUs = endUs)
     override fun withTransform(transform: Transform) = copy(transform = transform)
+}
+
+/** A linked watch activity's route or elevation profile, with a dot where the athlete is at the moment shown. */
+@Serializable
+@SerialName("route")
+data class RouteOverlay(
+    override val id: String,
+    override val startUs: Long,
+    override val endUs: Long,
+    override val transform: Transform = Transform(centerX = 0.8f, centerY = 0.2f),
+    val style: RouteStyle = RouteStyle.MAP,
+    val color: Rgba = Rgba.WHITE,
+    val accent: Rgba = Rgba.VOLT,
+    /** Marks where the athlete is and draws the way behind them in [accent]. */
+    val showProgress: Boolean = true,
+) : OverlayItem {
+    override fun withTiming(startUs: Long, endUs: Long) = copy(startUs = startUs, endUs = endUs)
+    override fun withTransform(transform: Transform) = copy(transform = transform)
+}
+
+@Serializable
+enum class RouteStyle {
+    /** The route seen from above, north up. */
+    MAP,
+
+    /** Height along the way. */
+    ELEVATION,
 }
 
 /** A running race clock that shows real race time, even during slow motion and freeze frames. */
@@ -279,6 +310,19 @@ enum class StatType {
 
     /** Free text, for example a race name or a placing. */
     CUSTOM,
+}
+
+/** Where a stats overlay's values come from. */
+@Serializable
+enum class StatsSource {
+    /** The values typed in. */
+    TYPED,
+
+    /**
+     * The project's linked watch activity, at the moment of the footage on screen: the distance so far, the pace
+     * then, the heart rate then. Videos only; on a photo the activity's values are typed in for it.
+     */
+    ACTIVITY,
 }
 
 @Serializable

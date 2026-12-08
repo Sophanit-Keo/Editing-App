@@ -102,6 +102,8 @@ data class VideoProject(
     /** Master level for all clip audio, 0..1. */
     val clipAudioLevel: Float = 1f,
     val export: ExportSettings = ExportSettings(),
+    /** A watch activity whose data can show over the footage. */
+    val activity: ActivityLink? = null,
 ) : Project
 
 // ---- Photo --------------------------------------------------------------------------------------
@@ -190,4 +192,8 @@ data class PhotoProject(
     val overlays: List<OverlayItem> = emptyList(),
     val focus: FocusEffect = FocusEffect(),
     val export: PhotoExportSettings = PhotoExportSettings(),
+    /** When the photo was taken, from its metadata. Finds the photo's moment in a watch activity. */
+    val takenAtEpochMs: Long? = null,
+    /** A watch activity whose data and route can show on the photo. */
+    val activity: ActivityLink? = null,
 ) : Project

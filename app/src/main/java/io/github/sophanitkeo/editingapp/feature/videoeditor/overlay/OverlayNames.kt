@@ -5,6 +5,8 @@ import io.github.sophanitkeo.editingapp.R
 import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
+import io.github.sophanitkeo.editingapp.core.model.RouteOverlay
+import io.github.sophanitkeo.editingapp.core.model.RouteStyle
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
 import io.github.sophanitkeo.editingapp.core.model.SportIcon
 import io.github.sophanitkeo.editingapp.core.model.StatsOverlay
@@ -22,6 +24,12 @@ object OverlayNames {
         is RaceClockOverlay -> resources.getString(R.string.overlay_race_clock)
         is BadgeOverlay -> resources.getString(OverlayStrings.badgeRes(overlay.badge))
         is StickerOverlay -> resources.getString(iconRes(overlay.icon))
+        is RouteOverlay -> resources.getString(routeRes(overlay.style))
+    }
+
+    fun routeRes(style: RouteStyle): Int = when (style) {
+        RouteStyle.MAP -> R.string.overlay_route
+        RouteStyle.ELEVATION -> R.string.overlay_elevation
     }
 
     fun iconRes(icon: SportIcon): Int = when (icon) {

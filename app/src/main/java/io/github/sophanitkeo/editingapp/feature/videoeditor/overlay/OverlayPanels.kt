@@ -63,6 +63,8 @@ import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.Player
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
 import io.github.sophanitkeo.editingapp.core.model.Rgba
+import io.github.sophanitkeo.editingapp.core.model.RouteOverlay
+import io.github.sophanitkeo.editingapp.core.model.RouteStyle
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardConfig
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardKind
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
@@ -73,6 +75,7 @@ import io.github.sophanitkeo.editingapp.core.model.StatField
 import io.github.sophanitkeo.editingapp.core.model.StatType
 import io.github.sophanitkeo.editingapp.core.model.StatsLayout
 import io.github.sophanitkeo.editingapp.core.model.StatsOverlay
+import io.github.sophanitkeo.editingapp.core.model.StatsSource
 import io.github.sophanitkeo.editingapp.core.model.StickerOverlay
 import io.github.sophanitkeo.editingapp.core.model.TextAlign
 import io.github.sophanitkeo.editingapp.core.model.TextBox
@@ -124,9 +127,13 @@ private const val MAX_POINTS = 999
 sealed interface OverlayContext {
     val sport: Sport
 
+    /** A watch activity is linked, so stats can follow it. */
+    val hasActivity: Boolean get() = false
+
     /** On a video, scoreboards count points and race clocks are set at [playheadUs]. */
     class Video(val project: VideoProject, val playheadUs: () -> Long) : OverlayContext {
         override val sport: Sport get() = project.sport
+        override val hasActivity: Boolean get() = project.activity != null
     }
 
     /** On a photo, a scoreboard shows a result typed in. */
@@ -144,7 +151,7 @@ fun OverlayPanel(
     when (overlay) {
         is TextOverlay -> TextPanel(overlay, actions, modifier)
         is ScoreboardOverlay -> ScoreboardPanel(overlay, context, actions, modifier)
-        is StatsOverlay -> StatsPanel(overlay, context.sport, actions, modifier)
+        is StatsOverlay -> StatsPanel(overlay, context.sport, context.hasActivity, actions, modifier)
         is RaceClockOverlay -> when (context) {
             is OverlayContext.Video -> ClockPanel(overlay, context.project, context.playheadUs, actions, modifier)
             // A photo has no race time to show: it can only go.
@@ -159,6 +166,7 @@ fun OverlayPanel(
         }
         is BadgeOverlay -> BadgePanel(overlay, actions, modifier)
         is StickerOverlay -> StickerPanel(overlay, actions, modifier)
+        is RouteOverlay -> RoutePanel(overlay, actions, modifier)
     }
 }
 
@@ -563,8 +571,13 @@ private fun finalSetLabel(format: FinalSetFormat): Int = when (format) {
 /** A stat being edited in the dialog: an existing one at [index], or a new one when [index] is null. */
 private data class StatDraft(val index: Int?, val field: StatField)
 
+/**
+ * Stats: typed in, or live from the linked watch activity ([hasActivity]), when they show its values as the video
+ * plays and only their labels are typed.
+ */
 @Composable
-private fun StatsPanel(overlay: StatsOverlay, sport: Sport, actions: OverlayPanelActions, modifier: Modifier) {
+private fun StatsPanel(overlay: StatsOverlay, sport: Sport, hasActivity: Boolean, actions: OverlayPanelActions, modifier: Modifier) {
+    val live = overlay.source == StatsSource.ACTIVITY
     var tab by rememberSaveable(overlay.id) { mutableIntStateOf(0) }
     var draft by remember(overlay.id) { mutableStateOf<StatDraft?>(null) }
     var editingTitle by rememberSaveable(overlay.id) { mutableStateOf(false) }
@@ -580,13 +593,19 @@ private fun StatsPanel(overlay: StatsOverlay, sport: Sport, actions: OverlayPane
     ) {
         when (tab) {
             0 -> ToolRow {
+                if (hasActivity || live) {
+                    ChoiceChip(live, R.string.stats_watch_data) {
+                        actions.onUpdate(overlay.copy(source = if (live) StatsSource.TYPED else StatsSource.ACTIVITY))
+                    }
+                    ToolDivider()
+                }
                 overlay.fields.forEachIndexed { index, field ->
                     InputChip(
                         selected = false,
                         onClick = { draft = StatDraft(index, field) },
                         label = {
                             Text(
-                                "${statName(field)}  ${formatter.format(field)}",
+                                if (live && field.stat != StatType.CUSTOM) statName(field) else "${statName(field)}  ${formatter.format(field)}",
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -607,7 +626,12 @@ private fun StatsPanel(overlay: StatsOverlay, sport: Sport, actions: OverlayPane
                                     text = { Text(stringResource(OverlayStrings.statRes(stat))) },
                                     onClick = {
                                         adding = false
-                                        draft = StatDraft(null, StatField(stat))
+                                        if (live && stat != StatType.CUSTOM) {
+                                            // The watch fills it in: nothing to type.
+                                            actions.onUpdate(overlay.copy(fields = overlay.fields + StatField(stat)))
+                                        } else {
+                                            draft = StatDraft(null, StatField(stat))
+                                        }
                                     },
                                 )
                             }
@@ -650,6 +674,7 @@ private fun StatsPanel(overlay: StatsOverlay, sport: Sport, actions: OverlayPane
             field = current.field,
             units = overlay.units,
             sport = sport,
+            valueEditable = !live,
             onConfirm = { field ->
                 val fields = overlay.fields.toMutableList()
                 if (current.index == null) fields += field else fields[current.index] = field
@@ -791,6 +816,38 @@ private fun clockFormatLabel(format: ClockFormat): Int = when (format) {
     ClockFormat.H_MM_SS -> R.string.clock_format_hms
     ClockFormat.M_SS -> R.string.clock_format_minutes
     ClockFormat.WITH_TENTHS -> R.string.clock_format_tenths
+}
+
+// ---- Routes -------------------------------------------------------------------------------------
+
+/** The watch activity's route or elevation profile: which, whether it shows the way covered, and its colors. */
+@Composable
+private fun RoutePanel(overlay: RouteOverlay, actions: OverlayPanelActions, modifier: Modifier) {
+    var tab by rememberSaveable(overlay.id) { mutableIntStateOf(0) }
+    OverlayPanelFrame(
+        tabs = listOf(R.string.panel_tab_route, R.string.panel_tab_line, R.string.panel_tab_progress),
+        tab = tab,
+        onTab = { tab = it },
+        onDelete = actions.onDelete,
+        onDone = actions.onDone,
+        modifier = modifier,
+    ) {
+        ToolRow {
+            when (tab) {
+                0 -> {
+                    RouteStyle.entries.forEach { style ->
+                        ChoiceChip(overlay.style == style, OverlayNames.routeRes(style)) { actions.onUpdate(overlay.copy(style = style)) }
+                    }
+                    ToolDivider()
+                    ChoiceChip(overlay.showProgress, R.string.route_show_progress) {
+                        actions.onUpdate(overlay.copy(showProgress = !overlay.showProgress))
+                    }
+                }
+                1 -> ColorSwatches(overlay.color, onPick = { actions.onUpdate(overlay.copy(color = it)) })
+                else -> ColorSwatches(overlay.accent, onPick = { actions.onUpdate(overlay.copy(accent = it)) })
+            }
+        }
+    }
 }
 
 // ---- Badges and stickers ------------------------------------------------------------------------

@@ -8,10 +8,13 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.core.net.toUri
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.ExportException
+import io.github.sophanitkeo.editingapp.core.activity.ActivityTrack
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.render.OverlayTimeline
 import io.github.sophanitkeo.editingapp.core.render.RenderPlan
 import io.github.sophanitkeo.editingapp.core.store.ProjectStore
+import io.github.sophanitkeo.editingapp.data.ActivityFileReader
+import io.github.sophanitkeo.editingapp.data.ActivityStore
 import io.github.sophanitkeo.editingapp.data.MediaAccess
 import io.github.sophanitkeo.editingapp.data.MediaProbe
 import io.github.sophanitkeo.editingapp.data.ProjectFactory
@@ -25,6 +28,9 @@ import io.github.sophanitkeo.editingapp.export.ExportErrors
 import io.github.sophanitkeo.editingapp.export.ExportQueue
 import io.github.sophanitkeo.editingapp.export.GallerySaver
 import io.github.sophanitkeo.editingapp.export.WorkExportQueue
+import io.github.sophanitkeo.editingapp.feature.activity.ActivityServices
+import io.github.sophanitkeo.editingapp.garmin.AndroidGarminKeyStore
+import io.github.sophanitkeo.editingapp.garmin.GarminClient
 import io.github.sophanitkeo.editingapp.media.CompositionFactory
 import io.github.sophanitkeo.editingapp.media.Purpose
 import io.github.sophanitkeo.editingapp.media.VideoExporter
@@ -86,10 +92,28 @@ class AppContainer(context: Context) {
         PhotoExporter(
             decode = { uri, maxLongEdge, region -> decoder.decode(uri.toUri(), maxLongEdge, region) },
             render = { project, photo, width, height, mask ->
-                PhotoRenderer(overlayRenderer()).render(project, photo, width, height, mask)
+                val track = activityStore.readTrack(project.id, project.activity)
+                PhotoRenderer(overlayRenderer()).render(project, photo, width, height, mask, track = track)
             },
             save = gallerySaver::savePhoto,
         )
+    }
+
+    /** Watch activities linked to projects, kept in each project's folder. */
+    val activityStore = ActivityStore(projectRepository::projectDir, Dispatchers.IO)
+
+    /**
+     * Garmin Connect, reached with the user's personal API key. The key is kept encrypted in the no-backup folder,
+     * so it never leaves the phone.
+     */
+    val garminClient: GarminClient by lazy {
+        GarminClient(AndroidGarminKeyStore(File(appContext.noBackupFilesDir, "garmin/api-key.bin")))
+    }
+
+    /** What the editors need to link watch activities. */
+    val activityServices: ActivityServices by lazy {
+        val reader = ActivityFileReader(appContext.contentResolver, Dispatchers.IO)
+        ActivityServices(garminClient, activityStore, reader::read)
     }
 
     /** Exports run in WorkManager, which starts on first use. */
@@ -100,7 +124,8 @@ class AppContainer(context: Context) {
         ExportDependencies(
             loadProject = { id -> projectRepository.load(id) as? VideoProject },
             render = { project, plan, output, onProgress ->
-                render(exporter, plan, overlayLayer(project), output, onProgress)
+                val track = project.activity?.let { activityStore.track(project.id, it) }
+                render(exporter, plan, overlayLayer(project, track), output, onProgress)
             },
             save = gallerySaver::saveVideo,
             workDir = workDir,
@@ -110,9 +135,9 @@ class AppContainer(context: Context) {
 
     private val workDir = File(appContext.cacheDir, "exports")
 
-    /** What's drawn over an exported video, or null when there's nothing. */
-    private fun overlayLayer(project: VideoProject): TimelineLayer? {
-        val timeline = OverlayTimeline(project)
+    /** What's drawn over an exported video, or null when there's nothing. [track] is the linked activity's data. */
+    private fun overlayLayer(project: VideoProject, track: ActivityTrack?): TimelineLayer? {
+        val timeline = OverlayTimeline(project, track)
         return if (timeline.hasContent) OverlayTimelineLayer(timeline, overlayRenderer()) else null
     }
 

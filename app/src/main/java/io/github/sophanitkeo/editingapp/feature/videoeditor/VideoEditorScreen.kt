@@ -84,6 +84,7 @@ import io.github.sophanitkeo.editingapp.LocalAppContainer
 import io.github.sophanitkeo.editingapp.R
 import io.github.sophanitkeo.editingapp.core.model.Clip
 import io.github.sophanitkeo.editingapp.core.model.Transform
+import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.sports.DurationFormat
 import io.github.sophanitkeo.editingapp.core.timeline.TimelineMath
@@ -91,6 +92,10 @@ import io.github.sophanitkeo.editingapp.export.ExportStatus
 import io.github.sophanitkeo.editingapp.export.MediaIntents
 import io.github.sophanitkeo.editingapp.export.SavedVideo
 import io.github.sophanitkeo.editingapp.export.VIDEO_MIME_TYPE
+import io.github.sophanitkeo.editingapp.feature.activity.ActivityPanelActions
+import io.github.sophanitkeo.editingapp.feature.activity.ActivitySheetHost
+import io.github.sophanitkeo.editingapp.feature.activity.ActivityTimerDialog
+import io.github.sophanitkeo.editingapp.feature.activity.VideoActivityPanel
 import io.github.sophanitkeo.editingapp.feature.music.SongChooserActions
 import io.github.sophanitkeo.editingapp.feature.music.SongChooserContent
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayContext
@@ -148,10 +153,14 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
             saveScope = container.appScope,
             exportQueue = container.exportQueue,
             exportChoices = container.videoEncoders::choicesFor,
-            placeNew = placer::place,
+            // A route is measured as the linked activity's draws it, when its track has been read.
+            placeNew = { project, overlay ->
+                placer.place(project, overlay, container.activityStore.cachedTrack(projectId, project.activity))
+            },
             statsUnits = { container.settingsRepository.settings.first().units },
             probeAudio = container.mediaProbe::probeAudio,
             canRead = { uri -> withContext(Dispatchers.IO) { container.mediaAccess.canRead(uri.toUri()) } },
+            activities = container.activityServices,
         )
     }
     val overlayRenderer = remember(container) { container.overlayRenderer() }
@@ -163,6 +172,11 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
     val resources = LocalResources.current
     var addingText by rememberSaveable { mutableStateOf(false) }
     var pickingSticker by rememberSaveable { mutableStateOf(false) }
+    // What the watch's timer read at the playhead, while it's being typed in; null when the dialog is closed.
+    var settingTimer by rememberSaveable { mutableStateOf<Long?>(null) }
+    var timerKnown by rememberSaveable { mutableStateOf(false) }
+    val settings by container.settingsRepository.settings.collectAsStateWithLifecycle(null)
+    val units = settings?.units ?: UnitSystem.METRIC
 
     val pickMedia = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(MAX_ADDED_ITEMS),
@@ -239,6 +253,9 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
                 is EditorMessage.MediaMissing ->
                     resources.getQuantityString(R.plurals.message_media_missing, message.count, message.count)
                 EditorMessage.RelinkFailed -> resources.getString(R.string.message_relink_failed)
+                EditorMessage.ActivityLinked -> resources.getString(R.string.message_activity_linked)
+                EditorMessage.ActivityTimeNotFound -> resources.getString(R.string.message_activity_time_not_found)
+                EditorMessage.ActivitySyncNotPossible -> resources.getString(R.string.message_activity_sync_not_possible)
             }
             snackbarHostState.showSnackbar(text)
         }
@@ -321,6 +338,23 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
             )
         }
     }
+    ActivitySheetHost(
+        picker = viewModel.activityPicker,
+        units = units,
+        onPickGarmin = viewModel::pickGarminActivity,
+        onPickFile = viewModel::pickActivityFile,
+    )
+    settingTimer?.let { initial ->
+        ActivityTimerDialog(
+            title = R.string.activity_timer_title,
+            initialMs = initial.takeIf { timerKnown },
+            onConfirm = {
+                viewModel.syncActivityAt(it)
+                settingTimer = null
+            },
+            onDismiss = { settingTimer = null },
+        )
+    }
     if (pickingSticker) {
         ModalBottomSheet(onDismissRequest = { pickingSticker = false }) {
             StickerSheetContent(
@@ -371,6 +405,7 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
                 onText = { addingText = true },
                 onScore = viewModel::addScoreboard,
                 onStats = viewModel::addStats,
+                onWatch = viewModel::openActivity,
                 onClock = viewModel::addRaceClock,
                 onStickers = { pickingSticker = true },
                 onMusic = { if (state.project?.music == null) chooseSong() else viewModel.openPanel(EditorPanel.MUSIC) },
@@ -429,9 +464,26 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
             musicLane = MusicLaneActions(onOpen = { viewModel.openPanel(EditorPanel.MUSIC) }, onAdd = chooseSong),
             onRelink = relink,
             onRetryPreview = viewModel::retryPreview,
+            activityPanel = ActivityPanelActions(
+                onAddLiveStats = viewModel::addLiveStats,
+                onAddRoute = viewModel::addRoute,
+                onSetTimer = {
+                    viewModel.pause()
+                    val reading = viewModel.activityTimerAtPlayhead()
+                    timerKnown = reading != null
+                    settingTimer = reading ?: 0L
+                },
+                onNudge = viewModel::nudgeActivity,
+                onApplyOffset = viewModel::setActivityOffset,
+                onResetSync = viewModel::resetActivitySync,
+                onChange = viewModel::openActivitySheet,
+                onRemove = viewModel::unlinkActivity,
+                onDone = viewModel::closePanel,
+            ),
         ),
         preview = { modifier -> PlayerView(viewModel.player, modifier) },
         overlayRenderer = overlayRenderer,
+        units = units,
     )
 }
 
@@ -500,6 +552,7 @@ class VideoEditorActions(
     val onRelink: (Clip) -> Unit = {},
     /** Loads the preview again after it stopped on an error. */
     val onRetryPreview: () -> Unit = {},
+    val activityPanel: ActivityPanelActions = ActivityPanelActions(),
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -514,6 +567,8 @@ fun VideoEditorContent(
     exportStatus: ExportStatus = ExportStatus.Idle,
     /** Draws the overlays over the preview. Without one, the preview shows the video alone. */
     overlayRenderer: OverlayRenderer? = null,
+    /** The units the watch activity's details are shown in. */
+    units: UnitSystem = UnitSystem.METRIC,
 ) {
     Scaffold(
         topBar = {
@@ -579,6 +634,7 @@ fun VideoEditorContent(
                                 onTransform = actions.onTransformOverlay,
                                 onTransformEnd = actions.onTransformOverlayEnd,
                                 modifier = modifier,
+                                track = state.activityTrack,
                             )
                         }
                     },
@@ -616,7 +672,7 @@ fun VideoEditorContent(
                     missingMedia = state.missingMedia,
                 )
                 WorkIndicator(state.work)
-                BottomTools(state, playheadUs, actions)
+                BottomTools(state, playheadUs, actions, units)
             }
         }
     }
@@ -776,7 +832,7 @@ private fun WorkIndicator(work: EditorWork?) {
 }
 
 @Composable
-private fun BottomTools(state: VideoEditorUiState, playheadUs: () -> Long, actions: VideoEditorActions) {
+private fun BottomTools(state: VideoEditorUiState, playheadUs: () -> Long, actions: VideoEditorActions, units: UnitSystem) {
     val project = state.project ?: return
     val outputFps = project.export.frameRate.fps
     val clip = state.selectedClip
@@ -811,6 +867,14 @@ private fun BottomTools(state: VideoEditorUiState, playheadUs: () -> Long, actio
                 TransitionPanel(clip, next, actions.transitionPanel)
             state.panel == EditorPanel.MUSIC && music != null ->
                 MusicPanel(music, videoVolume = project.clipAudioLevel, actions = actions.musicPanel, missing = state.musicMissing)
+            state.panel == EditorPanel.ACTIVITY && project.activity != null -> VideoActivityPanel(
+                project = project,
+                track = state.activityTrack,
+                unreadable = state.activityUnreadable,
+                units = units,
+                playheadUs = playheadUs,
+                actions = actions.activityPanel,
+            )
             overlay != null -> OverlayPanel(overlay, OverlayContext.Video(project, playheadUs), actions.overlayPanel)
             else -> EditorToolbar(state, actions.tools)
         }

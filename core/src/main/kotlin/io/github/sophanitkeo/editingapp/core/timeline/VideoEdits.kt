@@ -1,5 +1,6 @@
 package io.github.sophanitkeo.editingapp.core.timeline
 
+import io.github.sophanitkeo.editingapp.core.activity.ActivitySync
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.CanvasSpec
 import io.github.sophanitkeo.editingapp.core.model.Clip
@@ -107,7 +108,7 @@ object VideoEdits {
      * Points every clip that plays [oldUri] at the file [file] stands for instead, such as the same video picked
      * again after it was moved: [file] is a clip of the new file as it would be added. Trims stay where they were
      * as far as the new file's length allows, and so does everything else about the clips. Freeze frames taken from
-     * the old file and the race clock's setting for it follow too.
+     * the old file and the race clock's and watch activity's settings for it follow too.
      *
      * Only clips of the same kind as [file] change: a video can't stand in for a photo.
      */
@@ -130,7 +131,8 @@ object VideoEdits {
             val moved = if (file.uri in anchors) anchors - oldUri else anchors - oldUri + (file.uri to anchor)
             overlay.copy(clock = overlay.clock.copy(anchorsUs = moved))
         }
-        return clampOverlays(project.copy(clips = clips, overlays = overlays))
+        val activity = project.activity?.let { ActivitySync.relink(it, oldUri, file.uri) }
+        return clampOverlays(project.copy(clips = clips, overlays = overlays, activity = activity))
     }
 
     /** True when [splitAt] would split the clip at [timelineUs] (it's not too close to an edge). */

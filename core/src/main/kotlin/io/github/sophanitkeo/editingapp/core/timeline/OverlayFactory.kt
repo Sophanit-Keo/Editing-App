@@ -3,15 +3,20 @@ package io.github.sophanitkeo.editingapp.core.timeline
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
+import io.github.sophanitkeo.editingapp.core.model.RouteOverlay
+import io.github.sophanitkeo.editingapp.core.model.RouteStyle
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardConfig
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardKind
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
 import io.github.sophanitkeo.editingapp.core.model.Sport
 import io.github.sophanitkeo.editingapp.core.model.SportIcon
+import io.github.sophanitkeo.editingapp.core.model.StatField
 import io.github.sophanitkeo.editingapp.core.model.StatsOverlay
+import io.github.sophanitkeo.editingapp.core.model.StatsSource
 import io.github.sophanitkeo.editingapp.core.model.StickerOverlay
 import io.github.sophanitkeo.editingapp.core.model.TextOverlay
 import io.github.sophanitkeo.editingapp.core.model.TextStyle
+import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.sports.SportDefaults
@@ -53,6 +58,27 @@ object OverlayFactory {
 
     fun raceClock(id: String, project: VideoProject): RaceClockOverlay =
         RaceClockOverlay(id = id, startUs = 0, endUs = fullLengthUs(project))
+
+    /** A stats bar showing the linked watch activity's [fields] as the footage plays, for the whole video. */
+    fun activityStats(id: String, project: VideoProject, units: UnitSystem, fields: List<StatField>): StatsOverlay =
+        StatsOverlay(
+            id = id,
+            startUs = 0,
+            endUs = fullLengthUs(project),
+            fields = fields,
+            units = units,
+            source = StatsSource.ACTIVITY,
+        )
+
+    /** The linked watch activity's route or elevation profile, with the athlete's place on it, for the whole video. */
+    fun route(id: String, project: VideoProject, style: RouteStyle): RouteOverlay =
+        RouteOverlay(id = id, startUs = 0, endUs = fullLengthUs(project), transform = routeTransform(style), style = style)
+
+    /** Where a new route goes: a map in the top corner, an elevation profile above the stats bar. */
+    fun routeTransform(style: RouteStyle): Transform = when (style) {
+        RouteStyle.MAP -> Transform(centerX = 0.8f, centerY = 0.2f)
+        RouteStyle.ELEVATION -> Transform(centerX = 0.5f, centerY = 0.72f)
+    }
 
     private fun fullLengthUs(project: VideoProject): Long =
         project.durationUs.coerceAtLeast(VideoEdits.MIN_OVERLAY_DURATION_US)

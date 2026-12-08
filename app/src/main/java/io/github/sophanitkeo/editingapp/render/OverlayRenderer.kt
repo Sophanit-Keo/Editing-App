@@ -10,6 +10,7 @@ import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
 import io.github.sophanitkeo.editingapp.core.model.FontId
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
 import io.github.sophanitkeo.editingapp.core.model.Rgba
+import io.github.sophanitkeo.editingapp.core.model.RouteOverlay
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
 import io.github.sophanitkeo.editingapp.core.model.Sport
 import io.github.sophanitkeo.editingapp.core.model.StatsOverlay
@@ -148,8 +149,9 @@ class OverlayRenderer(
             is BadgeOverlay -> BadgeLayout(overlay.badge, overlay.color, strings, kit)
             is StickerOverlay -> StickerLayout(overlay, kit)
             is ScoreboardOverlay -> ScoreboardLayout.of(overlay, item.score, strings, kit)
-            is StatsOverlay -> StatsLayout.of(overlay, sport, strings, kit)
+            is StatsOverlay -> StatsLayout.of(overlay, item.stats ?: overlay.fields, sport, strings, kit)
             is RaceClockOverlay -> ClockLayout.of(overlay, item.clockText, kit)
+            is RouteOverlay -> RouteLayout.of(overlay, item.route, kit)
         }
         layouts[key] = layout
         return layout

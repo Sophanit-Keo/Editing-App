@@ -18,6 +18,7 @@ import io.github.sophanitkeo.editingapp.core.model.Rgba
 import io.github.sophanitkeo.editingapp.core.photo.Affine
 import io.github.sophanitkeo.editingapp.core.photo.PhotoGeometry
 import io.github.sophanitkeo.editingapp.core.photo.PhotoScene
+import io.github.sophanitkeo.editingapp.core.activity.ActivityTrack
 import io.github.sophanitkeo.editingapp.render.FramePainter
 import io.github.sophanitkeo.editingapp.render.OverlayRenderer
 import io.github.sophanitkeo.editingapp.render.OverlayTarget
@@ -34,7 +35,8 @@ class PhotoRenderer(private val overlays: OverlayRenderer) {
     /**
      * [project] drawn on a new [width]×[height] bitmap from [photo]. The focus effect needs [mask], which marks the
      * athlete across the whole upright photo; without one, the photo is drawn without it. With [placeholders],
-     * overlays that have nothing to show yet are drawn faded, as in the editor.
+     * overlays that have nothing to show yet are drawn faded, as in the editor. Routes are drawn from [track], the
+     * linked watch activity's data.
      */
     fun render(
         project: PhotoProject,
@@ -43,6 +45,7 @@ class PhotoRenderer(private val overlays: OverlayRenderer) {
         height: Int,
         mask: Bitmap? = null,
         placeholders: Boolean = false,
+        track: ActivityTrack? = null,
     ): Bitmap {
         val output = createBitmap(width, height)
         val canvas = Canvas(output)
@@ -60,7 +63,7 @@ class PhotoRenderer(private val overlays: OverlayRenderer) {
         }
         PixelEffects.applyColorMatrix(output, LookMatrix.forLook(project.look))
         FramePainter.paint(canvas, width, height, NormalizedRect.FULL, Rgba.BLACK, project.look.adjustments.vignette)
-        overlays.draw(canvas, PhotoScene.of(project), OverlayTarget(width, height, placeholders))
+        overlays.draw(canvas, PhotoScene.of(project, track), OverlayTarget(width, height, placeholders))
         return output
     }
 

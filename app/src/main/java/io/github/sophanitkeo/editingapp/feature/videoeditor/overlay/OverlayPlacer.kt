@@ -1,5 +1,6 @@
 package io.github.sophanitkeo.editingapp.feature.videoeditor.overlay
 
+import io.github.sophanitkeo.editingapp.core.activity.ActivityTrack
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.PhotoProject
 import io.github.sophanitkeo.editingapp.core.model.Size
@@ -22,20 +23,21 @@ import kotlin.math.roundToInt
  */
 class OverlayPlacer(private val renderer: OverlayRenderer) {
 
-    fun place(project: VideoProject, overlay: OverlayItem): OverlayItem {
+    /** Places [overlay] on [project]'s video; a route is measured as [track], the linked activity's, draws it. */
+    fun place(project: VideoProject, overlay: OverlayItem, track: ActivityTrack? = null): OverlayItem {
         val size = CanvasMath.outputSize(project.canvas.aspect, MEASURE_SHORT_EDGE)
-        return place(overlay, OverlayTimeline(project).itemAt(overlay, overlay.startUs), project.sport, size)
+        return place(overlay, OverlayTimeline(project, track).itemAt(overlay, overlay.startUs), project.sport, size)
     }
 
     /** The same for a photo, as it's cropped. */
-    fun place(project: PhotoProject, overlay: OverlayItem): OverlayItem {
+    fun place(project: PhotoProject, overlay: OverlayItem, track: ActivityTrack? = null): OverlayItem {
         val aspect = PhotoGeometry.shownAspect(project)
         val size = if (aspect >= 1f) {
             Size((MEASURE_SHORT_EDGE * aspect).roundToInt(), MEASURE_SHORT_EDGE)
         } else {
             Size(MEASURE_SHORT_EDGE, max(1, (MEASURE_SHORT_EDGE / aspect).roundToInt()))
         }
-        return place(overlay, PhotoScene.itemOf(overlay), project.sport, size)
+        return place(overlay, PhotoScene.itemOf(overlay, project, track), project.sport, size)
     }
 
     private fun place(overlay: OverlayItem, item: SceneItem, sport: Sport, size: Size): OverlayItem {

@@ -1,5 +1,6 @@
 package io.github.sophanitkeo.editingapp.core.photo
 
+import io.github.sophanitkeo.editingapp.core.activity.ActivitySync
 import io.github.sophanitkeo.editingapp.core.model.CropAspect
 import io.github.sophanitkeo.editingapp.core.model.CropSpec
 import io.github.sophanitkeo.editingapp.core.model.FocusMode
@@ -279,7 +280,12 @@ object PhotoEdits {
      */
     fun relink(project: PhotoProject, uri: String, width: Int, height: Int): PhotoProject {
         if (width <= 0 || height <= 0) return project
-        val moved = project.copy(sourceUri = uri, sourceWidth = width, sourceHeight = height)
+        val moved = project.copy(
+            sourceUri = uri,
+            sourceWidth = width,
+            sourceHeight = height,
+            activity = project.activity?.let { ActivitySync.relink(it, project.sourceUri, uri) },
+        )
         if (moved == project) return project
         val sameShape = project.sourceWidth > 0 &&
             project.sourceHeight > 0 &&

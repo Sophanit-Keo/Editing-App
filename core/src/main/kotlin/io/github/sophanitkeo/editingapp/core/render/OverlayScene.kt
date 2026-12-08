@@ -1,12 +1,22 @@
 package io.github.sophanitkeo.editingapp.core.render
 
+import io.github.sophanitkeo.editingapp.core.activity.ActivityStats
+import io.github.sophanitkeo.editingapp.core.activity.ActivitySync
+import io.github.sophanitkeo.editingapp.core.activity.ActivityTrack
+import io.github.sophanitkeo.editingapp.core.activity.TrackPoint
+import io.github.sophanitkeo.editingapp.core.activity.TrackShape
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.Player
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
+import io.github.sophanitkeo.editingapp.core.model.RouteOverlay
+import io.github.sophanitkeo.editingapp.core.model.RouteStyle
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardKind
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
 import io.github.sophanitkeo.editingapp.core.model.Sport
+import io.github.sophanitkeo.editingapp.core.model.StatField
+import io.github.sophanitkeo.editingapp.core.model.StatsOverlay
+import io.github.sophanitkeo.editingapp.core.model.StatsSource
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.sports.RaceClock
 import io.github.sophanitkeo.editingapp.core.sports.ScoreTimeline
@@ -36,7 +46,39 @@ data class SceneItem(
     val score: ScoreState? = null,
     /** For race clocks: the race time as shown, or null when the footage there has no known race time. */
     val clockText: String? = null,
+    /** For stats from a watch activity: the fields with the activity's values at that moment. */
+    val stats: List<StatField>? = null,
+    /** For routes: the line and where the athlete is on it, or null without an activity to draw. */
+    val route: RouteFrame? = null,
 )
+
+/** A route or elevation profile as it looks at one moment: the line, and where the athlete is on it. */
+data class RouteFrame(
+    val shape: TrackShape,
+    /** Where the athlete is, or null when that isn't known. */
+    val marker: TrackPoint? = null,
+    /** How many of the shape's points are behind the athlete: that part of the line is done. */
+    val reached: Int = 0,
+) {
+    companion object {
+        /**
+         * [track]'s line for [style], with the athlete's place at [epochMs] (held at the start just before it, at the
+         * finish just after it); null when the activity has no such line.
+         */
+        fun of(track: ActivityTrack, style: RouteStyle, epochMs: Long?): RouteFrame? {
+            val shape = when (style) {
+                RouteStyle.MAP -> track.route
+                RouteStyle.ELEVATION -> track.elevationProfile
+            } ?: return null
+            val held = epochMs?.let(track::heldWithin) ?: return RouteFrame(shape)
+            val marker = when (style) {
+                RouteStyle.MAP -> track.routeMarkerAt(held)
+                RouteStyle.ELEVATION -> track.profileMarkerAt(held)
+            }
+            return RouteFrame(shape, marker, shape.reachedCount(held))
+        }
+    }
+}
 
 /**
  * Everything drawn over the video at one moment: the badge of the clip playing then, and the visible overlays,
@@ -57,9 +99,10 @@ data class OverlayScene(
 
 /**
  * Works out the [OverlayScene] at any moment of a project's timeline. Scores are worked out once, here, so each
- * moment costs a quick lookup: an export asks for every frame. Safe to use from any thread.
+ * moment costs a quick lookup: an export asks for every frame. [track] is the project's linked watch activity, read
+ * from its file, for stats and routes drawn from it. Safe to use from any thread.
  */
-class OverlayTimeline(private val project: VideoProject) {
+class OverlayTimeline(private val project: VideoProject, private val track: ActivityTrack? = null) {
 
     private val scoreTracks: Map<String, ScoreTrack> = project.overlays
         .filterIsInstance<ScoreboardOverlay>()
@@ -80,7 +123,29 @@ class OverlayTimeline(private val project: VideoProject) {
     fun itemAt(overlay: OverlayItem, timelineUs: Long): SceneItem = when (overlay) {
         is ScoreboardOverlay -> SceneItem(overlay, score = scoreAt(overlay, timelineUs))
         is RaceClockOverlay -> SceneItem(overlay, clockText = clockTextAt(overlay, timelineUs))
+        is StatsOverlay -> if (overlay.source == StatsSource.ACTIVITY) {
+            SceneItem(overlay, stats = ActivityStats.liveFields(overlay.fields, track, activityMomentAt(timelineUs, STATS_STEP_MS)))
+        } else {
+            SceneItem(overlay)
+        }
+        is RouteOverlay -> SceneItem(overlay, route = routeAt(overlay, timelineUs))
         else -> SceneItem(overlay)
+    }
+
+    /**
+     * The linked activity's time of the footage at [timelineUs], in whole steps of [stepMs], so that moments a frame
+     * apart look the same unless the values shown change.
+     */
+    fun activityMomentAt(timelineUs: Long, stepMs: Long = 1): Long? {
+        val link = project.activity ?: return null
+        val moment = ActivitySync.momentAt(project, link, timelineUs) ?: return null
+        return Math.floorDiv(moment, stepMs) * stepMs
+    }
+
+    private fun routeAt(overlay: RouteOverlay, timelineUs: Long): RouteFrame? {
+        val track = track ?: return null
+        val moment = if (overlay.showProgress) activityMomentAt(timelineUs, ROUTE_STEP_MS) else null
+        return RouteFrame.of(track, overlay.style, moment)
     }
 
     /** The score shown by [scoreboard] at [timelineUs]: every point recorded at or before then has been played. */
@@ -93,6 +158,14 @@ class OverlayTimeline(private val project: VideoProject) {
     private fun clipBadgeAt(timelineUs: Long): Badge? {
         if (timelineUs < 0 || timelineUs >= totalUs) return null
         return TimelineMath.locate(project.clips, timelineUs)?.clip?.badge
+    }
+
+    private companion object {
+        /** Stats from an activity change once a second, as on the watch. */
+        const val STATS_STEP_MS: Long = 1_000
+
+        /** The dot on a route moves ten times a second: smooth, without drawing every frame anew. */
+        const val ROUTE_STEP_MS: Long = 100
     }
 }
 
