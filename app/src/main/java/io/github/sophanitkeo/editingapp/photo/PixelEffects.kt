@@ -3,7 +3,10 @@ package io.github.sophanitkeo.editingapp.photo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
+import androidx.core.graphics.scale
 import io.github.sophanitkeo.editingapp.core.look.ColorMatrix
 import kotlin.math.max
 import kotlin.math.min
@@ -52,23 +55,32 @@ internal object PixelEffects {
     /**
      * Blurs [bitmap], which must be mutable, by about [radius] pixels. The blur is worked out on a copy shrunk in
      * halves, which is quicker and smoother, and drawn back over the whole bitmap.
+     *
+     * When [weighted], each pixel counts as much as it's opaque and the result is opaque: clear parts are filled
+     * from what's around them, and add nothing to it (see [BoxBlur.blur]).
      */
-    fun blur(bitmap: Bitmap, radius: Float) {
-        if (radius < 0.5f) return
+    fun blur(bitmap: Bitmap, radius: Float, weighted: Boolean = false) {
+        if (radius < MIN_BLUR_RADIUS) return
         var small = bitmap
         var factor = 1f
         // Shrink until the blur is a few pixels wide there: a box blur of a small radius looks best.
         while (radius / factor > SMALL_RADIUS * 2 && small.width >= 4 && small.height >= 4) {
-            val half = Bitmap.createScaledBitmap(small, small.width / 2, small.height / 2, true)
+            val half = small.scale(small.width / 2, small.height / 2)
             if (small !== bitmap) small.recycle()
             small = half
             factor *= 2f
         }
         if (small === bitmap) small = bitmap.copy(Bitmap.Config.ARGB_8888, true)
-        BoxBlur.blur(small, max(1, (radius / factor).roundToInt()))
-        Canvas(bitmap).drawBitmap(small, null, Rect(0, 0, bitmap.width, bitmap.height), Paint(Paint.FILTER_BITMAP_FLAG))
+        BoxBlur.blur(small, max(1, (radius / factor).roundToInt()), weighted = weighted)
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+        // A weighted blur is opaque, and takes the place of the clear parts.
+        if (weighted) paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC)
+        Canvas(bitmap).drawBitmap(small, null, Rect(0, 0, bitmap.width, bitmap.height), paint)
         small.recycle()
     }
+
+    /** Blurs smaller than this, in pixels, change nothing: [blur] leaves the bitmap as it is. */
+    const val MIN_BLUR_RADIUS: Float = 0.5f
 
     /** The blur radius worked at, in pixels of the shrunk copy. */
     private const val SMALL_RADIUS = 4f
@@ -77,20 +89,49 @@ internal object PixelEffects {
 /** Three box blurs in a row, which look much like a gaussian blur and take the same time for any radius. */
 internal object BoxBlur {
 
-    fun blur(bitmap: Bitmap, radius: Int, passes: Int = 3) {
+    /**
+     * Blurs [bitmap], which must be mutable, by [radius] pixels. When [weighted], each pixel counts as much as it's
+     * opaque, and the result is opaque: a clear pixel takes the colors of the opaque ones around it, or black if
+     * there are none within reach. Cut something out of a photo and a weighted blur fills the gap from around it,
+     * without what was cut out bleeding into the blur.
+     */
+    fun blur(bitmap: Bitmap, radius: Int, passes: Int = 3, weighted: Boolean = false) {
         if (radius < 1) return
         val width = bitmap.width
         val height = bitmap.height
         val pixels = IntArray(width * height)
         val turned = IntArray(width * height)
         bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+        // Weighting is averaging premultiplied colors, then dividing by the average opacity.
+        if (weighted) for (i in pixels.indices) pixels[i] = premultiply(pixels[i])
         repeat(passes) {
             // Each pass blurs the rows and stores them turned, so the second call blurs the columns and turns back.
             blurRowsAndTurn(pixels, turned, width, height, radius)
             blurRowsAndTurn(turned, pixels, height, width, radius)
         }
+        if (weighted) for (i in pixels.indices) pixels[i] = opaque(pixels[i])
         bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
     }
+
+    private fun premultiply(argb: Int): Int {
+        val a = argb ushr 24
+        val r = ((argb shr 16) and 0xFF) * a / 255
+        val g = ((argb shr 8) and 0xFF) * a / 255
+        val b = (argb and 0xFF) * a / 255
+        return (a shl 24) or (r shl 16) or (g shl 8) or b
+    }
+
+    /** The color of a premultiplied, blurred pixel, made opaque. */
+    private fun opaque(premultiplied: Int): Int {
+        val a = premultiplied ushr 24
+        if (a == 0) return OPAQUE_BLACK
+        val r = min(255, (((premultiplied shr 16) and 0xFF) * 255 + a / 2) / a)
+        val g = min(255, (((premultiplied shr 8) and 0xFF) * 255 + a / 2) / a)
+        val b = min(255, ((premultiplied and 0xFF) * 255 + a / 2) / a)
+        return OPAQUE_BLACK or (r shl 16) or (g shl 8) or b
+    }
+
+    private const val OPAQUE_BLACK = 0xFF shl 24
 
     private fun blurRowsAndTurn(source: IntArray, target: IntArray, width: Int, height: Int, radius: Int) {
         val window = 2 * radius + 1

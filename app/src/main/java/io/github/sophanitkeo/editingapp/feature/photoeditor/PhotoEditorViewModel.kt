@@ -1,10 +1,13 @@
 package io.github.sophanitkeo.editingapp.feature.photoeditor
 
+import android.graphics.Bitmap
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.CropAspect
+import io.github.sophanitkeo.editingapp.core.model.FocusEffect
+import io.github.sophanitkeo.editingapp.core.model.FocusMode
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
@@ -23,8 +26,13 @@ import io.github.sophanitkeo.editingapp.core.timeline.History
 import io.github.sophanitkeo.editingapp.data.ProjectFactory
 import io.github.sophanitkeo.editingapp.data.ProjectRepository
 import io.github.sophanitkeo.editingapp.photo.DecodedPhoto
+import io.github.sophanitkeo.editingapp.photo.FocusPainter
+import io.github.sophanitkeo.editingapp.photo.SubjectMask
+import io.github.sophanitkeo.editingapp.photo.SubjectMasker
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -37,11 +45,33 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.IOException
 import kotlin.math.abs
 
 /** A panel that takes the tool bar's place while it's open. */
-enum class PhotoPanel { CROP, LOOK, TEMPLATES }
+enum class PhotoPanel { CROP, LOOK, FOCUS, TEMPLATES }
+
+/** How looking for the athlete in the photo went, for the focus tool. */
+enum class SubjectStatus {
+    /** Nobody has asked yet: looking takes a moment, so it waits until focus is needed. */
+    NOT_LOOKED,
+    LOOKING,
+    FOUND,
+
+    /** Nothing in the photo stands out as its subject. */
+    NO_SUBJECT,
+
+    /** Google Play services is still getting ready; the editor looks again by itself in a moment. */
+    PREPARING,
+
+    /** Still not ready after a while: worth trying again later. */
+    NOT_READY,
+
+    /** This phone can't do it. */
+    UNSUPPORTED,
+    FAILED,
+}
 
 data class PhotoEditorUiState(
     val loading: Boolean = true,
@@ -54,6 +84,8 @@ data class PhotoEditorUiState(
     val template: PhotoTemplate? = null,
     /** The units new stats start in. */
     val units: UnitSystem = UnitSystem.METRIC,
+    /** Whether the athlete has been found, which the focus effect needs. */
+    val subject: SubjectStatus = SubjectStatus.NOT_LOOKED,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
 ) {
@@ -64,7 +96,11 @@ data class PhotoEditorUiState(
 sealed interface PhotoPreviewState {
     data object Loading : PhotoPreviewState
 
-    data class Ready(val photo: DecodedPhoto) : PhotoPreviewState
+    /** The photo as it was taken, upright, and [focused] when the project focuses on the athlete. */
+    data class Ready(val photo: DecodedPhoto, val focused: DecodedPhoto? = null) : PhotoPreviewState {
+        /** The photo to show with the project's edits. */
+        val edited: DecodedPhoto get() = focused ?: photo
+    }
 
     /** The photo can't be read: it was moved or deleted, or the app lost access to it. */
     data object Failed : PhotoPreviewState
@@ -85,6 +121,9 @@ sealed interface PhotoMessage {
  *
  * When the photo changes shape (a crop or a turn), the overlays follow: a template laid out by the app is laid out
  * again for the new shape, and other overlays move back onto the photo if they'd stick out.
+ *
+ * The focus effect needs to know where the athlete is. The editor looks for them once, when focus is first needed, and
+ * keeps their mask for the preview and the export.
  */
 class PhotoEditorViewModel(
     private val projectId: String,
@@ -100,6 +139,10 @@ class PhotoEditorViewModel(
     private val statsUnits: suspend () -> UnitSystem = { UnitSystem.METRIC },
     /** The words templates start with, for a photo of a sport. */
     private val templateWords: (Sport) -> TemplateWords,
+    /** Finds the athlete, for the focus effect. */
+    private val masker: SubjectMasker = SubjectMasker { SubjectMask.Unsupported },
+    /** Where the focus effect is drawn: heavy work, kept off the main thread. */
+    private val workDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val now: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
@@ -134,8 +177,22 @@ class PhotoEditorViewModel(
     private val saveLock = Mutex()
     private var lastSaved: PhotoProject? = null
 
+    /** The photo as decoded for the preview: the whole photo, upright, as it was taken. */
+    private var original: DecodedPhoto? = null
+
+    /** Where the athlete is across the whole upright photo, once found. */
+    private var subjectMask: Bitmap? = null
+    private var subjectJob: Job? = null
+
+    /** What the preview's focus effect is drawn from. A state flow: while one is drawn, only the latest waits. */
+    private val focusInputs = MutableStateFlow<FocusInputs?>(null)
+
+    /** The athlete's mask: the export draws the focus effect with it. Null until the athlete has been found. */
+    val mask: Bitmap? get() = subjectMask
+
     init {
         viewModelScope.launch { load() }
+        viewModelScope.launch { focusInputs.collect(::showFocus) }
     }
 
     private suspend fun load() {
@@ -157,7 +214,14 @@ class PhotoEditorViewModel(
         lastSaved = project
         publish()
         val photo = decode(project.sourceUri, PREVIEW_LONG_EDGE)
-        _preview.value = if (photo != null) PhotoPreviewState.Ready(photo) else PhotoPreviewState.Failed
+        if (photo == null) {
+            _preview.value = PhotoPreviewState.Failed
+            return
+        }
+        original = photo
+        _preview.value = PhotoPreviewState.Ready(photo)
+        if (needsSubject()) findSubject()
+        updateFocusInputs()
     }
 
     // ---- Panels and selection -------------------------------------------------------------------
@@ -165,6 +229,7 @@ class PhotoEditorViewModel(
     fun openPanel(panel: PhotoPanel) {
         finishContinuousEdit()
         _uiState.update { it.copy(panel = panel, selectedOverlayId = null) }
+        if (panel == PhotoPanel.FOCUS) findSubject()
     }
 
     fun closePanel() {
@@ -220,6 +285,102 @@ class PhotoEditorViewModel(
     /** A new look at once, as a tap gives: one undo step. */
     fun pickLook(look: Look) {
         edit { it.copy(look = look) }
+    }
+
+    // ---- Focus ----------------------------------------------------------------------------------
+
+    /**
+     * Focuses on the athlete with [mode], or stops with [FocusMode.NONE]. Focusing needs the athlete found first.
+     * One undo step.
+     */
+    fun setFocusMode(mode: FocusMode) {
+        if (mode != FocusMode.NONE && _uiState.value.subject != SubjectStatus.FOUND) return
+        edit { PhotoEdits.setFocusMode(it, mode) }
+    }
+
+    /** The focus effect's strength as a slider moves: continuous, one undo step per gesture. */
+    fun changeFocusStrength(strength: Float) {
+        editContinuously { PhotoEdits.setFocusStrength(it, strength) }
+    }
+
+    /**
+     * Looks for the athlete in the photo, unless that's already under way or settled. While Google Play services gets
+     * ready, it looks again every few seconds for a while. Calling it again after that, or after a failure, tries
+     * again.
+     */
+    fun findSubject() {
+        val photo = original ?: return
+        if (subjectJob?.isActive == true) return
+        when (_uiState.value.subject) {
+            SubjectStatus.FOUND, SubjectStatus.NO_SUBJECT, SubjectStatus.UNSUPPORTED -> return
+            else -> Unit
+        }
+        subjectJob = viewModelScope.launch {
+            setSubject(SubjectStatus.LOOKING)
+            repeat(MODEL_TRIES) { attempt ->
+                if (attempt > 0) delay(MODEL_RETRY_MS)
+                val status = when (val result = lookForSubject(photo.bitmap)) {
+                    is SubjectMask.Found -> {
+                        subjectMask = result.mask
+                        SubjectStatus.FOUND
+                    }
+                    SubjectMask.NoSubject -> SubjectStatus.NO_SUBJECT
+                    SubjectMask.Unsupported -> SubjectStatus.UNSUPPORTED
+                    SubjectMask.Failed -> SubjectStatus.FAILED
+                    SubjectMask.NotReady -> SubjectStatus.PREPARING
+                }
+                if (status != SubjectStatus.PREPARING) {
+                    setSubject(status)
+                    updateFocusInputs()
+                    return@launch
+                }
+                setSubject(SubjectStatus.PREPARING)
+            }
+            setSubject(SubjectStatus.NOT_READY)
+        }
+    }
+
+    private suspend fun lookForSubject(photo: Bitmap): SubjectMask = try {
+        masker.mask(photo)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Couldn't look for the athlete", e)
+        SubjectMask.Failed
+    }
+
+    private fun setSubject(status: SubjectStatus) {
+        _uiState.update { it.copy(subject = status) }
+    }
+
+    /** Whether the athlete is needed now: the focus panel is open, or the project focuses on them. */
+    private fun needsSubject(): Boolean =
+        _uiState.value.panel == PhotoPanel.FOCUS || present?.focus?.mode.let { it != null && it != FocusMode.NONE }
+
+    /** Has the preview's focus effect drawn again if what it's drawn from changed. */
+    private fun updateFocusInputs() {
+        val photo = original ?: return
+        val mask = subjectMask
+        val focus = present?.focus
+        focusInputs.value = if (mask != null && focus != null && focus.mode != FocusMode.NONE && focus.strength > 0f) {
+            FocusInputs(photo, mask, focus)
+        } else {
+            null
+        }
+    }
+
+    private suspend fun showFocus(inputs: FocusInputs?) {
+        val photo = original ?: return
+        val focused = inputs?.let { withContext(workDispatcher) { focusedOrNull(it) } }
+        _preview.value = PhotoPreviewState.Ready(photo, focused)
+    }
+
+    private fun focusedOrNull(inputs: FocusInputs): DecodedPhoto? = try {
+        FocusPainter.focused(inputs.photo, inputs.mask, inputs.focus)
+    } catch (e: OutOfMemoryError) {
+        // The preview goes on without the effect; the export draws it again, in parts if it has to.
+        Log.w(TAG, "No memory for the focus effect", e)
+        null
     }
 
     // ---- Overlays -------------------------------------------------------------------------------
@@ -401,6 +562,7 @@ class PhotoEditorViewModel(
 
     private fun onProjectChanged() {
         publish()
+        updateFocusInputs()
         scheduleSave()
     }
 
@@ -438,6 +600,9 @@ class PhotoEditorViewModel(
         }
     }
 
+    /** What the preview's focus effect is drawn from. Photos and masks are compared by identity. */
+    private data class FocusInputs(val photo: DecodedPhoto, val mask: Bitmap, val focus: FocusEffect)
+
     /** A template as tried: enough to lay it out again for another shape of photo, with the same IDs. */
     private class AppliedTemplate(
         val template: PhotoTemplate,
@@ -473,5 +638,11 @@ class PhotoEditorViewModel(
 
         /** Older templates tried count as overlays like any other. */
         private const val MAX_TEMPLATES_TRIED = 32
+
+        /** How often to look for the athlete while Google Play services gets ready: about two minutes in all. */
+        const val MODEL_TRIES: Int = 24
+
+        /** The wait between those looks. */
+        const val MODEL_RETRY_MS: Long = 5_000L
     }
 }

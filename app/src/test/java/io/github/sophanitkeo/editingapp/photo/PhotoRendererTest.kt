@@ -155,6 +155,50 @@ class PhotoRendererTest {
     }
 
     @Test
+    fun `a blurred background doesn't take on the athlete's colors`() {
+        // A dark athlete on the left half of a white photo, decoded from a JPEG: without alpha.
+        val photo = DecodedPhoto(
+            createBitmap(200, 100).apply {
+                eraseColor(Color.WHITE)
+                Canvas(this).drawRect(0f, 0f, 100f, 100f, Paint().apply { color = Color.BLACK })
+                setHasAlpha(false)
+            },
+            NormalizedRect.FULL,
+        )
+        val focus = FocusEffect(FocusMode.BLUR_BACKGROUND, strength = 1f)
+        val exported = renderer.render(project(200, 100).copy(focus = focus), photo, 200, 100, mask = leftHalfMask(200, 100))
+        val previewed = FocusPainter.focused(photo, leftHalfMask(200, 100), focus).bitmap
+        for (output in listOf(exported, previewed)) {
+            // Right next to the athlete, the background is as white as ever, and the athlete as dark.
+            assertColor(Color.WHITE, output.getPixel(101, 50), tolerance = 4)
+            assertColor(Color.BLACK, output.getPixel(98, 50))
+            assertEquals(0xFF, Color.alpha(output.getPixel(150, 50)))
+        }
+        assertTrue(!previewed.hasAlpha())
+    }
+
+    @Test
+    fun `the preview's focused copy maps the mask onto the part of the photo it holds`() {
+        val spotlight = FocusPainter.spotlight(1f)
+        val focus = FocusEffect(FocusMode.SPOTLIGHT, strength = 1f)
+        val whole = FocusPainter.focused(quarters, leftHalfMask(20, 15), focus)
+        assertColor(red, whole.bitmap.getPixel(5, 5))
+        assertColor(spotlight.apply(green), whole.bitmap.getPixel(35, 5), tolerance = 1)
+        // The photo it was made from is left as it was.
+        assertColor(green, quarters.bitmap.getPixel(35, 5))
+
+        // Only the right half of the photo was decoded, at 20×30: the athlete, on the left, isn't in it.
+        val rightHalf = DecodedPhoto(
+            Bitmap.createBitmap(quarters.bitmap, 20, 0, 20, 30),
+            NormalizedRect(0.5f, 0f, 1f, 1f),
+        )
+        val focused = FocusPainter.focused(rightHalf, leftHalfMask(20, 15), focus)
+        assertEquals(NormalizedRect(0.5f, 0f, 1f, 1f), focused.region)
+        assertColor(spotlight.apply(green), focused.bitmap.getPixel(2, 5), tolerance = 1)
+        assertColor(spotlight.apply(white), focused.bitmap.getPixel(17, 25), tolerance = 1)
+    }
+
+    @Test
     fun `a background blur keeps the athlete sharp`() {
         // Thin stripes, which a blur turns into an even gray.
         val stripes = DecodedPhoto(

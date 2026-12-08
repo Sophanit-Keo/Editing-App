@@ -97,6 +97,7 @@ fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
             placeNew = placer::place,
             statsUnits = { container.settingsRepository.settings.first().units },
             templateWords = { sport -> TemplateText.words(appContext.resources, sport) },
+            masker = container.subjectMasker,
         )
     }
     val overlayRenderer = remember(container) { container.overlayRenderer() }
@@ -161,6 +162,7 @@ fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
             tools = PhotoTools(
                 onCrop = { viewModel.openPanel(PhotoPanel.CROP) },
                 onLook = { viewModel.openPanel(PhotoPanel.LOOK) },
+                onFocus = { viewModel.openPanel(PhotoPanel.FOCUS) },
                 onTemplates = { viewModel.openPanel(PhotoPanel.TEMPLATES) },
                 onText = { addingText = true },
                 onScore = viewModel::addScoreboard,
@@ -181,6 +183,13 @@ fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
                 onChange = viewModel::changeLook,
                 onChangeFinished = viewModel::finishContinuousEdit,
                 onPick = viewModel::pickLook,
+                onDone = viewModel::closePanel,
+            ),
+            focusPanel = FocusPanelActions(
+                onMode = viewModel::setFocusMode,
+                onStrength = viewModel::changeFocusStrength,
+                onStrengthFinished = viewModel::finishContinuousEdit,
+                onTryAgain = viewModel::findSubject,
                 onDone = viewModel::closePanel,
             ),
             templatesPanel = TemplatesPanelActions(onTemplate = viewModel::applyTemplate, onDone = viewModel::closePanel),
@@ -208,6 +217,7 @@ class PhotoEditorActions(
     val onCropEnd: () -> Unit = {},
     val cropPanel: CropPanelActions = CropPanelActions(),
     val lookPanel: LookPanelActions = LookPanelActions(),
+    val focusPanel: FocusPanelActions = FocusPanelActions(),
     val templatesPanel: TemplatesPanelActions = TemplatesPanelActions(),
     /** A tap on an overlay on the photo, or on nothing (null). */
     val onSelectOverlay: (String?) -> Unit = {},
@@ -285,7 +295,7 @@ fun PhotoEditorContent(
 
 /**
  * The photo, as large as fits: cropped with its overlays on top, or whole under the crop box while it's being
- * cropped. While [comparing], it's shown without its look and overlays.
+ * cropped. While [comparing], it's shown without its look, focus effect and overlays.
  */
 @Composable
 private fun PhotoArea(
@@ -317,7 +327,7 @@ private fun PhotoArea(
                 )
                 is PhotoPreviewState.Ready -> {
                     PhotoCanvas(
-                        preview.photo,
+                        if (comparing) preview.photo else preview.edited,
                         project,
                         Modifier.fillMaxSize(),
                         wholePhoto = cropping,
@@ -350,7 +360,7 @@ private fun PhotoArea(
     }
 }
 
-/** Shows the photo without its look and overlays while it's held. A tap does the same for screen readers. */
+/** Shows the photo as it was taken while it's held. A tap does the same for screen readers. */
 @Composable
 private fun CompareButton(onCompare: (Boolean) -> Unit) {
     val latest by rememberUpdatedState(onCompare)
@@ -403,9 +413,10 @@ private fun BottomTools(
             state.panel == PhotoPanel.CROP -> CropPanel(project, actions.cropPanel)
             state.panel == PhotoPanel.LOOK ->
                 LookPanel(project.look, LookThumbnail(project.sourceUri), actions.lookPanel, applyToAll = false)
+            state.panel == PhotoPanel.FOCUS -> FocusPanel(project, state.subject, actions.focusPanel)
             state.panel == PhotoPanel.TEMPLATES -> TemplatesPanel(
                 project = project,
-                photo = (preview as? PhotoPreviewState.Ready)?.photo,
+                photo = (preview as? PhotoPreviewState.Ready)?.edited,
                 selected = state.template,
                 units = state.units,
                 renderer = overlayRenderer,

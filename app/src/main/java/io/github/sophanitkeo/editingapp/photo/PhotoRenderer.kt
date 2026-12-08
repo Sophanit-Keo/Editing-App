@@ -7,6 +7,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
+import androidx.core.graphics.createBitmap
 import io.github.sophanitkeo.editingapp.core.look.ColorMatrix
 import io.github.sophanitkeo.editingapp.core.look.LookMatrix
 import io.github.sophanitkeo.editingapp.core.model.FocusEffect
@@ -43,7 +44,7 @@ class PhotoRenderer(private val overlays: OverlayRenderer) {
         mask: Bitmap? = null,
         placeholders: Boolean = false,
     ): Bitmap {
-        val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val output = createBitmap(width, height)
         val canvas = Canvas(output)
         canvas.drawColor(Color.BLACK)
         val w = width.toFloat()
@@ -84,20 +85,55 @@ object FocusPainter {
      */
     fun apply(image: Bitmap, mask: Bitmap, maskMatrix: Matrix, focus: FocusEffect, photoShortEdge: Float) {
         val strength = focus.strength.coerceIn(0f, 1f)
-        if (focus.mode == FocusMode.NONE || strength == 0f) return
+        val blurRadius = strength * MAX_BLUR * photoShortEdge
+        val changes = when (focus.mode) {
+            FocusMode.NONE -> false
+            FocusMode.BLUR_BACKGROUND -> blurRadius >= PixelEffects.MIN_BLUR_RADIUS
+            FocusMode.SPOTLIGHT -> strength > 0f
+        }
+        if (!changes) return
         // The athlete, cut out of the photo before the background changes.
-        val subject = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
+        val subject = createBitmap(image.width, image.height)
         Canvas(subject).apply {
             drawBitmap(mask, maskMatrix, Paint(Paint.FILTER_BITMAP_FLAG))
             drawBitmap(image, 0f, 0f, Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN) })
         }
+        // Photos decoded from JPEGs have no alpha, so cutting out of them would only darken them: they get alpha
+        // for a while. Once the athlete is back, every pixel is opaque again.
+        val hadAlpha = image.hasAlpha()
         when (focus.mode) {
-            FocusMode.BLUR_BACKGROUND -> PixelEffects.blur(image, strength * MAX_BLUR * photoShortEdge)
+            FocusMode.BLUR_BACKGROUND -> {
+                // The athlete is taken out of the background before it's blurred, and the gap filled from around it:
+                // blurred with the background, the athlete would smear into it as a dark halo.
+                image.setHasAlpha(true)
+                val cutOut = Paint(Paint.FILTER_BITMAP_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT) }
+                Canvas(image).drawBitmap(mask, maskMatrix, cutOut)
+                PixelEffects.blur(image, blurRadius, weighted = true)
+            }
             FocusMode.SPOTLIGHT -> PixelEffects.applyColorMatrix(image, spotlight(strength))
             FocusMode.NONE -> Unit
         }
         Canvas(image).drawBitmap(subject, 0f, 0f, null)
         subject.recycle()
+        image.setHasAlpha(hadAlpha)
+    }
+
+    /**
+     * A copy of [photo] with [focus] applied, for the editor's preview. [mask] marks the athlete across the whole
+     * upright photo, of which [photo] holds a region. [photo] itself is left as it is.
+     */
+    fun focused(photo: DecodedPhoto, mask: Bitmap, focus: FocusEffect): DecodedPhoto {
+        val bitmap = photo.bitmap.copy(Bitmap.Config.ARGB_8888, true) ?: return photo
+        val region = photo.region
+        // The whole photo's size in the bitmap's pixels.
+        val photoWidth = bitmap.width / region.width
+        val photoHeight = bitmap.height / region.height
+        val maskMatrix = Matrix().apply {
+            setScale(photoWidth / mask.width, photoHeight / mask.height)
+            postTranslate(-region.left * photoWidth, -region.top * photoHeight)
+        }
+        apply(bitmap, mask, maskMatrix, focus, min(photoWidth, photoHeight))
+        return DecodedPhoto(bitmap, region)
     }
 
     /** The background of a spotlight: faded toward gray and darkened, more so with [strength]. */

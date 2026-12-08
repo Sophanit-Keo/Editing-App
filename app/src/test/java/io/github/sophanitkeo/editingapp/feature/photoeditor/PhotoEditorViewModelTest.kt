@@ -10,6 +10,8 @@ import io.github.sophanitkeo.editingapp.core.model.Adjustments
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.CropAspect
 import io.github.sophanitkeo.editingapp.core.model.FilterId
+import io.github.sophanitkeo.editingapp.core.model.FocusEffect
+import io.github.sophanitkeo.editingapp.core.model.FocusMode
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
@@ -30,6 +32,8 @@ import io.github.sophanitkeo.editingapp.core.store.ProjectStore
 import io.github.sophanitkeo.editingapp.data.ProjectFactory
 import io.github.sophanitkeo.editingapp.data.ProjectRepository
 import io.github.sophanitkeo.editingapp.photo.DecodedPhoto
+import io.github.sophanitkeo.editingapp.photo.SubjectMask
+import io.github.sophanitkeo.editingapp.photo.SubjectMasker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -40,12 +44,15 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -103,6 +110,7 @@ class PhotoEditorViewModelTest {
         saved: PhotoProject? = photo,
         readable: Boolean = true,
         units: UnitSystem = UnitSystem.METRIC,
+        masker: SubjectMasker = SubjectMasker { SubjectMask.Unsupported },
     ): PhotoEditorViewModel {
         if (saved != null) projects.save(saved)
         val factory = viewModelFactory {
@@ -122,6 +130,8 @@ class PhotoEditorViewModelTest {
                     },
                     statsUnits = { units },
                     templateWords = { words },
+                    masker = masker,
+                    workDispatcher = dispatcher,
                     now = { 5_000L },
                 )
             }
@@ -132,6 +142,25 @@ class PhotoEditorViewModelTest {
     }
 
     private val PhotoEditorViewModel.project: PhotoProject get() = uiState.value.project!!
+
+    private val PhotoEditorViewModel.subject: SubjectStatus get() = uiState.value.subject
+
+    private val PhotoEditorViewModel.shown: PhotoPreviewState.Ready get() = preview.value as PhotoPreviewState.Ready
+
+    /** Where the fake segmenter finds the athlete. */
+    private val athlete = Bitmap.createBitmap(8, 6, Bitmap.Config.ALPHA_8).apply { eraseColor(0xFF000000.toInt()) }
+
+    /** The photos the fake segmenter was given. */
+    private val looked = mutableListOf<Bitmap>()
+
+    /** A segmenter that answers with [answers] in turn, the last one from then on. */
+    private fun segmenter(vararg answers: SubjectMask): SubjectMasker {
+        val left = ArrayDeque(answers.toList())
+        return SubjectMasker { photo ->
+            looked += photo
+            if (left.size > 1) left.removeFirst() else left.first()
+        }
+    }
 
     private val PhotoEditorViewModel.overlays: List<OverlayItem> get() = project.overlays
 
@@ -402,5 +431,145 @@ class PhotoEditorViewModelTest {
         store.clear()
         advanceUntilIdle()
         assertTrue((projects.load("p1") as PhotoProject).flipHorizontal)
+    }
+
+    // ---- Focus ----------------------------------------------------------------------------------
+
+    @Test
+    fun `the athlete is looked for once, when the focus panel first opens`() = runTest(dispatcher) {
+        val vm = editor(masker = segmenter(SubjectMask.Found(athlete)))
+        // Looking takes a moment: it waits until focus is needed.
+        assertEquals(SubjectStatus.NOT_LOOKED, vm.subject)
+        assertTrue(looked.isEmpty())
+
+        vm.openPanel(PhotoPanel.FOCUS)
+        advanceUntilIdle()
+        assertEquals(SubjectStatus.FOUND, vm.subject)
+        assertEquals(listOf(bitmap), looked)
+        assertSame(athlete, vm.mask)
+
+        vm.closePanel()
+        vm.openPanel(PhotoPanel.FOCUS)
+        advanceUntilIdle()
+        assertEquals(1, looked.size)
+    }
+
+    @Test
+    fun `focus effects wait for the athlete, and the preview shows them`() = runTest(dispatcher) {
+        val vm = editor(masker = segmenter(SubjectMask.Found(athlete)))
+        vm.setFocusMode(FocusMode.BLUR_BACKGROUND)
+        assertEquals(FocusEffect(), vm.project.focus)
+
+        vm.openPanel(PhotoPanel.FOCUS)
+        advanceUntilIdle()
+        vm.setFocusMode(FocusMode.BLUR_BACKGROUND)
+        advanceUntilIdle()
+        assertEquals(FocusMode.BLUR_BACKGROUND, vm.project.focus.mode)
+        assertSame(bitmap, vm.shown.photo.bitmap)
+        val focused = checkNotNull(vm.shown.focused)
+        assertNotSame(bitmap, focused.bitmap)
+        assertSame(focused, vm.shown.edited)
+
+        // A slider's gesture is one undo step.
+        vm.changeFocusStrength(0.3f)
+        vm.changeFocusStrength(0.9f)
+        vm.finishContinuousEdit()
+        advanceUntilIdle()
+        assertEquals(0.9f, vm.project.focus.strength)
+        vm.undo()
+        assertEquals(FocusEffect(FocusMode.BLUR_BACKGROUND), vm.project.focus)
+        vm.undo()
+        advanceUntilIdle()
+        assertEquals(FocusEffect(), vm.project.focus)
+        assertNull(vm.shown.focused)
+        assertSame(bitmap, vm.shown.edited.bitmap)
+    }
+
+    @Test
+    fun `a photo saved with focus looks for the athlete as it opens`() = runTest(dispatcher) {
+        val vm = editor(
+            saved = photo.copy(focus = FocusEffect(FocusMode.SPOTLIGHT)),
+            masker = segmenter(SubjectMask.Found(athlete)),
+        )
+        assertEquals(SubjectStatus.FOUND, vm.subject)
+        assertEquals(1, looked.size)
+        assertNotNull(vm.shown.focused)
+    }
+
+    @Test
+    fun `while Google Play services gets ready, the editor looks again`() = runTest(dispatcher) {
+        val vm = editor(masker = segmenter(SubjectMask.NotReady, SubjectMask.NotReady, SubjectMask.Found(athlete)))
+        vm.openPanel(PhotoPanel.FOCUS)
+        runCurrent()
+        assertEquals(SubjectStatus.PREPARING, vm.subject)
+        assertEquals(1, looked.size)
+        // Asking again meanwhile doesn't start another search.
+        vm.findSubject()
+        advanceTimeBy(PhotoEditorViewModel.MODEL_RETRY_MS)
+        runCurrent()
+        assertEquals(2, looked.size)
+
+        advanceUntilIdle()
+        assertEquals(SubjectStatus.FOUND, vm.subject)
+        assertEquals(3, looked.size)
+    }
+
+    @Test
+    fun `still not ready after a while, it can be tried again`() = runTest(dispatcher) {
+        var ready = false
+        val vm = editor(
+            masker = SubjectMasker { photo ->
+                looked += photo
+                if (ready) SubjectMask.Found(athlete) else SubjectMask.NotReady
+            },
+        )
+        vm.openPanel(PhotoPanel.FOCUS)
+        advanceUntilIdle()
+        assertEquals(SubjectStatus.NOT_READY, vm.subject)
+        assertEquals(PhotoEditorViewModel.MODEL_TRIES, looked.size)
+
+        ready = true
+        vm.findSubject()
+        advanceUntilIdle()
+        assertEquals(SubjectStatus.FOUND, vm.subject)
+    }
+
+    @Test
+    fun `a failure can be tried again`() = runTest(dispatcher) {
+        var calls = 0
+        val vm = editor(
+            masker = SubjectMasker {
+                if (calls++ == 0) error("The segmenter broke") else SubjectMask.Found(athlete)
+            },
+        )
+        vm.openPanel(PhotoPanel.FOCUS)
+        advanceUntilIdle()
+        assertEquals(SubjectStatus.FAILED, vm.subject)
+        vm.setFocusMode(FocusMode.SPOTLIGHT)
+        assertEquals(FocusMode.NONE, vm.project.focus.mode)
+
+        vm.findSubject()
+        advanceUntilIdle()
+        assertEquals(SubjectStatus.FOUND, vm.subject)
+    }
+
+    @Test
+    fun `no athlete in the photo is settled`() = runTest(dispatcher) {
+        val vm = editor(masker = segmenter(SubjectMask.NoSubject))
+        vm.openPanel(PhotoPanel.FOCUS)
+        advanceUntilIdle()
+        assertEquals(SubjectStatus.NO_SUBJECT, vm.subject)
+        vm.findSubject()
+        advanceUntilIdle()
+        assertEquals(1, looked.size)
+        assertNull(vm.mask)
+    }
+
+    @Test
+    fun `a phone without Google Play services can't focus`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.openPanel(PhotoPanel.FOCUS)
+        advanceUntilIdle()
+        assertEquals(SubjectStatus.UNSUPPORTED, vm.subject)
     }
 }

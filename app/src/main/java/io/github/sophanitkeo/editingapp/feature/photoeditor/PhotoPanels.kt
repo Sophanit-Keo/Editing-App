@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,6 +22,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesomeMosaic
+import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Flip
@@ -29,12 +31,16 @@ import androidx.compose.material.icons.filled.PhotoFilter
 import androidx.compose.material.icons.filled.Rotate90DegreesCw
 import androidx.compose.material.icons.filled.Scoreboard
 import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.sophanitkeo.editingapp.R
 import io.github.sophanitkeo.editingapp.core.model.CropAspect
+import io.github.sophanitkeo.editingapp.core.model.FocusMode
 import io.github.sophanitkeo.editingapp.core.model.PhotoProject
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.photo.PhotoEdits
@@ -56,16 +63,19 @@ import io.github.sophanitkeo.editingapp.core.photo.PhotoTemplate
 import io.github.sophanitkeo.editingapp.core.photo.PhotoTemplates
 import io.github.sophanitkeo.editingapp.feature.videoeditor.ToolButton
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.ChoiceChip
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.LabeledSlider
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.PanelFrame
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.ToolDivider
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.ToolRow
 import io.github.sophanitkeo.editingapp.photo.DecodedPhoto
 import io.github.sophanitkeo.editingapp.render.OverlayRenderer
+import kotlin.math.roundToInt
 
 /** What the photo editor's tool bar can do. Defaults do nothing, for previews and tests. */
 class PhotoTools(
     val onCrop: () -> Unit = {},
     val onLook: () -> Unit = {},
+    val onFocus: () -> Unit = {},
     val onTemplates: () -> Unit = {},
     val onText: () -> Unit = {},
     val onScore: () -> Unit = {},
@@ -85,6 +95,7 @@ fun PhotoToolbar(tools: PhotoTools, modifier: Modifier = Modifier) {
         ToolButton(Icons.Filled.AutoAwesomeMosaic, R.string.tool_templates, tools.onTemplates, enabled = true)
         ToolButton(Icons.Filled.Crop, R.string.tool_crop, tools.onCrop, enabled = true)
         ToolButton(Icons.Filled.PhotoFilter, R.string.tool_look, tools.onLook, enabled = true)
+        ToolButton(Icons.Filled.CenterFocusStrong, R.string.tool_focus, tools.onFocus, enabled = true)
         ToolButton(Icons.Filled.TextFields, R.string.tool_text, tools.onText, enabled = true)
         ToolButton(Icons.Filled.Scoreboard, R.string.tool_score, tools.onScore, enabled = true)
         ToolButton(Icons.Filled.Insights, R.string.tool_stats, tools.onStats, enabled = true)
@@ -141,6 +152,100 @@ private fun aspectLabel(aspect: CropAspect): String = when (aspect) {
     CropAspect.ORIGINAL -> stringResource(R.string.crop_original)
     else -> "${aspect.width}:${aspect.height}"
 }
+
+/** What the focus panel can ask for. Defaults do nothing, for previews and tests. */
+class FocusPanelActions(
+    val onMode: (FocusMode) -> Unit = {},
+    val onStrength: (Float) -> Unit = {},
+    val onStrengthFinished: () -> Unit = {},
+    val onTryAgain: () -> Unit = {},
+    val onDone: () -> Unit = {},
+)
+
+/**
+ * Bringing the athlete forward: blurring or dimming everything else. The effects need the athlete found in the photo
+ * first; until then, or if they can't be, a note says why.
+ */
+@Composable
+fun FocusPanel(project: PhotoProject, subject: SubjectStatus, actions: FocusPanelActions, modifier: Modifier = Modifier) {
+    val found = subject == SubjectStatus.FOUND
+    val focus = project.focus
+    PanelFrame(
+        tabs = listOf(R.string.panel_tab_focus),
+        tab = 0,
+        onTab = {},
+        onDone = actions.onDone,
+        modifier = modifier,
+    ) {
+        Column {
+            ToolRow {
+                FOCUS_MODES.forEach { (mode, label) ->
+                    ChoiceChip(
+                        selected = focus.mode == mode,
+                        label = stringResource(label),
+                        onClick = { actions.onMode(mode) },
+                        enabled = found || mode == FocusMode.NONE,
+                    )
+                }
+            }
+            if (found) {
+                LabeledSlider(
+                    label = stringResource(R.string.focus_strength),
+                    value = focus.strength,
+                    valueText = stringResource(R.string.volume_percent, (focus.strength * 100f).roundToInt()),
+                    onValueChange = actions.onStrength,
+                    onValueChangeFinished = actions.onStrengthFinished,
+                    enabled = focus.mode != FocusMode.NONE,
+                )
+            } else {
+                SubjectNote(subject, actions.onTryAgain)
+            }
+        }
+    }
+}
+
+private val FOCUS_MODES = listOf(
+    FocusMode.NONE to R.string.focus_off,
+    FocusMode.BLUR_BACKGROUND to R.string.focus_blur,
+    FocusMode.SPOTLIGHT to R.string.focus_spotlight,
+)
+
+/** Why the focus effects can't be used yet, or at all, with a way to try again where that may help. */
+@Composable
+private fun SubjectNote(subject: SubjectStatus, onTryAgain: () -> Unit) {
+    val busy = subject in BUSY
+    val message = when (subject) {
+        SubjectStatus.NOT_LOOKED, SubjectStatus.LOOKING, SubjectStatus.FOUND -> R.string.focus_looking
+        SubjectStatus.PREPARING -> R.string.focus_preparing
+        SubjectStatus.NOT_READY -> R.string.focus_not_ready
+        SubjectStatus.NO_SUBJECT -> R.string.focus_no_subject
+        SubjectStatus.UNSUPPORTED -> R.string.focus_unsupported
+        SubjectStatus.FAILED -> R.string.focus_failed
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 16.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+        Text(
+            stringResource(message),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        if (subject == SubjectStatus.FAILED || subject == SubjectStatus.NOT_READY) {
+            TextButton(onClick = onTryAgain) { Text(stringResource(R.string.action_try_again)) }
+        }
+    }
+}
+
+/** While looking for the athlete is under way. */
+private val BUSY = setOf(SubjectStatus.NOT_LOOKED, SubjectStatus.LOOKING, SubjectStatus.PREPARING)
 
 /** What the templates panel can ask for. Defaults do nothing, for previews and tests. */
 class TemplatesPanelActions(

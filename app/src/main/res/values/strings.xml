@@ -327,8 +327,10 @@
     <!-- Photo editor -->
     <string name="tool_crop">Crop</string>
     <string name="tool_templates">Templates</string>
+    <string name="tool_focus">Focus</string>
     <string name="panel_tab_crop">Crop</string>
     <string name="panel_tab_templates">Templates</string>
+    <string name="panel_tab_focus">Focus</string>
     <string name="action_rotate">Rotate</string>
     <string name="action_flip">Flip</string>
     <string name="action_compare">Hold to compare with the original</string>
@@ -336,6 +338,16 @@
     <string name="crop_original">Original</string>
     <string name="crop_box">Crop box. Drag inside to move it, or a corner to resize it.</string>
     <string name="photo_preview_failed">This photo can\'t be opened. It may have been moved or deleted.</string>
+    <string name="focus_off">Off</string>
+    <string name="focus_blur">Blur background</string>
+    <string name="focus_spotlight">Spotlight</string>
+    <string name="focus_strength">Strength</string>
+    <string name="focus_looking">Finding the athlete…</string>
+    <string name="focus_preparing">Google Play services is getting the focus tool ready. The first time can take a minute.</string>
+    <string name="focus_not_ready">The focus tool isn\'t ready yet. Check your internet connection, then try again.</string>
+    <string name="focus_no_subject">No athlete stands out in this photo, so there\'s nothing to focus on.</string>
+    <string name="focus_unsupported">Focus needs an up-to-date Google Play services, which this phone doesn\'t have.</string>
+    <string name="focus_failed">Couldn\'t find the athlete in this photo.</string>
     <string name="templates_hint">Tap a template to try it, and again to take it away. Tap its parts on the photo to make them yours.</string>
     <string name="template_race_result">Race result</string>
     <string name="template_activity_stats">Activity stats</string>

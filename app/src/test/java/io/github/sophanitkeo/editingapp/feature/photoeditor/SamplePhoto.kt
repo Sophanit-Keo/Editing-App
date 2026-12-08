@@ -1,5 +1,6 @@
 package io.github.sophanitkeo.editingapp.feature.photoeditor
 
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
@@ -44,9 +45,26 @@ object SamplePhoto {
             canvas.drawLine(w / 2f + i * w * 0.035f, horizon, w / 2f + i * w * 0.32f, h, lane)
         }
 
-        // The runner, mid-stride.
+        drawRunner(canvas, w, h, 0xFF1C1E24.toInt())
+        // A race bib.
+        canvas.drawRect(
+            w * 0.5f - h * 0.012f, h * 0.47f, w * 0.5f + h * 0.03f, h * 0.52f,
+            Paint().apply { color = 0xFFF4F4F4.toInt() },
+        )
+        return DecodedPhoto(bitmap, NormalizedRect.FULL)
+    }
+
+    /** Where the runner of [runner] is, as the segmenter would find them: opaque on the runner, clear elsewhere. */
+    fun runnerMask(width: Int, height: Int): Bitmap {
+        val mask = createBitmap(width, height, Bitmap.Config.ALPHA_8)
+        drawRunner(Canvas(mask), width.toFloat(), height.toFloat(), 0xFF000000.toInt())
+        return mask
+    }
+
+    /** The runner, mid-stride, in [color]. */
+    private fun drawRunner(canvas: Canvas, w: Float, h: Float, color: Int) {
         val body = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF1C1E24.toInt()
+            this.color = color
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
@@ -55,7 +73,7 @@ object SamplePhoto {
         val x = w * 0.5f
         val hip = h * 0.6f
         val shoulder = h * 0.43f
-        canvas.drawCircle(x + h * 0.02f, h * 0.36f, h * 0.04f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = body.color })
+        canvas.drawCircle(x + h * 0.02f, h * 0.36f, h * 0.04f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color })
         canvas.drawLine(x + h * 0.012f, shoulder, x - h * 0.01f, hip, body)
         canvas.drawPath(
             Path().apply {
@@ -74,11 +92,5 @@ object SamplePhoto {
             },
             body,
         )
-        // A race bib.
-        canvas.drawRect(
-            x - h * 0.012f, h * 0.47f, x + h * 0.03f, h * 0.52f,
-            Paint().apply { color = 0xFFF4F4F4.toInt() },
-        )
-        return DecodedPhoto(bitmap, NormalizedRect.FULL)
     }
 }

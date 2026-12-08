@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Build
 import android.util.Log
 import androidx.annotation.RequiresApi
+import androidx.core.graphics.createBitmap
 import androidx.exifinterface.media.ExifInterface
 import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
 import io.github.sophanitkeo.editingapp.core.photo.DecodePlan
@@ -100,7 +101,7 @@ class PhotoDecoder(private val context: Context) {
         if (crop == null && upright.width == outputWidth && upright.height == outputHeight) {
             return DecodedPhoto(upright, plan.region)
         }
-        val output = Bitmap.createBitmap(outputWidth, outputHeight, Bitmap.Config.ARGB_8888)
+        val output = createBitmap(outputWidth, outputHeight)
         val matrix = Matrix().apply {
             setScale(plan.width / upright.width.toFloat(), plan.height / upright.height.toFloat())
             postTranslate(-(crop?.left ?: 0).toFloat(), -(crop?.top ?: 0).toFloat())

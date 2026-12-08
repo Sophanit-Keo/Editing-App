@@ -106,6 +106,9 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.video)
 
+    // Finds the athlete in a photo, for the focus tool. Google Play services downloads the model on first use.
+    implementation(libs.mlkit.subject.segmentation)
+
     testImplementation(libs.junit4)
     testImplementation(libs.robolectric)
     testImplementation(libs.roborazzi)

@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.sophanitkeo.editingapp.core.model.CropAspect
+import io.github.sophanitkeo.editingapp.core.model.FocusMode
 import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
 import io.github.sophanitkeo.editingapp.core.model.PhotoProject
 import io.github.sophanitkeo.editingapp.core.model.Sport
@@ -73,6 +74,7 @@ class PhotoEditorScreenTest {
                 tools = PhotoTools(
                     onCrop = { calls += "crop" },
                     onLook = { calls += "look" },
+                    onFocus = { calls += "focus" },
                     onTemplates = { calls += "templates" },
                     onText = { calls += "text" },
                     onScore = { calls += "score" },
@@ -82,11 +84,11 @@ class PhotoEditorScreenTest {
             ),
         )
 
-        for (tool in listOf("Templates", "Crop", "Look", "Text", "Score", "Stats", "Stickers")) {
+        for (tool in listOf("Templates", "Crop", "Look", "Focus", "Text", "Score", "Stats", "Stickers")) {
             compose.onNodeWithText(tool).performScrollTo().performClick()
         }
 
-        assertEquals(listOf("templates", "crop", "look", "text", "score", "stats", "stickers"), calls)
+        assertEquals(listOf("templates", "crop", "look", "focus", "text", "score", "stats", "stickers"), calls)
     }
 
     @Test
@@ -156,6 +158,51 @@ class PhotoEditorScreenTest {
         compose.onNodeWithText("Athlete spotlight").performScrollTo().performClick()
 
         assertEquals(listOf(PhotoTemplate.MATCH_RESULT, PhotoTemplate.ATHLETE_SPOTLIGHT), tried)
+    }
+
+    @Test
+    fun `once the athlete is found, the focus panel picks an effect`() {
+        val modes = mutableListOf<FocusMode>()
+        show(
+            ready(panel = PhotoPanel.FOCUS).copy(subject = SubjectStatus.FOUND),
+            actions = PhotoEditorActions(
+                focusPanel = FocusPanelActions(onMode = { modes += it }, onDone = { calls += "done" }),
+            ),
+        )
+
+        compose.onNodeWithText("Blur background").performClick()
+        compose.onNodeWithText("Spotlight").performClick()
+        compose.onNodeWithText("Off").performClick()
+        compose.onNodeWithText("Strength").assertExists()
+        compose.onNodeWithContentDescription("Done").performClick()
+
+        assertEquals(listOf(FocusMode.BLUR_BACKGROUND, FocusMode.SPOTLIGHT, FocusMode.NONE), modes)
+        assertEquals(listOf("done"), calls)
+    }
+
+    @Test
+    fun `focus effects wait for the athlete, and a failure can be tried again`() {
+        show(
+            ready(panel = PhotoPanel.FOCUS).copy(subject = SubjectStatus.FAILED),
+            actions = PhotoEditorActions(focusPanel = FocusPanelActions(onTryAgain = { calls += "again" })),
+        )
+
+        compose.onNodeWithText("Blur background").assertIsNotEnabled()
+        compose.onNodeWithText("Spotlight").assertIsNotEnabled()
+        compose.onNodeWithText("Off").assertIsEnabled()
+        compose.onNodeWithText("Strength").assertDoesNotExist()
+        compose.onNodeWithText("Couldn't find the athlete in this photo.").assertExists()
+        compose.onNodeWithText("Try again").performClick()
+
+        assertEquals(listOf("again"), calls)
+    }
+
+    @Test
+    fun `a photo with no athlete says there's nothing to focus on`() {
+        show(ready(panel = PhotoPanel.FOCUS).copy(subject = SubjectStatus.NO_SUBJECT))
+
+        compose.onNodeWithText("No athlete stands out", substring = true).assertExists()
+        compose.onNodeWithText("Try again").assertDoesNotExist()
     }
 
     @Test

@@ -3,6 +3,8 @@ package io.github.sophanitkeo.editingapp.core.photo
 import io.github.sophanitkeo.editingapp.core.assertRectEquals
 import io.github.sophanitkeo.editingapp.core.model.CropAspect
 import io.github.sophanitkeo.editingapp.core.model.CropSpec
+import io.github.sophanitkeo.editingapp.core.model.FocusEffect
+import io.github.sophanitkeo.editingapp.core.model.FocusMode
 import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
 import io.github.sophanitkeo.editingapp.core.model.PhotoExportSettings
 import io.github.sophanitkeo.editingapp.core.model.PhotoProject
@@ -186,6 +188,18 @@ class PhotoEditsTest {
         // The original shape is the whole photo's shape: 1 in normalized units.
         assertEquals(1f, PhotoGeometry.normalizedCropRatio(PhotoEdits.setCropAspect(landscape, CropAspect.ORIGINAL))!!, 1e-5f)
         assertNull(PhotoGeometry.normalizedCropRatio(photo(0, 0)))
+    }
+
+    @Test
+    fun `focus mode and strength`() {
+        val blurred = PhotoEdits.setFocusMode(photo(), FocusMode.BLUR_BACKGROUND)
+        assertEquals(FocusEffect(FocusMode.BLUR_BACKGROUND, strength = 0.6f), blurred.focus)
+        // Switching the mode keeps the strength chosen.
+        val strong = PhotoEdits.setFocusStrength(blurred, 0.9f)
+        assertEquals(FocusEffect(FocusMode.SPOTLIGHT, strength = 0.9f), PhotoEdits.setFocusMode(strong, FocusMode.SPOTLIGHT).focus)
+        assertEquals(1f, PhotoEdits.setFocusStrength(blurred, 1.5f).focus.strength)
+        assertEquals(0f, PhotoEdits.setFocusStrength(blurred, -0.2f).focus.strength)
+        assertEquals(blurred, PhotoEdits.setFocusStrength(blurred, Float.NaN))
     }
 
     @Test

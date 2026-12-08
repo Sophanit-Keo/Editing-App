@@ -2,6 +2,7 @@ package io.github.sophanitkeo.editingapp.core.photo
 
 import io.github.sophanitkeo.editingapp.core.model.CropAspect
 import io.github.sophanitkeo.editingapp.core.model.CropSpec
+import io.github.sophanitkeo.editingapp.core.model.FocusMode
 import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
 import io.github.sophanitkeo.editingapp.core.model.PhotoProject
 import io.github.sophanitkeo.editingapp.core.model.Size
@@ -251,6 +252,16 @@ object PhotoEdits {
     /** Undoes turning, mirroring and cropping: the photo as it was taken. */
     fun resetGeometry(project: PhotoProject): PhotoProject =
         project.copy(rotationQuarterTurns = 0, flipHorizontal = false, crop = CropSpec())
+
+    /** Focuses on the athlete with [mode], or stops with [FocusMode.NONE]. The strength stays as it was. */
+    fun setFocusMode(project: PhotoProject, mode: FocusMode): PhotoProject =
+        project.copy(focus = project.focus.copy(mode = mode))
+
+    /** How strongly the focus effect works, from 0 (not at all) to 1. */
+    fun setFocusStrength(project: PhotoProject, strength: Float): PhotoProject {
+        val clamped = if (strength.isNaN()) project.focus.strength else strength.coerceIn(0f, 1f)
+        return project.copy(focus = project.focus.copy(strength = clamped))
+    }
 
     /** Zooms the crop around its center by [factor] (above 1 zooms in), keeping it inside the image. */
     fun zoomCrop(project: PhotoProject, factor: Float): PhotoProject {

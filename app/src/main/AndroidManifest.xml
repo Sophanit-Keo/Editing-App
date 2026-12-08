@@ -25,6 +25,12 @@
         android:theme="@style/Theme.EditingApp"
         tools:targetApi="33">
 
+        <!-- The photo editor's focus tool finds the athlete with ML Kit. Google Play services downloads its model
+             with the app from the Play Store, or else the first time it's used. -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="subject_segment" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

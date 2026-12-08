@@ -29,6 +29,8 @@ import io.github.sophanitkeo.editingapp.media.Purpose
 import io.github.sophanitkeo.editingapp.media.VideoExporter
 import io.github.sophanitkeo.editingapp.media.effects.OverlayTimelineLayer
 import io.github.sophanitkeo.editingapp.media.effects.TimelineLayer
+import io.github.sophanitkeo.editingapp.photo.MlKitSubjectMasker
+import io.github.sophanitkeo.editingapp.photo.SubjectMasker
 import io.github.sophanitkeo.editingapp.render.OverlayFonts
 import io.github.sophanitkeo.editingapp.render.OverlayRenderer
 import io.github.sophanitkeo.editingapp.render.OverlayStrings
@@ -70,6 +72,9 @@ class AppContainer(context: Context) {
 
     /** A renderer for one screen or one export. Renderers keep what they've laid out and aren't shared across threads. */
     fun overlayRenderer(): OverlayRenderer = OverlayRenderer(overlayFonts, OverlayStrings.from(appContext.resources))
+
+    /** Finds the athlete in photos, for the photo editor's focus tool. */
+    val subjectMasker: SubjectMasker by lazy { MlKitSubjectMasker(appContext) }
 
     /** Exports run in WorkManager, which starts on first use. */
     val exportQueue: ExportQueue by lazy { WorkExportQueue(appContext) }

@@ -10,6 +10,8 @@ import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.sophanitkeo.editingapp.core.model.CropAspect
 import io.github.sophanitkeo.editingapp.core.model.FilterId
+import io.github.sophanitkeo.editingapp.core.model.FocusEffect
+import io.github.sophanitkeo.editingapp.core.model.FocusMode
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.PhotoProject
@@ -22,6 +24,7 @@ import io.github.sophanitkeo.editingapp.core.photo.PhotoEdits
 import io.github.sophanitkeo.editingapp.core.photo.PhotoGeometry
 import io.github.sophanitkeo.editingapp.core.photo.PhotoTemplate
 import io.github.sophanitkeo.editingapp.core.photo.PhotoTemplates
+import io.github.sophanitkeo.editingapp.photo.FocusPainter
 import io.github.sophanitkeo.editingapp.render.OverlayFonts
 import io.github.sophanitkeo.editingapp.render.OverlayRenderer
 import io.github.sophanitkeo.editingapp.render.OverlayStrings
@@ -105,6 +108,24 @@ class PhotoEditorScreenshotTest {
         val portrait = PhotoEdits.setCropAspect(project, CropAspect.RATIO_4_5)
         show(PhotoEditorUiState(loading = false, project = portrait, panel = PhotoPanel.CROP, canUndo = true))
         compose.onRoot().captureRoboImage("src/test/screenshots/photo_editor_crop.png")
+    }
+
+    @Test
+    fun focus() {
+        val focus = FocusEffect(FocusMode.BLUR_BACKGROUND, strength = 0.8f)
+        val portrait = PhotoEdits.setCropAspect(project, CropAspect.RATIO_4_5).copy(focus = focus)
+        val focused = FocusPainter.focused(photo, SamplePhoto.runnerMask(1600, 1200), focus)
+        show(
+            PhotoEditorUiState(
+                loading = false,
+                project = portrait,
+                panel = PhotoPanel.FOCUS,
+                subject = SubjectStatus.FOUND,
+                canUndo = true,
+            ),
+            PhotoPreviewState.Ready(photo, focused),
+        )
+        compose.onRoot().captureRoboImage("src/test/screenshots/photo_editor_focus.png")
     }
 
     @Test
