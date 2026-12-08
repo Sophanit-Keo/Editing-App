@@ -1,5 +1,6 @@
 package io.github.sophanitkeo.editingapp.feature.settings
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -58,7 +59,7 @@ class SettingsViewModel(private val repository: SettingsRepository) : ViewModel(
 }
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onOpenLicenses: () -> Unit) {
     val container = LocalAppContainer.current
     val viewModel: SettingsViewModel = viewModel { SettingsViewModel(container.settingsRepository) }
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -68,6 +69,7 @@ fun SettingsScreen(onBack: () -> Unit) {
         onBack = onBack,
         onUnits = viewModel::setUnits,
         onSport = viewModel::setSport,
+        onLicenses = onOpenLicenses,
     )
 }
 
@@ -79,6 +81,7 @@ fun SettingsContent(
     onBack: () -> Unit,
     onUnits: (UnitSystem) -> Unit,
     onSport: (Sport) -> Unit,
+    onLicenses: () -> Unit,
 ) {
     Scaffold(
         topBar = {
@@ -131,6 +134,21 @@ fun SettingsContent(
                     Text(stringResource(R.string.settings_version, versionName), style = MaterialTheme.typography.bodyMedium)
                     Text(
                         stringResource(R.string.settings_privacy),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                        .clickable(onClick = onLicenses)
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(stringResource(R.string.settings_licenses), style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        stringResource(R.string.settings_licenses_summary),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

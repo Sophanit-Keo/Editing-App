@@ -141,6 +141,32 @@
     <string name="settings_about">About</string>
     <string name="settings_version">Version %s</string>
     <string name="settings_privacy">Everything happens on your phone. Projects never leave it unless you share an export.</string>
+    <string name="settings_licenses">Open-source licenses</string>
+    <string name="settings_licenses_summary">The fonts, libraries and services this app is built with</string>
+
+    <!-- Open-source licenses. Names of fonts, libraries, their makers and their licenses stay as they're written. -->
+    <string name="licenses_title">Open-source licenses</string>
+    <string name="licenses_intro">This app is built with these fonts, libraries and services. Tap one to read its license.</string>
+    <string name="licenses_fonts">Fonts</string>
+    <string name="licenses_libraries">Libraries</string>
+    <string name="licenses_google">Google services</string>
+    <string name="licenses_annotations">Java annotations</string>
+    <string name="licenses_google_notices">Open-source notices</string>
+    <string name="licenses_about_androidx">Jetpack Compose, Media3, Navigation, Lifecycle, WorkManager, DataStore and other Jetpack libraries</string>
+    <string name="licenses_about_kotlin">The Kotlin standard library, kotlinx.coroutines, kotlinx.serialization, atomicfu and JetBrains annotations</string>
+    <string name="licenses_about_guava">With its failureaccess and listenablefuture parts</string>
+    <string name="licenses_about_firebase">Firebase components and encoders, and Google Data Transport, which ML Kit uses</string>
+    <string name="licenses_about_annotations">Error Prone, J2ObjC, JSpecify, javax.inject and JSR 305</string>
+    <string name="licenses_about_protobuf">The lite runtime, as DataStore includes it</string>
+    <string name="licenses_about_play_services">Base, Basement and Tasks, and the on-device ML image library</string>
+    <string name="licenses_about_ml_kit">Subject segmentation, which finds the athlete for Focus, and ML Kit\'s common and vision libraries</string>
+    <string name="licenses_about_google_notices">Dagger, TensorFlow Lite Support and the other open-source software inside Google Play services and ML Kit, with their licenses</string>
+    <!-- Who made a font or library, then its license: "The Android Open Source Project · Apache License 2.0". -->
+    <string name="licenses_credit">%1$s · %2$s</string>
+    <string name="licenses_by">By %1$s</string>
+    <string name="licenses_opens_browser">Opens in your browser</string>
+    <string name="licenses_no_browser">No app on this phone can open web pages. The terms are at %1$s</string>
+    <string name="license_unreadable">This license can\'t be read.</string>
 
     <!-- Look, canvas and music -->
     <string name="tool_look">Look</string>

@@ -9,6 +9,8 @@ import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import io.github.sophanitkeo.editingapp.core.store.ProjectKind
 import io.github.sophanitkeo.editingapp.feature.home.HomeScreen
+import io.github.sophanitkeo.editingapp.feature.licenses.LicenseScreen
+import io.github.sophanitkeo.editingapp.feature.licenses.LicensesScreen
 import io.github.sophanitkeo.editingapp.feature.photoeditor.PhotoEditorScreen
 import io.github.sophanitkeo.editingapp.feature.settings.SettingsScreen
 import io.github.sophanitkeo.editingapp.feature.videoeditor.VideoEditorScreen
@@ -25,6 +27,12 @@ data class PhotoEditorRoute(val projectId: String) : NavKey
 
 @Serializable
 data object SettingsRoute : NavKey
+
+@Serializable
+data object LicensesRoute : NavKey
+
+@Serializable
+data class LicenseRoute(val noticeId: String) : NavKey
 
 fun editorRouteFor(kind: ProjectKind, projectId: String): NavKey = when (kind) {
     ProjectKind.VIDEO -> VideoEditorRoute(projectId)
@@ -58,7 +66,13 @@ fun AppNavigation() {
                 PhotoEditorScreen(projectId = route.projectId, onBack = goBack)
             }
             entry<SettingsRoute> {
-                SettingsScreen(onBack = goBack)
+                SettingsScreen(onBack = goBack, onOpenLicenses = { backStack.add(LicensesRoute) })
+            }
+            entry<LicensesRoute> {
+                LicensesScreen(onBack = goBack, onOpen = { backStack.add(LicenseRoute(it)) })
+            }
+            entry<LicenseRoute> { route ->
+                LicenseScreen(noticeId = route.noticeId, onBack = goBack)
             }
         },
     )
