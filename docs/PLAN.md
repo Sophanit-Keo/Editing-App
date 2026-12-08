@@ -22,7 +22,7 @@ An Android app for editing videos and photos, built for sports.
 | M6 Sports overlays | **Done; unit- and screenshot-tested.** Needs a try on a phone, and the device tests (see below). |
 | M7 Look, canvas and music | **Done; unit- and screenshot-tested.** Needs a try on a phone: live looks redraw a paused frame by seeking to it, which only a device can confirm. |
 | M8 Photo editor | **Done; unit- and screenshot-tested.** Needs a try on a phone: Focus depends on Google Play services downloading ML Kit's model, which only a device can show. |
-| M9 Polish and handoff | **Next.** |
+| M9 Polish and handoff | **Done; unit- and screenshot-tested.** Missing files with Relink, clearer errors, the licenses screen, and a checklist for the first run on a phone: [PHONE_TEST.md](PHONE_TEST.md). That run is what's next. |
 
 ### What exists
 The plain-Kotlin core is its own Gradle module, `:core`, not packages inside `:app` as first sketched below. The
@@ -49,7 +49,7 @@ In `:app` (package `io.github.sophanitkeo.editingapp`):
 |---|---|
 | App shell | `EditingApp`, `AppContainer` (hand-written dependencies), `MainActivity`, `navigation.AppNavigation` (Navigation 3) |
 | Data | `data.ProjectRepository` (wraps `ProjectStore`), `SettingsRepository` (DataStore), `MediaProbe`, `MediaAccess` (persisted file access), `ProjectFactory`, `ProjectNames` |
-| Screens | `feature.home` (import, recent projects, rename, delete, sport choice), `feature.settings` (units, default sport, about), and placeholder editors |
+| Screens | `feature.home` (import, recent projects, rename, delete, sport choice), `feature.settings` (units, default sport, about, licenses), `feature.licenses`, and the editors described below |
 | Theme | `ui.theme`: an always-dark Material 3 theme with the volt accent, and sport icons in `ui.SportUi` |
 
 Checked before building on it: `ColorMatrix.toMedia3RgbMatrix()` matches how Media3's `RgbMatrix` shader applies the
@@ -153,6 +153,20 @@ The photo editor, built in M8:
 Photo projects are saved and listed on the home screen like video projects, so a photo is a draft until it's
 exported. As for video, export settings belong to the project but aren't edits.
 
+Polish and handoff, built in M9:
+
+| Part | What it does |
+|---|---|
+| `core.timeline.MissingMedia`, `VideoEdits.relink`, `VideoEditorViewModel` | Missing files in a video project. The editor checks them when the project opens, when the app comes back to the front, and when undo brings a clip back. Missing clips show as striped gaps marked Missing, and the preview plays a flat stand-in of the same length (`media.StandInImages`), so the rest still plays; a missing song is left out and marked on its lane. Relink picks the file again for every clip that played it, keeping trims as far as the new file allows, with the freeze frames taken from it and the race clock's setting for it, in one undo step. Export doesn't start while files are missing. |
+| `core.photo.PhotoEdits.relink`, `PhotoEditorViewModel` | A missing photo. The editor says whether the file is gone or can't be decoded, and Relink points the whole undo history at the new file: on a photo of the same shape the crop stays, on another it starts again and templates are laid out anew. The photo is checked again when the app comes back to the front. |
+| `media.PreviewProblem` | Sorts the preview's errors by what people can do about them: a file that can't be read (the editor checks its files at once), a format, size or frame rate the phone can't decode or a damaged file, or anything else. Each comes with Try again. |
+| `HomeViewModel`, `SettingsRepository` | A project or a setting that can't be saved, as on a full phone, gets a message or stays as it was, instead of crashing the app. |
+| `feature.licenses` | Settings, then Open-source licenses: the fonts, libraries and Google services the app ships (`Notices`). Bundled texts are laid out for a phone by `LicenseText`: lines wrapped by hand join into paragraphs, while headings, dividers and list items keep their shape. Google Play services' and ML Kit's terms open in the browser. `google-notices.txt` holds the notices Google's libraries carry, collected by `tools/licenses/google_notices.py`. |
+| [PHONE_TEST.md](PHONE_TEST.md) | The checklist for the first run on a phone, starting with what only a device can show. |
+
+Some of M9's list was already in place: export checks for room before it starts (M5), and Focus explains itself
+without Google Play services (M8).
+
 **Waiting on a device:** the tests in `app/src/androidTest` (`TimestampProbeTest`, `ExportSmokeTest`,
 `FrameGrabberTest`, `MediaProbeDeviceTest`, `GallerySaverTest`, which saves photos as well as videos) need an emulator
 or a phone. The CI job runs them, but GitHub hasn't started any job for this repository yet: it reports that the
@@ -171,6 +185,7 @@ The probe checks exactly that; if it fails, that function is the one place to ch
 - SDK packages: `platforms;android-37.2` and `build-tools;37.0.0`. Without Android Studio, the `android` command-line
   tool installs them: `android sdk install platform-tools platforms/android-37.2 build-tools/37.0.0`. Then point
   `sdk.dir` in `local.properties` (gitignored) or `ANDROID_HOME` at the SDK.
+- Licenses: the README's "Fonts and licenses" says what to update when a dependency changes.
 - Screenshot tests render with Robolectric's native graphics. After an intended UI change, run
   `./gradlew :app:recordRoborazziDebug`, look at the new images in `app/src/test/screenshots/`, and commit them. CI
   runs `verifyRoborazziDebug`, which fails when a screen no longer matches its image, and uploads the comparison.
@@ -269,7 +284,7 @@ app/src/main/java/io/github/sophanitkeo/editingapp/   (Android)
   photo/     PhotoDecoder (downsampling + EXIF rotation), PhotoRenderer, FocusPainter, PixelEffects,
              SubjectMasker (ML Kit), PhotoExporter
   ui/        theme and sport icons
-  feature/   home · videoeditor (screen, ViewModel, timeline/, panels/, overlay/) · photoeditor · settings
+  feature/   home · videoeditor (screen, ViewModel, timeline/, panels/, overlay/) · photoeditor · settings · licenses
 ```
 
 Design rules:
@@ -335,10 +350,10 @@ After each milestone, `assembleDebug`, the unit tests and lint must pass before 
   fit or fill, the music track and clip volume.
 - **M8 Photo editor:** done (see Status). Decoder, crop, rotate and flip, look, text and badges, the four templates,
   Focus (ML Kit), export and drafts.
-- **M9 Polish:**
+- **M9 Polish and handoff:** done (see Status), except the run on a phone.
   - Error and empty states: missing media, no Google Play services, low storage, unsupported codecs.
   - A licenses screen, and a README with screenshots.
-  - A final full check on a phone.
+  - A checklist for a full check on a phone, which comes next.
 
 ## Verification
 - **JVM unit tests:** edge cases of timeline edits (split, trim, speed, replay, freeze), tennis scoring (deuce,

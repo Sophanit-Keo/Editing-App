@@ -13,13 +13,31 @@ the phone, with no accounts or servers.
 | Core editing logic (`:core`) | **Done and unit-tested.** Plain Kotlin with no Android dependencies. |
 | App shell (`:app`) | **Done.** Home screen with recent projects and import, settings, project storage, theme, icon and navigation. |
 | Media engine (Media3 preview and export) | **Built and unit-tested.** Its device tests are written and wait for a phone or the CI emulator. |
-| Video editor | **Basics done.** Live preview, timeline with thumbnails, trim, split, reorder, speed, volume, instant replay, freeze frame, undo and redo, autosave. |
+| Video editor | **Done.** Live preview, timeline with thumbnails, trim, split, reorder, speed, volume, instant replay, freeze frame, undo and redo, autosave. |
 | Export | **Done.** 720p, 1080p or 4K, 30 or 60 fps, H.264 or HEVC, in the background with a progress notification. Saves to the gallery (`Movies/Editing App`), then share or open. |
 | Sports overlays | **Done.** Text in five sports fonts, tennis and points scoreboards scored at the playhead, stats cards, a race clock, badges and stickers. Drag, pinch and turn them on the preview, and set when they show on the timeline. Exports draw them with the same code as the preview. |
 | Looks, canvas and music | **Done.** Ten sports filters with a strength slider and six adjustments, shown live in the preview; 9:16, 4:5, 1:1 or 16:9 with fit or fill and a background color; a song from the phone with volume, start, repeat and fades, on its own timeline lane, and a separate level for the clips' own sound. |
 | Photo editor | **Done.** Crop to a fixed shape or freely, turn and flip; the same filters and adjustments as video, plus vignette; Focus, which blurs the background or spotlights the athlete (found on the phone by ML Kit); four templates (race result, activity stats, match result, athlete spotlight); text, scores, stats and stickers; hold to compare; undo, redo and autosave. Exports a JPEG or PNG of up to 4096 px to the gallery (`Pictures/Editing App`), then share or open. |
+| When things go wrong | **Done.** Clips, songs and photos whose files were moved or deleted are marked, the rest still plays, and Relink picks the file again. The preview tells a missing file from a clip this phone can't decode, with Try again. A full phone gets a message instead of a crash, and export checks for room first. Without Google Play services, Focus says why it's off. |
+| Open-source licenses | **Done.** Settings lists every font, library and service the app ships, with its license. |
+| Trying it on a phone | **Next.** The app hasn't run on a real phone yet: [docs/PHONE_TEST.md](docs/PHONE_TEST.md) is the checklist. |
 
 [docs/PLAN.md](docs/PLAN.md) has the full plan and the milestones.
+
+## Screenshots
+
+From the screenshot tests, on a Pixel 7 profile. In the video editor, a green stand-in takes the place of the video,
+which the tests can't play.
+
+| Home | Tennis scoreboard | Looks |
+|---|---|---|
+| <img src="app/src/test/screenshots/home_projects.png" width="240" alt="Home: sports and recent projects"> | <img src="app/src/test/screenshots/video_editor_scoreboard.png" width="240" alt="Video editor with a tennis scoreboard scored at the playhead"> | <img src="app/src/test/screenshots/video_editor_look.png" width="240" alt="Video editor with the filters panel"> |
+
+| Race result photo | Photo templates | Export |
+|---|---|---|
+| <img src="app/src/test/screenshots/photo_editor.png" width="240" alt="Photo editor with a race result"> | <img src="app/src/test/screenshots/photo_editor_templates.png" width="240" alt="Photo editor with the templates panel"> | <img src="app/src/test/screenshots/export_sheet.png" width="240" alt="Export settings"> |
+
+Every reference screenshot is in [app/src/test/screenshots](app/src/test/screenshots).
 
 ## What the core does
 
@@ -76,13 +94,15 @@ app/                        The Android app (Jetpack Compose)
     export/                 Background exports: the worker, the gallery, notifications, encoder choices
     render/                 Drawing shared by preview, export and photos: overlays, fonts, icons
     photo/                  Photos: decoding, drawing, focus on the athlete (ML Kit) and export
-    feature/                Screens: home, video editor, photo editor, settings
+    feature/                Screens: home, video editor, photo editor, settings, licenses
     navigation/             Routes between screens
     ui/                     Theme and shared components
   src/test/...              Robolectric unit tests and Roborazzi screenshot tests
   src/test/screenshots/     Reference screenshots
   src/androidTest/...       Tests that run on a device or emulator
 docs/PLAN.md                Product plan, architecture, milestones and status
+docs/PHONE_TEST.md          Checklist for trying the app on a phone
+tools/licenses/             Collects the open-source notices of Google's libraries for the licenses screen
 .github/workflows/          CI: build, tests, lint, APK, and device tests on an emulator
 ```
 
@@ -105,7 +125,8 @@ You need:
 | `./gradlew :app:connectedDebugAndroidTest` | Tests on a connected phone or a running emulator. |
 
 Every push runs all of these on GitHub Actions, including the device tests on an emulator. Each run keeps the debug
-APK as a downloadable artifact named `app-debug-apk`.
+APK as a downloadable artifact named `app-debug-apk`. So far, though, GitHub hasn't started any job for this
+repository: it reports that the account is locked because of a billing issue.
 
 Conventions:
 
@@ -123,4 +144,18 @@ Conventions:
 Overlays use five fonts under the SIL Open Font License 1.1: Bebas Neue, Oswald, Anton, Teko and Barlow Condensed,
 plus the phone's own font. Letters these fonts lack, such as Khmer or Thai ones, come from the phone's fonts. The font
 files are Google Fonts releases, taken from the `@expo-google-fonts` npm packages; they live in
-`app/src/main/res/font/`, and each font's license is in `app/src/main/assets/licenses/`.
+`app/src/main/res/font/`.
+
+The app shows every license it must pass on in Settings, under Open-source licenses: the fonts, the libraries and
+Google's services. The texts are in `app/src/main/assets/licenses/`, and the list is
+`feature/licenses/Notices.kt`. When a dependency is added or updated:
+
+1. Check `./gradlew :app:dependencies --configuration releaseRuntimeClasspath` against `Notices.kt`, and add what's new.
+2. If a Google Play services or ML Kit library changed, collect the notices those libraries carry again:
+
+   ```
+   ./gradlew :app:dependencies --configuration releaseRuntimeClasspath > build/release-deps.txt
+   python3 tools/licenses/google_notices.py build/release-deps.txt app/src/main/assets/licenses/google-notices.txt
+   ```
+
+`NoticesTest` fails when a bundled text isn't listed, or a listed one isn't bundled.
