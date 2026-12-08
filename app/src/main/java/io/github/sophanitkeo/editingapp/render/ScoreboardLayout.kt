@@ -23,7 +23,7 @@ internal object ScoreboardLayout {
         return when (config.kind) {
             ScoreboardKind.TENNIS -> TennisBoardLayout(
                 config,
-                (score as? ScoreState.Tennis)?.score ?: TennisScore.start(config.tennis, config.firstServer),
+                score as? ScoreState.Tennis ?: ScoreState.Tennis(TennisScore.start(config.tennis, config.firstServer)),
                 strings,
                 kit,
             )
@@ -49,13 +49,16 @@ internal object ScoreboardLayout {
  * Tennis: names, finished sets, games in the set being played and points, with a dot by the server. Room for every
  * set of the match is kept from the start, and the board grows into it from the left, so it never moves. A callout
  * such as BREAK POINT shows under it when it applies.
+ *
+ * A result typed in for a photo never changes, so its box is just the board: names and sets.
  */
 private class TennisBoardLayout(
     private val config: ScoreboardConfig,
-    private val score: TennisScore,
+    state: ScoreState.Tennis,
     strings: OverlayStrings,
     kit: LayoutKit,
 ) : ItemLayout {
+    private val score = state.score
     private val unit = kit.unit
     private val names = ScoreboardLayout.names(config, kit)
     private val namePaint = kit.textPaint(FontId.BARLOW_CONDENSED, 3.7f * unit, Rgba.WHITE, letterSpacing = 0.02f)
@@ -77,14 +80,17 @@ private class TennisBoardLayout(
     private val calloutHeight = 4.6f * unit
     private val namesEnd = stripe + padding + nameWidth + padding
 
-    override val boxWidth: Float =
-        namesEnd + serverColumn + (config.tennis.bestOf - 1) * setColumn + gamesColumn + pointsColumn
-    override val boxHeight: Float = boardHeight + calloutGap + calloutHeight
-
-    private val over = score.isMatchOver
+    private val over = state.isFinished
     private val shownWidth = namesEnd + serverColumn + score.sets.size * setColumn +
         if (over) padding else gamesColumn + pointsColumn
-    private val callout = score.callout()?.let(strings::callout)?.uppercase(kit.locale)
+    private val callout = if (over) null else score.callout()?.let(strings::callout)?.uppercase(kit.locale)
+
+    override val boxWidth: Float = if (state.result) {
+        shownWidth
+    } else {
+        namesEnd + serverColumn + (config.tennis.bestOf - 1) * setColumn + gamesColumn + pointsColumn
+    }
+    override val boxHeight: Float = if (state.result) boardHeight else boardHeight + calloutGap + calloutHeight
 
     private val background = kit.fillPaint(ScoreboardLayout.BOARD)
     private val highlight = kit.fillPaint(ScoreboardLayout.HIGHLIGHT)
@@ -112,7 +118,8 @@ private class TennisBoardLayout(
         val top = row * rowHeight
         val centerY = top + rowHeight / 2f
         canvas.drawRect(0f, top, stripe, top + rowHeight, stripes[row])
-        namePaint.color = (if (over && score.winner != player) DIM else Rgba.WHITE).argb
+        val lost = over && score.winner != null && score.winner != player
+        namePaint.color = (if (lost) DIM else Rgba.WHITE).argb
         canvas.drawText(names[row], stripe + padding, centerY + namePaint.capCenterOffset(), namePaint)
         var x = namesEnd
         if (!over && score.server == player) canvas.drawCircle(x + serverColumn / 2f, centerY, 0.8f * unit, highlight)

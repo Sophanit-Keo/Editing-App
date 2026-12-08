@@ -89,9 +89,32 @@ object LookNames {
     }
 }
 
+/** The picture the filter tiles show: a photo, or a video's frame at [frameUs]. */
+data class LookThumbnail(val uri: String, val frameUs: Long? = null) {
+    companion object {
+        /** A frame from the middle of [clip]. */
+        fun of(clip: Clip): LookThumbnail =
+            LookThumbnail(clip.uri, if (clip.isImage) null else (clip.trimStartUs + clip.trimEndUs) / 2)
+    }
+}
+
 /** The look of the selected clip: a filter at some strength, then adjustments. The preview follows every change. */
 @Composable
-fun LookPanel(clip: Clip, actions: LookPanelActions, modifier: Modifier = Modifier) {
+fun LookPanel(clip: Clip, actions: LookPanelActions, modifier: Modifier = Modifier) =
+    LookPanel(clip.look, LookThumbnail.of(clip), actions, modifier)
+
+/**
+ * A [look]: a filter at some strength, then adjustments, with filter tiles showing [thumbnail]. The preview follows
+ * every change. With [applyToAll], the look can be copied to every clip.
+ */
+@Composable
+fun LookPanel(
+    look: Look,
+    thumbnail: LookThumbnail,
+    actions: LookPanelActions,
+    modifier: Modifier = Modifier,
+    applyToAll: Boolean = true,
+) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     PanelFrame(
         tabs = listOf(R.string.panel_tab_filters, R.string.panel_tab_adjust),
@@ -100,26 +123,25 @@ fun LookPanel(clip: Clip, actions: LookPanelActions, modifier: Modifier = Modifi
         onDone = actions.onDone,
         modifier = modifier,
         actions = {
-            TextButton(onClick = actions.onApplyToAll) { Text(stringResource(R.string.look_apply_all)) }
+            if (applyToAll) TextButton(onClick = actions.onApplyToAll) { Text(stringResource(R.string.look_apply_all)) }
         },
     ) {
         when (tab) {
-            0 -> FiltersTab(clip, actions)
-            else -> AdjustTab(clip.look, actions)
+            0 -> FiltersTab(look, thumbnail, actions)
+            else -> AdjustTab(look, actions)
         }
     }
 }
 
 @Composable
-private fun FiltersTab(clip: Clip, actions: LookPanelActions) {
-    val look = clip.look
+private fun FiltersTab(look: Look, thumbnail: LookThumbnail, actions: LookPanelActions) {
     val pitch = with(LocalDensity.current) { (FilterTileWidth + ToolSpacing).roundToPx() }
     // The clip's filter starts in view, after the one before it.
     val scroll = rememberScrollState((FilterId.entries.indexOf(look.filter) - 1).coerceAtLeast(0) * pitch)
     Column {
         ToolRow(state = scroll) {
             FilterId.entries.forEach { filter ->
-                FilterTile(clip, filter, selected = filter == look.filter) {
+                FilterTile(thumbnail, filter, selected = filter == look.filter) {
                     // A new filter starts at full strength.
                     if (filter != look.filter) actions.onPick(look.copy(filter = filter, filterIntensity = 1f))
                 }
@@ -137,9 +159,9 @@ private fun FiltersTab(clip: Clip, actions: LookPanelActions) {
     }
 }
 
-/** A frame of the clip as the filter at full strength makes it look. */
+/** The picture as the filter at full strength makes it look. */
 @Composable
-private fun FilterTile(clip: Clip, filter: FilterId, selected: Boolean, onClick: () -> Unit) {
+private fun FilterTile(thumbnail: LookThumbnail, filter: FilterId, selected: Boolean, onClick: () -> Unit) {
     val accent = MaterialTheme.colorScheme.primary
     val shape = RoundedCornerShape(8.dp)
     Column(
@@ -156,7 +178,7 @@ private fun FilterTile(clip: Clip, filter: FilterId, selected: Boolean, onClick:
                 .clip(shape)
                 .then(if (selected) Modifier.border(2.dp, accent, shape) else Modifier),
         ) {
-            ClipFrame(clip, filter)
+            ThumbnailImage(thumbnail, filter)
         }
         Spacer(Modifier.height(4.dp))
         Text(
@@ -172,7 +194,7 @@ private fun FilterTile(clip: Clip, filter: FilterId, selected: Boolean, onClick:
 
 private val FilterTileWidth = 64.dp
 
-/** A sky, a clay court and grass: shown while the clip's frame loads, or if it can't. */
+/** A sky, a clay court and grass: shown while the picture loads, or if it can't. */
 private val SampleScene = BrushPainter(
     Brush.verticalGradient(
         0f to Color(0xFF7FB2E0),
@@ -183,14 +205,13 @@ private val SampleScene = BrushPainter(
 )
 
 @Composable
-private fun ClipFrame(clip: Clip, filter: FilterId) {
+private fun ThumbnailImage(thumbnail: LookThumbnail, filter: FilterId) {
     val context = LocalPlatformContext.current
     val sizePx = with(LocalDensity.current) { 56.dp.roundToPx() }
-    val frameUs = (clip.trimStartUs + clip.trimEndUs) / 2
-    val request = remember(clip.uri, clip.isImage, frameUs, sizePx) {
+    val request = remember(thumbnail, sizePx) {
         ImageRequest.Builder(context)
-            .data(clip.uri)
-            .apply { if (!clip.isImage) videoFrameMicros(frameUs) }
+            .data(thumbnail.uri)
+            .apply { thumbnail.frameUs?.let { videoFrameMicros(it) } }
             .size(sizePx, sizePx)
             .build()
     }

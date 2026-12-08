@@ -15,7 +15,14 @@ import io.github.sophanitkeo.editingapp.core.timeline.TimelineMath
 
 /** What a scoreboard shows at one moment. */
 sealed interface ScoreState {
-    data class Tennis(val score: TennisScore) : ScoreState
+    /**
+     * A tennis score. A [result] is a final score typed in for a photo: it shows as a finished match even when its
+     * sets don't add up to a win, with nothing in play.
+     */
+    data class Tennis(val score: TennisScore, val result: Boolean = false) : ScoreState {
+        /** Whether the board shows a finished match: no games or points in play, no server. */
+        val isFinished: Boolean get() = result || score.isMatchOver
+    }
 
     data class Points(val a: Int, val b: Int) : ScoreState {
         fun of(player: Player): Int = if (player == Player.A) a else b

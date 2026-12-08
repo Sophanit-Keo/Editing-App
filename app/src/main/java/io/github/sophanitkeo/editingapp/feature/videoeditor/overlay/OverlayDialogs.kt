@@ -31,6 +31,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import io.github.sophanitkeo.editingapp.R
 import io.github.sophanitkeo.editingapp.core.model.Competitor
+import io.github.sophanitkeo.editingapp.core.model.SetResult
 import io.github.sophanitkeo.editingapp.core.model.Sport
 import io.github.sophanitkeo.editingapp.core.model.StatField
 import io.github.sophanitkeo.editingapp.core.model.StatType
@@ -301,4 +302,85 @@ internal object StatHints {
         StatType.TIME, StatType.PACE, StatType.CUSTOM -> KeyboardType.Text
         else -> KeyboardType.Decimal
     }
+}
+
+/** Most games or points a typed-in score takes. */
+private const val MAX_SCORE = 99
+
+/** A whole number from 0 to [MAX_SCORE], or null for anything else. */
+private fun scoreOf(text: String): Int? = text.trim().toIntOrNull()?.takeIf { it in 0..MAX_SCORE }
+
+/**
+ * One set of a typed-in tennis result: each side's games, and the loser's points if it went to a tiebreak, as in
+ * 7–6(5). [onRemove] is null for a new set.
+ */
+@Composable
+fun SetResultDialog(
+    number: Int,
+    set: SetResult,
+    names: List<String>,
+    onConfirm: (SetResult) -> Unit,
+    onRemove: (() -> Unit)?,
+    onDismiss: () -> Unit,
+) {
+    var gamesA by remember { mutableStateOf(fieldValue(set.gamesA.toString(), selectAll = true)) }
+    var gamesB by remember { mutableStateOf(fieldValue(set.gamesB.toString(), selectAll = true)) }
+    var tiebreak by remember { mutableStateOf(fieldValue(set.tiebreakLoserPoints?.toString().orEmpty())) }
+    val a = scoreOf(gamesA.text)
+    val b = scoreOf(gamesB.text)
+    val tiebreakBlank = tiebreak.text.isBlank()
+    val tiebreakPoints = scoreOf(tiebreak.text)
+    val valid = a != null && b != null && (tiebreakBlank || tiebreakPoints != null)
+    val confirm = {
+        if (a != null && b != null) onConfirm(SetResult(a, b, tiebreakPoints.takeUnless { tiebreakBlank }))
+    }
+    val numeric = KeyboardOptions(keyboardType = KeyboardType.Number)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.dialog_set_title, number)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    DialogTextField(
+                        value = gamesA,
+                        onValueChange = { gamesA = it },
+                        label = names[0],
+                        isError = gamesA.text.isNotBlank() && a == null,
+                        keyboardOptions = numeric,
+                        focus = true,
+                        maxLength = 2,
+                        modifier = Modifier.weight(1f),
+                    )
+                    DialogTextField(
+                        value = gamesB,
+                        onValueChange = { gamesB = it },
+                        label = names[1],
+                        isError = gamesB.text.isNotBlank() && b == null,
+                        keyboardOptions = numeric,
+                        maxLength = 2,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                DialogTextField(
+                    value = tiebreak,
+                    onValueChange = { tiebreak = it },
+                    label = stringResource(R.string.dialog_set_tiebreak),
+                    supportingText = stringResource(R.string.dialog_set_tiebreak_hint),
+                    isError = !tiebreakBlank && tiebreakPoints == null,
+                    keyboardOptions = numeric,
+                    onDone = { if (valid) confirm() },
+                    maxLength = 2,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = confirm, enabled = valid) { Text(stringResource(R.string.action_save)) }
+        },
+        dismissButton = {
+            Row {
+                if (onRemove != null) TextButton(onClick = onRemove) { Text(stringResource(R.string.action_remove)) }
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+            }
+        },
+    )
 }

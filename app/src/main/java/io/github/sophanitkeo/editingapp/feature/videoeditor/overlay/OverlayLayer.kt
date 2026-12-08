@@ -32,6 +32,7 @@ import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.render.OverlayPlacement
+import io.github.sophanitkeo.editingapp.core.render.OverlayScene
 import io.github.sophanitkeo.editingapp.core.render.OverlayTimeline
 import io.github.sophanitkeo.editingapp.core.timeline.durationUs
 import io.github.sophanitkeo.editingapp.render.OverlayRenderer
@@ -41,13 +42,8 @@ import io.github.sophanitkeo.editingapp.render.OverlayTarget
 private data class Guides(val vertical: Boolean = false, val horizontal: Boolean = false)
 
 /**
- * The overlays over the preview, drawn by the same renderer as the export, at the playhead.
- *
- * - Tap an overlay to select it; tap elsewhere to deselect.
- * - Drag an overlay to move it; it snaps to the middle lines.
- * - Pinch and turn with two fingers to scale and turn the selected overlay; turns snap to quarter turns.
- *
- * [playheadUs] is read while drawing, so playback redraws the overlays without recomposing.
+ * A video's overlays over its preview, at the playhead. [playheadUs] is read while drawing, so playback redraws the
+ * overlays without recomposing. See the other [OverlayLayer] for the gestures.
  */
 @Composable
 fun OverlayLayer(
@@ -62,12 +58,41 @@ fun OverlayLayer(
     modifier: Modifier = Modifier,
 ) {
     val timeline = remember(project) { OverlayTimeline(project) }
+    OverlayLayer(
+        scene = { timeline.sceneAt(shownTimeUs(playheadUs(), project.durationUs)) },
+        selectedOverlayId = selectedOverlayId,
+        renderer = renderer,
+        enabled = enabled,
+        onSelect = onSelect,
+        onTransform = onTransform,
+        onTransformEnd = onTransformEnd,
+        modifier = modifier,
+    )
+}
+
+/**
+ * Overlays over a preview, drawn by the same renderer as the export. [scene] is what to draw; it's read while
+ * drawing and when a finger goes down.
+ *
+ * - Tap an overlay to select it; tap elsewhere to deselect.
+ * - Drag an overlay to move it; it snaps to the middle lines.
+ * - Pinch and turn with two fingers to scale and turn the selected overlay; turns snap to quarter turns.
+ */
+@Composable
+fun OverlayLayer(
+    scene: () -> OverlayScene,
+    selectedOverlayId: String?,
+    renderer: OverlayRenderer,
+    enabled: Boolean,
+    onSelect: (String?) -> Unit,
+    onTransform: (overlayId: String, transform: Transform) -> Unit,
+    onTransformEnd: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     var guides by remember { mutableStateOf(Guides()) }
     val haptics = LocalHapticFeedback.current
     val frameColor = MaterialTheme.colorScheme.primary
-    val latest by rememberUpdatedState(
-        LayerState(project, timeline, playheadUs, selectedOverlayId, onSelect, onTransform, onTransformEnd),
-    )
+    val latest by rememberUpdatedState(LayerState(scene, selectedOverlayId, onSelect, onTransform, onTransformEnd))
 
     Canvas(
         modifier
@@ -79,13 +104,12 @@ fun OverlayLayer(
                     val state = latest
                     val target = OverlayTarget(size.width, size.height, placeholders = true)
                     if (target.width <= 0 || target.height <= 0) return@awaitEachGesture
-                    val time = shownTimeUs(state.playheadUs(), state.project.durationUs)
-                    val scene = state.timeline.sceneAt(time)
+                    val shown = state.scene()
                     val slop = 12.dp.toPx()
-                    val hit = scene.items.asReversed().firstOrNull {
-                        renderer.hitTest(it, scene.sport, target, down.position.x, down.position.y, slop)
+                    val hit = shown.items.asReversed().firstOrNull {
+                        renderer.hitTest(it, shown.sport, target, down.position.x, down.position.y, slop)
                     }?.overlay
-                    val selected = scene.items.firstOrNull { it.overlay.id == state.selectedOverlayId }?.overlay
+                    val selected = shown.items.firstOrNull { it.overlay.id == state.selectedOverlayId }?.overlay
                     var moving: OverlayItem? = hit
                     var start: Transform? = hit?.transform
                     var rotation = hit?.transform?.rotationDegrees ?: 0f
@@ -149,19 +173,16 @@ fun OverlayLayer(
     ) {
         val target = OverlayTarget(size.width.toInt(), size.height.toInt(), placeholders = true)
         if (target.width <= 0 || target.height <= 0) return@Canvas
-        val time = shownTimeUs(playheadUs(), project.durationUs)
-        val scene = timeline.sceneAt(time)
-        drawIntoCanvas { renderer.draw(it.nativeCanvas, scene, target) }
-        val selected = scene.items.firstOrNull { it.overlay.id == selectedOverlayId } ?: return@Canvas
-        renderer.corners(selected, scene.sport, target)?.let { drawSelection(it, frameColor) }
+        val shown = scene()
+        drawIntoCanvas { renderer.draw(it.nativeCanvas, shown, target) }
+        val selected = shown.items.firstOrNull { it.overlay.id == selectedOverlayId } ?: return@Canvas
+        renderer.corners(selected, shown.sport, target)?.let { drawSelection(it, frameColor) }
         drawGuides(guides, frameColor)
     }
 }
 
 private class LayerState(
-    val project: VideoProject,
-    val timeline: OverlayTimeline,
-    val playheadUs: () -> Long,
+    val scene: () -> OverlayScene,
     val selectedOverlayId: String?,
     val onSelect: (String?) -> Unit,
     val onTransform: (String, Transform) -> Unit,

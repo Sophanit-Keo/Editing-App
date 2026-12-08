@@ -2,6 +2,7 @@ package io.github.sophanitkeo.editingapp.feature.videoeditor.overlay
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -15,6 +16,7 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FormatAlignCenter
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Title
 import androidx.compose.material3.AssistChip
@@ -24,6 +26,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
@@ -36,12 +39,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign as UiTextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,6 +58,7 @@ import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
 import io.github.sophanitkeo.editingapp.core.model.ClockFormat
 import io.github.sophanitkeo.editingapp.core.model.FinalSetFormat
 import io.github.sophanitkeo.editingapp.core.model.FontId
+import io.github.sophanitkeo.editingapp.core.model.MatchResult
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.Player
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
@@ -58,6 +66,7 @@ import io.github.sophanitkeo.editingapp.core.model.Rgba
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardConfig
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardKind
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
+import io.github.sophanitkeo.editingapp.core.model.SetResult
 import io.github.sophanitkeo.editingapp.core.model.Sport
 import io.github.sophanitkeo.editingapp.core.model.SportIcon
 import io.github.sophanitkeo.editingapp.core.model.StatField
@@ -105,20 +114,49 @@ class OverlayPanelActions(
 /** Most stats an overlay holds: more would not fit a phone screen. */
 const val MAX_STATS: Int = 6
 
+/** Most sets a typed-in tennis result holds: a best-of-five match. */
+const val MAX_SETS: Int = 5
+
+/** Highest total a points board's typed-in result goes to. */
+private const val MAX_POINTS = 999
+
+/** What an overlay's panel works on: a video at its playhead, or a photo. */
+sealed interface OverlayContext {
+    val sport: Sport
+
+    /** On a video, scoreboards count points and race clocks are set at [playheadUs]. */
+    class Video(val project: VideoProject, val playheadUs: () -> Long) : OverlayContext {
+        override val sport: Sport get() = project.sport
+    }
+
+    /** On a photo, a scoreboard shows a result typed in. */
+    class Photo(override val sport: Sport) : OverlayContext
+}
+
 /** The tools for the selected overlay, shown instead of the tool bar. */
 @Composable
 fun OverlayPanel(
     overlay: OverlayItem,
-    project: VideoProject,
-    playheadUs: () -> Long,
+    context: OverlayContext,
     actions: OverlayPanelActions,
     modifier: Modifier = Modifier,
 ) {
     when (overlay) {
         is TextOverlay -> TextPanel(overlay, actions, modifier)
-        is ScoreboardOverlay -> ScoreboardPanel(overlay, project, playheadUs, actions, modifier)
-        is StatsOverlay -> StatsPanel(overlay, project.sport, actions, modifier)
-        is RaceClockOverlay -> ClockPanel(overlay, project, playheadUs, actions, modifier)
+        is ScoreboardOverlay -> ScoreboardPanel(overlay, context, actions, modifier)
+        is StatsOverlay -> StatsPanel(overlay, context.sport, actions, modifier)
+        is RaceClockOverlay -> when (context) {
+            is OverlayContext.Video -> ClockPanel(overlay, context.project, context.playheadUs, actions, modifier)
+            // A photo has no race time to show: it can only go.
+            is OverlayContext.Photo -> OverlayPanelFrame(
+                tabs = listOf(R.string.panel_tab_clock),
+                tab = 0,
+                onTab = {},
+                onDelete = actions.onDelete,
+                onDone = actions.onDone,
+                modifier = modifier,
+            ) {}
+        }
         is BadgeOverlay -> BadgePanel(overlay, actions, modifier)
         is StickerOverlay -> StickerPanel(overlay, actions, modifier)
     }
@@ -237,8 +275,7 @@ private fun AlignButton(style: TextStyle, align: TextAlign, icon: ImageVector, l
 @Composable
 private fun ScoreboardPanel(
     overlay: ScoreboardOverlay,
-    project: VideoProject,
-    playheadUs: () -> Long,
+    context: OverlayContext,
     actions: OverlayPanelActions,
     modifier: Modifier,
 ) {
@@ -247,8 +284,9 @@ private fun ScoreboardPanel(
     var editingLabel by rememberSaveable(overlay.id) { mutableStateOf(false) }
     val config = overlay.config
     val update = { newConfig: ScoreboardConfig -> actions.onUpdate(overlay.copy(config = newConfig)) }
+    val scoreTab = if (context is OverlayContext.Video) R.string.panel_tab_score else R.string.panel_tab_result
     OverlayPanelFrame(
-        tabs = listOf(R.string.panel_tab_score, R.string.panel_tab_players, R.string.panel_tab_rules),
+        tabs = listOf(scoreTab, R.string.panel_tab_players, R.string.panel_tab_rules),
         tab = tab,
         onTab = { tab = it },
         onDelete = actions.onDelete,
@@ -256,7 +294,10 @@ private fun ScoreboardPanel(
         modifier = modifier,
     ) {
         when (tab) {
-            0 -> ScoreTab(overlay, project, playheadUs, actions)
+            0 -> when (context) {
+                is OverlayContext.Video -> ScoreTab(overlay, context.project, context.playheadUs, actions)
+                is OverlayContext.Photo -> ResultTab(overlay, actions)
+            }
             1 -> ToolRow {
                 Player.entries.forEach { player ->
                     val competitor = if (player == Player.A) config.a else config.b
@@ -270,7 +311,7 @@ private fun ScoreboardPanel(
                     )
                 }
             }
-            else -> RulesTab(config, update) { editingLabel = true }
+            else -> RulesTab(config, update, matchRules = context is OverlayContext.Video) { editingLabel = true }
         }
     }
     editingPlayer?.let { player ->
@@ -362,8 +403,17 @@ private fun scoreSummary(score: ScoreState, config: ScoreboardConfig): String = 
     }
 }
 
+/**
+ * The kind of board, and a points board's label. With [matchRules], also how the match is played, which counting
+ * points needs; a typed-in result doesn't.
+ */
 @Composable
-private fun RulesTab(config: ScoreboardConfig, update: (ScoreboardConfig) -> Unit, onEditLabel: () -> Unit) {
+private fun RulesTab(
+    config: ScoreboardConfig,
+    update: (ScoreboardConfig) -> Unit,
+    matchRules: Boolean,
+    onEditLabel: () -> Unit,
+) {
     val tennis = config.tennis
     ToolRow {
         ChoiceChip(config.kind == ScoreboardKind.TENNIS, R.string.score_kind_tennis) {
@@ -372,6 +422,7 @@ private fun RulesTab(config: ScoreboardConfig, update: (ScoreboardConfig) -> Uni
         ChoiceChip(config.kind == ScoreboardKind.POINTS, R.string.score_kind_points) {
             update(config.copy(kind = ScoreboardKind.POINTS))
         }
+        if (config.kind == ScoreboardKind.TENNIS && !matchRules) return@ToolRow
         ToolDivider()
         if (config.kind == ScoreboardKind.TENNIS) {
             listOf(3, 5).forEach { sets ->
@@ -399,6 +450,104 @@ private fun RulesTab(config: ScoreboardConfig, update: (ScoreboardConfig) -> Uni
                 label = { Text(config.periodLabel.ifBlank { stringResource(R.string.overlay_add_label) }) },
                 leadingIcon = { Icon(Icons.AutoMirrored.Filled.Label, contentDescription = null, modifier = Modifier.size(18.dp)) },
             )
+        }
+    }
+}
+
+/** A typed-in result: tennis sets to tap and change, or each side's total. */
+@Composable
+private fun ResultTab(overlay: ScoreboardOverlay, actions: OverlayPanelActions) {
+    val config = overlay.config
+    val result = overlay.result ?: MatchResult()
+    val update = { newResult: MatchResult -> actions.onUpdate(overlay.copy(result = newResult)) }
+    // The set being changed: one of the sets, or a new one after them.
+    var editing by rememberSaveable(overlay.id) { mutableStateOf<Int?>(null) }
+    when (config.kind) {
+        ScoreboardKind.TENNIS -> Column {
+            ToolRow {
+                result.sets.forEachIndexed { index, set ->
+                    val description = setDescription(index + 1, set, config)
+                    InputChip(
+                        selected = false,
+                        onClick = { editing = index },
+                        label = { Text(setLabel(set), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")) },
+                        modifier = Modifier.semantics { contentDescription = description },
+                    )
+                }
+                if (result.sets.size < MAX_SETS) {
+                    AssistChip(
+                        onClick = { editing = result.sets.size },
+                        label = { Text(stringResource(R.string.score_add_set)) },
+                        leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    )
+                }
+            }
+            Text(
+                stringResource(if (result.sets.isEmpty()) R.string.score_sets_empty else R.string.score_sets_hint),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp),
+            )
+        }
+        ScoreboardKind.POINTS -> ToolRow {
+            Player.entries.forEachIndexed { index, player ->
+                if (index > 0) ToolDivider()
+                val competitor = if (player == Player.A) config.a else config.b
+                val points = if (player == Player.A) result.pointsA else result.pointsB
+                PointsStepper(competitor.name, competitor.color, points) { value ->
+                    update(if (player == Player.A) result.copy(pointsA = value) else result.copy(pointsB = value))
+                }
+            }
+        }
+    }
+    editing?.let { index ->
+        val existing = result.sets.getOrNull(index)
+        SetResultDialog(
+            number = index + 1,
+            set = existing ?: SetResult(0, 0),
+            names = listOf(config.a.name, config.b.name),
+            onConfirm = { set ->
+                val sets = if (existing != null) result.sets.mapIndexed { i, old -> if (i == index) set else old } else result.sets + set
+                update(result.copy(sets = sets))
+                editing = null
+            },
+            onRemove = existing?.let {
+                {
+                    update(result.copy(sets = result.sets.filterIndexed { i, _ -> i != index }))
+                    editing = null
+                }
+            },
+            onDismiss = { editing = null },
+        )
+    }
+}
+
+/** "6–4", or "7–6(5)" after a tiebreak. */
+private fun setLabel(set: SetResult): String =
+    "${set.gamesA}–${set.gamesB}" + (set.tiebreakLoserPoints?.let { "($it)" } ?: "")
+
+@Composable
+private fun setDescription(number: Int, set: SetResult, config: ScoreboardConfig): String =
+    stringResource(R.string.score_set_description, number, config.a.name, set.gamesA, config.b.name, set.gamesB)
+
+/** One side's total, a step at a time. */
+@Composable
+private fun PointsStepper(name: String, color: Rgba, value: Int, onChange: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        ColorDot(color)
+        Spacer(Modifier.width(8.dp))
+        Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 120.dp))
+        IconButton(onClick = { onChange(value - 1) }, enabled = value > 0) {
+            Icon(Icons.Filled.Remove, contentDescription = stringResource(R.string.score_points_less, name))
+        }
+        Text(
+            value.toString(),
+            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+            modifier = Modifier.widthIn(min = 24.dp),
+            textAlign = UiTextAlign.Center,
+        )
+        IconButton(onClick = { onChange(value + 1) }, enabled = value < MAX_POINTS) {
+            Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.score_points_more, name))
         }
     }
 }

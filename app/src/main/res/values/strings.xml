@@ -46,8 +46,6 @@
     <string name="project_default_name">%1$s · %2$s</string>
 
     <!-- Editors -->
-    <string name="photo_editor_title">Photo editor</string>
-    <string name="editor_not_ready">The editor arrives in a later update.</string>
     <string name="editor_missing_project">This project no longer exists.</string>
 
     <!-- Video editor -->
@@ -239,6 +237,13 @@
     <string name="score_final_tiebreak_10">10-point tiebreak</string>
     <string name="score_final_match_tiebreak">Match tiebreak</string>
     <string name="score_serves_first">Serves first</string>
+    <string name="panel_tab_result">Result</string>
+    <string name="score_add_set">Add set</string>
+    <string name="score_sets_hint">Tap a set to change it</string>
+    <string name="score_sets_empty">Add the sets as they were played</string>
+    <string name="score_set_description">Set %1$d: %2$s %3$d, %4$s %5$d</string>
+    <string name="score_points_less">One less for %1$s</string>
+    <string name="score_points_more">One more for %1$s</string>
     <string name="overlay_add_label">Add label</string>
     <string name="stats_add">Add stat</string>
     <string name="stats_add_title">Add title</string>
@@ -273,6 +278,9 @@
     <string name="dialog_stat_label">Label</string>
     <string name="dialog_stat_value">Value</string>
     <string name="dialog_stat_value_hint">Leave empty to fill in later.</string>
+    <string name="dialog_set_title">Set %1$d</string>
+    <string name="dialog_set_tiebreak">Tiebreak, loser\'s points</string>
+    <string name="dialog_set_tiebreak_hint">Only if the set went to a tiebreak, as in 7–6(5)</string>
     <string name="dialog_invalid_value">That doesn\'t look like a valid value.</string>
     <!-- Colors offered for overlays -->
     <string name="color_white">White</string>
@@ -315,4 +323,35 @@
     <string name="overlay_callout_set_point">Set point</string>
     <string name="overlay_callout_break_point">Break point</string>
     <string name="overlay_callout_deuce">Deuce</string>
+
+    <!-- Photo editor -->
+    <string name="tool_crop">Crop</string>
+    <string name="tool_templates">Templates</string>
+    <string name="panel_tab_crop">Crop</string>
+    <string name="panel_tab_templates">Templates</string>
+    <string name="action_rotate">Rotate</string>
+    <string name="action_flip">Flip</string>
+    <string name="action_compare">Hold to compare with the original</string>
+    <string name="crop_free">Free</string>
+    <string name="crop_original">Original</string>
+    <string name="crop_box">Crop box. Drag inside to move it, or a corner to resize it.</string>
+    <string name="photo_preview_failed">This photo can\'t be opened. It may have been moved or deleted.</string>
+    <string name="templates_hint">Tap a template to try it, and again to take it away. Tap its parts on the photo to make them yours.</string>
+    <string name="template_race_result">Race result</string>
+    <string name="template_activity_stats">Activity stats</string>
+    <string name="template_match_result">Match result</string>
+    <string name="template_athlete_spotlight">Athlete spotlight</string>
+    <!-- The words templates start with, for people to change into their own. -->
+    <string name="template_event_running">City 10K</string>
+    <string name="template_event_cycling">Gran Fondo</string>
+    <string name="template_event_tennis">Club final</string>
+    <string name="template_event_other">Final</string>
+    <string name="template_activity_running">Morning run</string>
+    <string name="template_activity_cycling">Morning ride</string>
+    <string name="template_activity_tennis">Practice session</string>
+    <string name="template_activity_other">Training</string>
+    <string name="template_athlete_name">Your name</string>
+    <string name="template_tagline">No days off</string>
+    <string name="template_player_a">You</string>
+    <string name="template_player_b">Opponent</string>
 </resources>

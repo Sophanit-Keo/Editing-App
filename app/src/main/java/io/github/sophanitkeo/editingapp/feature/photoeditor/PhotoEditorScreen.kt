@@ -1,11 +1,418 @@
 package io.github.sophanitkeo.editingapp.feature.photoeditor
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Compare
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.sophanitkeo.editingapp.LocalAppContainer
 import io.github.sophanitkeo.editingapp.R
-import io.github.sophanitkeo.editingapp.ui.components.PlaceholderEditor
+import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
+import io.github.sophanitkeo.editingapp.core.model.PhotoProject
+import io.github.sophanitkeo.editingapp.core.model.Transform
+import io.github.sophanitkeo.editingapp.core.photo.PhotoGeometry
+import io.github.sophanitkeo.editingapp.core.photo.PhotoScene
+import io.github.sophanitkeo.editingapp.feature.videoeditor.MissingProject
+import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayContext
+import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayLayer
+import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayPanel
+import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayPanelActions
+import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayPlacer
+import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.StickerSheetContent
+import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.TextInputDialog
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.LookPanel
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.LookPanelActions
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.LookThumbnail
+import io.github.sophanitkeo.editingapp.photo.PhotoDecoder
+import io.github.sophanitkeo.editingapp.render.OverlayRenderer
+import kotlinx.coroutines.flow.first
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
-    PlaceholderEditor(title = stringResource(R.string.photo_editor_title), projectId = projectId, onBack = onBack)
+    val container = LocalAppContainer.current
+    val context = LocalContext.current
+    val viewModel: PhotoEditorViewModel = viewModel {
+        val appContext = context.applicationContext
+        val decoder = PhotoDecoder(appContext)
+        val placer = OverlayPlacer(container.overlayRenderer())
+        PhotoEditorViewModel(
+            projectId = projectId,
+            projects = container.projectRepository,
+            factory = container.projectFactory,
+            decode = { uri, maxLongEdge -> decoder.decode(uri.toUri(), maxLongEdge) },
+            saveScope = container.appScope,
+            placeNew = placer::place,
+            statsUnits = { container.settingsRepository.settings.first().units },
+            templateWords = { sport -> TemplateText.words(appContext.resources, sport) },
+        )
+    }
+    val overlayRenderer = remember(container) { container.overlayRenderer() }
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val preview by viewModel.preview.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val resources = LocalResources.current
+    var addingText by rememberSaveable { mutableStateOf(false) }
+    var pickingSticker by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(viewModel) {
+        viewModel.messageFlow.collect { message ->
+            val text = when (message) {
+                PhotoMessage.SaveFailed -> resources.getString(R.string.message_save_failed)
+            }
+            snackbarHostState.showSnackbar(text)
+        }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.saveNow() }
+    BackHandler(enabled = state.panel != null || state.selectedOverlayId != null) {
+        if (state.panel != null) viewModel.closePanel() else viewModel.selectOverlay(null)
+    }
+
+    if (addingText) {
+        TextInputDialog(
+            title = R.string.dialog_add_text,
+            initial = "",
+            confirm = R.string.action_add,
+            onConfirm = {
+                viewModel.addText(it)
+                addingText = false
+            },
+            onDismiss = { addingText = false },
+            hint = R.string.dialog_text_hint,
+            singleLine = false,
+        )
+    }
+    if (pickingSticker) {
+        ModalBottomSheet(onDismissRequest = { pickingSticker = false }) {
+            StickerSheetContent(
+                onBadge = {
+                    viewModel.addBadge(it)
+                    pickingSticker = false
+                },
+                onSticker = {
+                    viewModel.addSticker(it)
+                    pickingSticker = false
+                },
+            )
+        }
+    }
+
+    PhotoEditorContent(
+        state = state,
+        preview = preview,
+        snackbarHostState = snackbarHostState,
+        overlayRenderer = overlayRenderer,
+        actions = PhotoEditorActions(
+            onBack = onBack,
+            onUndo = viewModel::undo,
+            onRedo = viewModel::redo,
+            tools = PhotoTools(
+                onCrop = { viewModel.openPanel(PhotoPanel.CROP) },
+                onLook = { viewModel.openPanel(PhotoPanel.LOOK) },
+                onTemplates = { viewModel.openPanel(PhotoPanel.TEMPLATES) },
+                onText = { addingText = true },
+                onScore = viewModel::addScoreboard,
+                onStats = viewModel::addStats,
+                onStickers = { pickingSticker = true },
+            ),
+            onClosePanel = viewModel::closePanel,
+            onCrop = viewModel::changeCrop,
+            onCropEnd = viewModel::finishContinuousEdit,
+            cropPanel = CropPanelActions(
+                onAspect = viewModel::setCropAspect,
+                onRotate = viewModel::rotate,
+                onFlip = viewModel::flip,
+                onReset = viewModel::resetGeometry,
+                onDone = viewModel::closePanel,
+            ),
+            lookPanel = LookPanelActions(
+                onChange = viewModel::changeLook,
+                onChangeFinished = viewModel::finishContinuousEdit,
+                onPick = viewModel::pickLook,
+                onDone = viewModel::closePanel,
+            ),
+            templatesPanel = TemplatesPanelActions(onTemplate = viewModel::applyTemplate, onDone = viewModel::closePanel),
+            onSelectOverlay = viewModel::selectOverlay,
+            onTransformOverlay = viewModel::transformOverlay,
+            onTransformOverlayEnd = viewModel::finishContinuousEdit,
+            overlayPanel = OverlayPanelActions(
+                onUpdate = viewModel::updateOverlay,
+                onDelete = viewModel::deleteSelectedOverlay,
+                onDone = { viewModel.selectOverlay(null) },
+            ),
+        ),
+    )
+}
+
+/** Everything the photo editor screen can ask for. Defaults do nothing, for previews and tests. */
+class PhotoEditorActions(
+    val onBack: () -> Unit = {},
+    val onUndo: () -> Unit = {},
+    val onRedo: () -> Unit = {},
+    val tools: PhotoTools = PhotoTools(),
+    val onClosePanel: () -> Unit = {},
+    /** The crop box moved or resized by a finger. Continuous, until [onCropEnd]. */
+    val onCrop: (NormalizedRect) -> Unit = {},
+    val onCropEnd: () -> Unit = {},
+    val cropPanel: CropPanelActions = CropPanelActions(),
+    val lookPanel: LookPanelActions = LookPanelActions(),
+    val templatesPanel: TemplatesPanelActions = TemplatesPanelActions(),
+    /** A tap on an overlay on the photo, or on nothing (null). */
+    val onSelectOverlay: (String?) -> Unit = {},
+    /** An overlay dragged, pinched or turned on the photo. Continuous, until [onTransformOverlayEnd]. */
+    val onTransformOverlay: (overlayId: String, transform: Transform) -> Unit = { _, _ -> },
+    val onTransformOverlayEnd: () -> Unit = {},
+    val overlayPanel: OverlayPanelActions = OverlayPanelActions(),
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PhotoEditorContent(
+    state: PhotoEditorUiState,
+    preview: PhotoPreviewState,
+    snackbarHostState: SnackbarHostState,
+    actions: PhotoEditorActions,
+    /** Draws the overlays over the photo. Without one, the photo shows alone. */
+    overlayRenderer: OverlayRenderer? = null,
+) {
+    var comparing by remember { mutableStateOf(false) }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(state.project?.name.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = {
+                    IconButton(onClick = actions.onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_back))
+                    }
+                },
+                actions = {
+                    if (preview is PhotoPreviewState.Ready) CompareButton(onCompare = { comparing = it })
+                    IconButton(onClick = actions.onUndo, enabled = state.canUndo) {
+                        Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = stringResource(R.string.action_undo))
+                    }
+                    IconButton(onClick = actions.onRedo, enabled = state.canRedo) {
+                        Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = stringResource(R.string.action_redo))
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+            )
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+    ) { padding ->
+        val project = state.project
+        when {
+            state.missing -> MissingProject(actions.onBack, Modifier.padding(padding))
+            project == null -> Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+                contentAlignment = Alignment.Center,
+            ) { CircularProgressIndicator() }
+            else -> Column(
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+            ) {
+                PhotoArea(
+                    state = state,
+                    project = project,
+                    preview = preview,
+                    comparing = comparing,
+                    overlayRenderer = overlayRenderer,
+                    actions = actions,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                )
+                BottomTools(state, project, preview, overlayRenderer, actions)
+            }
+        }
+    }
+}
+
+/**
+ * The photo, as large as fits: cropped with its overlays on top, or whole under the crop box while it's being
+ * cropped. While [comparing], it's shown without its look and overlays.
+ */
+@Composable
+private fun PhotoArea(
+    state: PhotoEditorUiState,
+    project: PhotoProject,
+    preview: PhotoPreviewState,
+    comparing: Boolean,
+    overlayRenderer: OverlayRenderer?,
+    actions: PhotoEditorActions,
+    modifier: Modifier = Modifier,
+) {
+    val cropping = state.panel == PhotoPanel.CROP
+    val aspect = if (cropping) PhotoGeometry.orientedAspect(project) else PhotoGeometry.shownAspect(project)
+    Box(modifier.padding(horizontal = 16.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .aspectRatio(aspect, matchHeightConstraintsFirst = aspect < 1f)
+                .background(Color.Black),
+            contentAlignment = Alignment.Center,
+        ) {
+            when (preview) {
+                PhotoPreviewState.Loading -> CircularProgressIndicator(Modifier.size(32.dp), strokeWidth = 3.dp)
+                PhotoPreviewState.Failed -> Text(
+                    stringResource(R.string.photo_preview_failed),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(24.dp),
+                )
+                is PhotoPreviewState.Ready -> {
+                    PhotoCanvas(
+                        preview.photo,
+                        project,
+                        Modifier.fillMaxSize(),
+                        wholePhoto = cropping,
+                        original = comparing,
+                    )
+                    if (cropping) {
+                        CropBox(
+                            crop = project.crop.rect,
+                            ratio = PhotoGeometry.normalizedCropRatio(project),
+                            onChange = actions.onCrop,
+                            onChangeEnd = actions.onCropEnd,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+            }
+            if (overlayRenderer != null && !cropping && !comparing) {
+                OverlayLayer(
+                    scene = { PhotoScene.of(project) },
+                    selectedOverlayId = state.selectedOverlayId,
+                    renderer = overlayRenderer,
+                    enabled = true,
+                    onSelect = actions.onSelectOverlay,
+                    onTransform = actions.onTransformOverlay,
+                    onTransformEnd = actions.onTransformOverlayEnd,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+    }
+}
+
+/** Shows the photo without its look and overlays while it's held. A tap does the same for screen readers. */
+@Composable
+private fun CompareButton(onCompare: (Boolean) -> Unit) {
+    val latest by rememberUpdatedState(onCompare)
+    var shown by remember { mutableStateOf(false) }
+    val label = stringResource(R.string.action_compare)
+    Box(
+        Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onPress = {
+                        latest(true)
+                        tryAwaitRelease()
+                        latest(false)
+                    },
+                )
+            }
+            .semantics {
+                contentDescription = label
+                role = Role.Button
+                onClick {
+                    shown = !shown
+                    latest(shown)
+                    true
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.Filled.Compare, contentDescription = null)
+    }
+}
+
+@Composable
+private fun BottomTools(
+    state: PhotoEditorUiState,
+    project: PhotoProject,
+    preview: PhotoPreviewState,
+    overlayRenderer: OverlayRenderer?,
+    actions: PhotoEditorActions,
+) {
+    val overlay = state.selectedOverlay
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .padding(bottom = 4.dp),
+    ) {
+        when {
+            state.panel == PhotoPanel.CROP -> CropPanel(project, actions.cropPanel)
+            state.panel == PhotoPanel.LOOK ->
+                LookPanel(project.look, LookThumbnail(project.sourceUri), actions.lookPanel, applyToAll = false)
+            state.panel == PhotoPanel.TEMPLATES -> TemplatesPanel(
+                project = project,
+                photo = (preview as? PhotoPreviewState.Ready)?.photo,
+                selected = state.template,
+                units = state.units,
+                renderer = overlayRenderer,
+                actions = actions.templatesPanel,
+            )
+            overlay != null -> OverlayPanel(overlay, OverlayContext.Photo(project.sport), actions.overlayPanel)
+            else -> PhotoToolbar(actions.tools)
+        }
+    }
 }

@@ -58,8 +58,7 @@ class OverlayPanelsTest {
             EditingAppTheme {
                 OverlayPanel(
                     overlay = overlay,
-                    project = project.copy(overlays = listOf(overlay)),
-                    playheadUs = { 2_000_000L },
+                    context = OverlayContext.Video(project.copy(overlays = listOf(overlay))) { 2_000_000L },
                     actions = OverlayPanelActions(onUpdate = { updates += it }, onSetClock = { clockTimes += it }),
                 )
             }

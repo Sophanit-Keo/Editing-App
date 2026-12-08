@@ -5,6 +5,7 @@ import io.github.sophanitkeo.editingapp.core.model.CropAspect
 import io.github.sophanitkeo.editingapp.core.model.CropSpec
 import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
 import io.github.sophanitkeo.editingapp.core.model.PhotoExportSettings
+import io.github.sophanitkeo.editingapp.core.model.PhotoProject
 import io.github.sophanitkeo.editingapp.core.model.Size
 import io.github.sophanitkeo.editingapp.core.photo
 import kotlin.test.Test
@@ -34,6 +35,17 @@ class PhotoGeometryTest {
         assertRectEquals(rect, turned)
         assertRectEquals(NormalizedRect(0.5f, 0.2f, 0.9f, 0.6f), PhotoGeometry.flipHorizontally(rect))
         assertRectEquals(rect, PhotoGeometry.flipHorizontally(PhotoGeometry.flipHorizontally(rect)))
+    }
+
+    @Test
+    fun `the shown photo is the source turned, then mirrored`() {
+        val topLeft = NormalizedPoint(0f, 0f)
+        assertEquals(NormalizedPoint(0f, 0f), PhotoGeometry.toShown(topLeft, 0, false))
+        // A quarter turn clockwise brings the top-left corner to the top right; mirroring takes it back left.
+        assertEquals(NormalizedPoint(1f, 0f), PhotoGeometry.toShown(topLeft, 1, false))
+        assertEquals(NormalizedPoint(0f, 0f), PhotoGeometry.toShown(topLeft, 1, true))
+        assertEquals(NormalizedPoint(1f, 1f), PhotoGeometry.toShown(topLeft, 2, false))
+        assertEquals(NormalizedPoint(0.75f, 0.5f), PhotoGeometry.toShown(NormalizedPoint(0.5f, 0.25f), 1, false))
     }
 
     @Test
@@ -87,6 +99,31 @@ class PhotoEditsTest {
     private val rect = NormalizedRect(0.1f, 0.2f, 0.5f, 0.6f)
 
     @Test
+    fun `turns and mirrors act on the photo as shown, whatever came before`() {
+        val points = listOf(NormalizedPoint(0.1f, 0.2f), NormalizedPoint(0.9f, 0.35f), NormalizedPoint(0.5f, 0.8f))
+        fun shown(project: PhotoProject) =
+            points.map { PhotoGeometry.toShown(it, project.rotationQuarterTurns, project.flipHorizontal) }
+        fun assertSame(expected: List<NormalizedPoint>, actual: List<NormalizedPoint>) =
+            expected.zip(actual).forEach { (e, a) ->
+                assertEquals(e.x, a.x, 1e-5f)
+                assertEquals(e.y, a.y, 1e-5f)
+            }
+
+        var project = photo()
+        // Turns while mirrored and unmirrored, at even and odd turns.
+        for (turn in listOf(true, false, true, true, false, true, false, false, true)) {
+            val before = shown(project)
+            if (turn) {
+                project = PhotoEdits.rotateClockwise(project)
+                assertSame(before.map { NormalizedPoint(1f - it.y, it.x) }, shown(project))
+            } else {
+                project = PhotoEdits.flipHorizontally(project)
+                assertSame(before.map { NormalizedPoint(1f - it.x, it.y) }, shown(project))
+            }
+        }
+    }
+
+    @Test
     fun `rotating turns the photo and its crop`() {
         val cropped = PhotoEdits.setCropRect(photo(), rect)
         val turned = PhotoEdits.rotateClockwise(cropped)
@@ -127,10 +164,28 @@ class PhotoEditsTest {
         assertEquals(square.crop.rect, free.crop.rect)
         assertEquals(CropSpec(), PhotoEdits.resetCrop(square).crop)
 
+        val turned = PhotoEdits.flipHorizontally(PhotoEdits.rotateClockwise(square))
+        assertEquals(photo(4000, 3000), PhotoEdits.resetGeometry(turned))
+
         val zoomedIn = PhotoEdits.zoomCrop(photo(), 2f)
         assertRectEquals(NormalizedRect(0.25f, 0.25f, 0.75f, 0.75f), zoomedIn.crop.rect)
         // Zooming out stops at the full image.
         assertRectEquals(NormalizedRect.FULL, PhotoEdits.zoomCrop(zoomedIn, 0.25f).crop.rect)
+    }
+
+    @Test
+    fun `the crop tool's shape and ratio`() {
+        val landscape = photo(4000, 3000)
+        assertEquals(4f / 3f, PhotoGeometry.orientedAspect(landscape), 1e-5f)
+        assertEquals(0.75f, PhotoGeometry.orientedAspect(PhotoEdits.rotateClockwise(landscape)), 1e-5f)
+        assertNull(PhotoGeometry.normalizedCropRatio(landscape))
+        // A square crop of a 4:3 photo is 3/4 as wide as tall in normalized units; turned, 4/3.
+        val square = PhotoEdits.setCropAspect(landscape, CropAspect.RATIO_1_1)
+        assertEquals(0.75f, PhotoGeometry.normalizedCropRatio(square)!!, 1e-5f)
+        assertEquals(4f / 3f, PhotoGeometry.normalizedCropRatio(PhotoEdits.rotateClockwise(square))!!, 1e-5f)
+        // The original shape is the whole photo's shape: 1 in normalized units.
+        assertEquals(1f, PhotoGeometry.normalizedCropRatio(PhotoEdits.setCropAspect(landscape, CropAspect.ORIGINAL))!!, 1e-5f)
+        assertNull(PhotoGeometry.normalizedCropRatio(photo(0, 0)))
     }
 
     @Test

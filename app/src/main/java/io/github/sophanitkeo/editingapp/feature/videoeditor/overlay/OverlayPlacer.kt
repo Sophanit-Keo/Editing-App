@@ -1,12 +1,20 @@
 package io.github.sophanitkeo.editingapp.feature.videoeditor.overlay
 
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
+import io.github.sophanitkeo.editingapp.core.model.PhotoProject
+import io.github.sophanitkeo.editingapp.core.model.Size
+import io.github.sophanitkeo.editingapp.core.model.Sport
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import io.github.sophanitkeo.editingapp.core.photo.PhotoGeometry
+import io.github.sophanitkeo.editingapp.core.photo.PhotoScene
 import io.github.sophanitkeo.editingapp.core.render.CanvasMath
 import io.github.sophanitkeo.editingapp.core.render.OverlayPlacement
 import io.github.sophanitkeo.editingapp.core.render.OverlayTimeline
+import io.github.sophanitkeo.editingapp.core.render.SceneItem
 import io.github.sophanitkeo.editingapp.render.OverlayRenderer
 import io.github.sophanitkeo.editingapp.render.OverlayTarget
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
  * Moves a new overlay, if needed, so all of it shows on the canvas: a wide stats bar near an edge, for example.
@@ -16,14 +24,28 @@ class OverlayPlacer(private val renderer: OverlayRenderer) {
 
     fun place(project: VideoProject, overlay: OverlayItem): OverlayItem {
         val size = CanvasMath.outputSize(project.canvas.aspect, MEASURE_SHORT_EDGE)
+        return place(overlay, OverlayTimeline(project).itemAt(overlay, overlay.startUs), project.sport, size)
+    }
+
+    /** The same for a photo, as it's cropped. */
+    fun place(project: PhotoProject, overlay: OverlayItem): OverlayItem {
+        val aspect = PhotoGeometry.shownAspect(project)
+        val size = if (aspect >= 1f) {
+            Size((MEASURE_SHORT_EDGE * aspect).roundToInt(), MEASURE_SHORT_EDGE)
+        } else {
+            Size(MEASURE_SHORT_EDGE, max(1, (MEASURE_SHORT_EDGE / aspect).roundToInt()))
+        }
+        return place(overlay, PhotoScene.itemOf(overlay), project.sport, size)
+    }
+
+    private fun place(overlay: OverlayItem, item: SceneItem, sport: Sport, size: Size): OverlayItem {
         val target = OverlayTarget(size.width, size.height, placeholders = true)
-        val item = OverlayTimeline(project).itemAt(overlay, overlay.startUs)
-        val measured = renderer.measure(item, project.sport, target) ?: return overlay
+        val measured = renderer.measure(item, sport, target) ?: return overlay
         val placed = OverlayPlacement.keepInside(
             overlay.transform,
             width = measured.width / target.width,
             height = measured.height / target.height,
-            aspect = size.aspectRatio,
+            aspect = size.width.toFloat() / size.height,
         )
         return overlay.withTransform(placed)
     }

@@ -78,6 +78,7 @@ import io.github.sophanitkeo.editingapp.core.sports.DurationFormat
 import io.github.sophanitkeo.editingapp.export.ExportStatus
 import io.github.sophanitkeo.editingapp.export.SavedVideo
 import io.github.sophanitkeo.editingapp.export.VideoIntents
+import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayContext
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayLayer
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayPanel
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayPanelActions
@@ -646,14 +647,14 @@ private fun BottomTools(state: VideoEditorUiState, playheadUs: () -> Long, actio
             state.panel == EditorPanel.CANVAS -> CanvasPanel(project.canvas, actions.canvasPanel)
             state.panel == EditorPanel.MUSIC && music != null ->
                 MusicPanel(music, videoVolume = project.clipAudioLevel, actions = actions.musicPanel)
-            overlay != null -> OverlayPanel(overlay, project, playheadUs, actions.overlayPanel)
+            overlay != null -> OverlayPanel(overlay, OverlayContext.Video(project, playheadUs), actions.overlayPanel)
             else -> EditorToolbar(state, actions.tools)
         }
     }
 }
 
 @Composable
-private fun MissingProject(onBack: () -> Unit, modifier: Modifier = Modifier) {
+internal fun MissingProject(onBack: () -> Unit, modifier: Modifier = Modifier) {
     Column(
         modifier
             .fillMaxSize()

@@ -1,0 +1,406 @@
+package io.github.sophanitkeo.editingapp.feature.photoeditor
+
+import android.graphics.Bitmap
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.sophanitkeo.editingapp.core.model.Adjustments
+import io.github.sophanitkeo.editingapp.core.model.Badge
+import io.github.sophanitkeo.editingapp.core.model.CropAspect
+import io.github.sophanitkeo.editingapp.core.model.FilterId
+import io.github.sophanitkeo.editingapp.core.model.Look
+import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
+import io.github.sophanitkeo.editingapp.core.model.OverlayItem
+import io.github.sophanitkeo.editingapp.core.model.PhotoProject
+import io.github.sophanitkeo.editingapp.core.model.ScoreboardKind
+import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
+import io.github.sophanitkeo.editingapp.core.model.Sport
+import io.github.sophanitkeo.editingapp.core.model.SportIcon
+import io.github.sophanitkeo.editingapp.core.model.StatsOverlay
+import io.github.sophanitkeo.editingapp.core.model.TextOverlay
+import io.github.sophanitkeo.editingapp.core.model.Transform
+import io.github.sophanitkeo.editingapp.core.model.UnitSystem
+import io.github.sophanitkeo.editingapp.core.photo.PhotoGeometry
+import io.github.sophanitkeo.editingapp.core.photo.PhotoTemplate
+import io.github.sophanitkeo.editingapp.core.photo.PhotoTemplates
+import io.github.sophanitkeo.editingapp.core.photo.TemplateWords
+import io.github.sophanitkeo.editingapp.core.store.ProjectStore
+import io.github.sophanitkeo.editingapp.data.ProjectFactory
+import io.github.sophanitkeo.editingapp.data.ProjectRepository
+import io.github.sophanitkeo.editingapp.photo.DecodedPhoto
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import java.io.File
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(AndroidJUnit4::class)
+class PhotoEditorViewModelTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private val dispatcher = StandardTestDispatcher()
+    private val saveScope = CoroutineScope(dispatcher + SupervisorJob())
+    private val store = ViewModelStore()
+    private lateinit var projects: ProjectRepository
+    private var nextId = 0
+    private val decoded = mutableListOf<Pair<String, Int>>()
+    private val bitmap = Bitmap.createBitmap(8, 6, Bitmap.Config.ARGB_8888)
+
+    private val photo = PhotoProject(
+        id = "p1",
+        name = "Finish line",
+        createdAtEpochMs = 1_000,
+        updatedAtEpochMs = 1_000,
+        sport = Sport.RUNNING,
+        sourceUri = "content://media/photo",
+        sourceWidth = 4000,
+        sourceHeight = 3000,
+    )
+    private val words = TemplateWords("City 10K", "Morning run", "Your name", "No days off", "You", "Opponent")
+
+    /** Marks an overlay as placed by the editor, so tests can tell. */
+    private val marked = Transform(centerX = 0.5f, centerY = 0.5f, scale = 0.9f)
+    private val placed = mutableListOf<String>()
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+        projects = ProjectRepository(ProjectStore(File(tmp.root, "projects")), dispatcher)
+    }
+
+    @After
+    fun tearDown() {
+        store.clear()
+        Dispatchers.resetMain()
+        saveScope.cancel()
+    }
+
+    private suspend fun TestScope.editor(
+        saved: PhotoProject? = photo,
+        readable: Boolean = true,
+        units: UnitSystem = UnitSystem.METRIC,
+    ): PhotoEditorViewModel {
+        if (saved != null) projects.save(saved)
+        val factory = viewModelFactory {
+            initializer {
+                PhotoEditorViewModel(
+                    projectId = "p1",
+                    projects = projects,
+                    factory = ProjectFactory(newId = { "id${nextId++}" }, now = { 2_000L }),
+                    decode = { uri, maxLongEdge ->
+                        decoded += uri to maxLongEdge
+                        if (readable) DecodedPhoto(bitmap, NormalizedRect.FULL) else null
+                    },
+                    saveScope = saveScope,
+                    placeNew = { _, overlay ->
+                        placed += overlay.id
+                        overlay.withTransform(marked)
+                    },
+                    statsUnits = { units },
+                    templateWords = { words },
+                    now = { 5_000L },
+                )
+            }
+        }
+        val viewModel = ViewModelProvider.create(store, factory)[PhotoEditorViewModel::class]
+        advanceUntilIdle()
+        return viewModel
+    }
+
+    private val PhotoEditorViewModel.project: PhotoProject get() = uiState.value.project!!
+
+    private val PhotoEditorViewModel.overlays: List<OverlayItem> get() = project.overlays
+
+    /** [template] as it lays out on [project], with IDs starting from [firstId]. */
+    private fun layout(template: PhotoTemplate, project: PhotoProject, firstId: Int): List<OverlayItem> {
+        var id = firstId
+        return PhotoTemplates.overlays(
+            template,
+            project.sport,
+            PhotoGeometry.shownAspect(project),
+            UnitSystem.METRIC,
+            words,
+        ) { "id${id++}" }
+    }
+
+    @Test
+    fun `loads the project and reads the photo at about screen size`() = runTest(dispatcher) {
+        val vm = editor()
+
+        val state = vm.uiState.value
+        assertFalse(state.loading)
+        assertEquals(photo, state.project)
+        assertFalse(state.canUndo)
+        assertEquals(listOf("content://media/photo" to PhotoEditorViewModel.PREVIEW_LONG_EDGE), decoded)
+        assertSame(bitmap, (vm.preview.value as PhotoPreviewState.Ready).photo.bitmap)
+    }
+
+    @Test
+    fun `a missing project or an unreadable photo says so`() = runTest(dispatcher) {
+        val missing = editor(saved = null)
+        assertTrue(missing.uiState.value.missing)
+        assertEquals(PhotoPreviewState.Failed, missing.preview.value)
+        store.clear()
+
+        val unreadable = editor(readable = false)
+        assertEquals(photo, unreadable.uiState.value.project)
+        assertEquals(PhotoPreviewState.Failed, unreadable.preview.value)
+    }
+
+    @Test
+    fun `turning, mirroring and the crop's shape are undoable steps`() = runTest(dispatcher) {
+        val vm = editor()
+
+        vm.rotate()
+        assertEquals(1, vm.project.rotationQuarterTurns)
+        vm.flip()
+        assertTrue(vm.project.flipHorizontal)
+        vm.setCropAspect(CropAspect.RATIO_1_1)
+        assertEquals(CropAspect.RATIO_1_1, vm.project.crop.aspect)
+        // Turned, the photo is 3000 wide by 4000 tall: a square crop is its full width.
+        assertEquals(1f, PhotoGeometry.shownAspect(vm.project), 1e-4f)
+
+        repeat(3) { vm.undo() }
+        assertEquals(photo, vm.project)
+        assertFalse(vm.uiState.value.canUndo)
+        vm.redo()
+        assertEquals(1, vm.project.rotationQuarterTurns)
+
+        vm.resetGeometry()
+        assertEquals(photo, vm.project)
+        vm.undo()
+        assertEquals(1, vm.project.rotationQuarterTurns)
+    }
+
+    @Test
+    fun `dragging the crop box is one undo step`() = runTest(dispatcher) {
+        val vm = editor()
+
+        vm.changeCrop(NormalizedRect(0.125f, 0.125f, 0.875f, 0.875f))
+        vm.changeCrop(NormalizedRect(0.25f, 0.125f, 0.875f, 0.75f))
+        assertEquals(NormalizedRect(0.25f, 0.125f, 0.875f, 0.75f), vm.project.crop.rect)
+        // Undo waits for the finger to lift.
+        assertFalse(vm.uiState.value.canUndo)
+        vm.finishContinuousEdit()
+        assertTrue(vm.uiState.value.canUndo)
+
+        vm.undo()
+        assertEquals(NormalizedRect.FULL, vm.project.crop.rect)
+        assertFalse(vm.uiState.value.canUndo)
+    }
+
+    @Test
+    fun `overlays move back onto a photo that changes shape`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.addText("Sub 40!")
+        val text = vm.overlays.single()
+        placed.clear()
+        vm.transformOverlay(text.id, Transform(centerX = 0.9f, centerY = 0.1f))
+        vm.finishContinuousEdit()
+
+        // Mirroring keeps the shape: nothing moves.
+        vm.flip()
+        assertTrue(placed.isEmpty())
+        assertEquals(Transform(centerX = 0.9f, centerY = 0.1f), vm.overlays.single().transform)
+
+        // A tall crop is a new shape.
+        vm.setCropAspect(CropAspect.RATIO_9_16)
+        assertEquals(listOf(text.id), placed)
+        assertEquals(marked, vm.overlays.single().transform)
+
+        // A crop dragged out starts again from where the overlays were when the finger went down.
+        placed.clear()
+        vm.undo()
+        vm.changeCrop(NormalizedRect(0f, 0f, 0.5f, 1f))
+        vm.changeCrop(NormalizedRect(0f, 0f, 0.6f, 1f))
+        vm.finishContinuousEdit()
+        assertEquals(listOf(text.id, text.id), placed)
+    }
+
+    @Test
+    fun `new overlays are placed on the photo and selected`() = runTest(dispatcher) {
+        val vm = editor(units = UnitSystem.IMPERIAL)
+
+        vm.addText("  ")
+        assertTrue(vm.overlays.isEmpty())
+
+        vm.addText(" PB! ")
+        val text = vm.overlays.single() as TextOverlay
+        assertEquals("PB!", text.text)
+        assertEquals(marked, text.transform)
+        assertEquals(text.id, vm.uiState.value.selectedOverlayId)
+
+        vm.addStats()
+        assertEquals(UnitSystem.IMPERIAL, (vm.overlays.last() as StatsOverlay).units)
+        // A running photo's board is a points total.
+        vm.addScoreboard()
+        val board = vm.overlays.last() as ScoreboardOverlay
+        assertEquals(ScoreboardKind.POINTS, board.config.kind)
+        vm.addBadge(Badge.PB)
+        vm.addSticker(SportIcon.RUN)
+        assertEquals(5, vm.overlays.size)
+
+        vm.selectOverlay(board.id)
+        vm.deleteSelectedOverlay()
+        assertNull(vm.uiState.value.selectedOverlayId)
+        assertEquals(4, vm.overlays.size)
+        vm.undo()
+        assertEquals(5, vm.overlays.size)
+    }
+
+    @Test
+    fun `moving an overlay with a finger is one undo step`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.addBadge(Badge.WIN)
+        val id = vm.overlays.single().id
+
+        vm.transformOverlay(id, Transform(centerX = 0.3f, centerY = 0.4f))
+        vm.transformOverlay(id, Transform(centerX = 0.2f, centerY = 0.5f, scale = 9f))
+        vm.finishContinuousEdit()
+        // Kept to the scale limits.
+        assertEquals(Transform(centerX = 0.2f, centerY = 0.5f, scale = 5f), vm.overlays.single().transform)
+
+        vm.undo()
+        assertEquals(marked, vm.overlays.single().transform)
+    }
+
+    @Test
+    fun `a look from a slider is one undo step, and a tap another`() = runTest(dispatcher) {
+        val vm = editor()
+
+        vm.changeLook(Look(adjustments = Adjustments(warmth = 0.1f)))
+        vm.changeLook(Look(adjustments = Adjustments(warmth = 0.4f)))
+        vm.finishContinuousEdit()
+        vm.pickLook(Look(filter = FilterId.GOLDEN_HOUR, adjustments = Adjustments(warmth = 0.4f)))
+
+        assertEquals(FilterId.GOLDEN_HOUR, vm.project.look.filter)
+        vm.undo()
+        assertEquals(Look(adjustments = Adjustments(warmth = 0.4f)), vm.project.look)
+        vm.undo()
+        assertEquals(Look(), vm.project.look)
+    }
+
+    @Test
+    fun `a template takes the place of the last one's untouched parts, and goes away when tapped again`() = runTest(dispatcher) {
+        val vm = editor()
+
+        vm.applyTemplate(PhotoTemplate.RACE_RESULT)
+        assertEquals(layout(PhotoTemplate.RACE_RESULT, photo, firstId = 0), vm.overlays)
+        assertEquals(PhotoTemplate.RACE_RESULT, vm.uiState.value.template)
+        // Templates are laid out as they are, not moved by the editor.
+        assertTrue(placed.isEmpty())
+
+        // The finish time is made the athlete's own; the rest is left as it was.
+        val time = vm.overlays[1] as StatsOverlay
+        val ownTime = time.copy(title = "Berlin Marathon")
+        vm.updateOverlay(ownTime)
+
+        vm.applyTemplate(PhotoTemplate.ACTIVITY_STATS)
+        assertEquals(listOf(ownTime) + layout(PhotoTemplate.ACTIVITY_STATS, photo, firstId = 3), vm.overlays)
+        assertEquals(PhotoTemplate.ACTIVITY_STATS, vm.uiState.value.template)
+
+        vm.applyTemplate(PhotoTemplate.ACTIVITY_STATS)
+        assertEquals(listOf(ownTime), vm.overlays)
+        assertNull(vm.uiState.value.template)
+
+        vm.undo()
+        assertEquals(3, vm.overlays.size)
+        assertEquals(PhotoTemplate.ACTIVITY_STATS, vm.uiState.value.template)
+    }
+
+    @Test
+    fun `after an undo, the template brought back still makes way for the next`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.applyTemplate(PhotoTemplate.RACE_RESULT)
+        vm.applyTemplate(PhotoTemplate.ATHLETE_SPOTLIGHT)
+        vm.undo()
+        assertEquals(PhotoTemplate.RACE_RESULT, vm.uiState.value.template)
+
+        vm.applyTemplate(PhotoTemplate.MATCH_RESULT)
+
+        assertEquals(layout(PhotoTemplate.MATCH_RESULT, photo, firstId = 6), vm.overlays)
+    }
+
+    @Test
+    fun `a template is laid out again when the photo changes shape`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.applyTemplate(PhotoTemplate.ATHLETE_SPOTLIGHT)
+        vm.addBadge(Badge.FINISH)
+        placed.clear()
+
+        vm.setCropAspect(CropAspect.RATIO_9_16)
+
+        val tall = vm.project
+        assertEquals(9f / 16f, PhotoGeometry.shownAspect(tall), 1e-3f)
+        assertEquals(layout(PhotoTemplate.ATHLETE_SPOTLIGHT, tall, firstId = 0), tall.overlays.take(3))
+        assertNotEquals(layout(PhotoTemplate.ATHLETE_SPOTLIGHT, photo, firstId = 0), tall.overlays.take(3))
+        // Only the badge, which no template laid out, was placed by the editor.
+        assertEquals(listOf("id3"), placed)
+        assertEquals(PhotoTemplate.ATHLETE_SPOTLIGHT, vm.uiState.value.template)
+    }
+
+    @Test
+    fun `panels and overlays take turns`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.addText("Go")
+        val id = vm.overlays.single().id
+
+        vm.openPanel(PhotoPanel.CROP)
+        assertEquals(PhotoPanel.CROP, vm.uiState.value.panel)
+        assertNull(vm.uiState.value.selectedOverlayId)
+        // Overlays can't be picked while the photo is cropped.
+        vm.selectOverlay(id)
+        assertNull(vm.uiState.value.selectedOverlayId)
+
+        vm.openPanel(PhotoPanel.TEMPLATES)
+        vm.selectOverlay(id)
+        assertEquals(id, vm.uiState.value.selectedOverlayId)
+        assertNull(vm.uiState.value.panel)
+
+        vm.openPanel(PhotoPanel.LOOK)
+        vm.closePanel()
+        assertNull(vm.uiState.value.panel)
+    }
+
+    @Test
+    fun `changes are saved after a pause and when the editor closes`() = runTest(dispatcher) {
+        val vm = editor()
+
+        vm.rotate()
+        advanceTimeBy(PhotoEditorViewModel.SAVE_DELAY_MS / 2)
+        assertEquals(0, (projects.load("p1") as PhotoProject).rotationQuarterTurns)
+        advanceUntilIdle()
+        val saved = projects.load("p1") as PhotoProject
+        assertEquals(1, saved.rotationQuarterTurns)
+        assertEquals(5_000L, saved.updatedAtEpochMs)
+
+        vm.flip()
+        store.clear()
+        advanceUntilIdle()
+        assertTrue((projects.load("p1") as PhotoProject).flipHorizontal)
+    }
+}

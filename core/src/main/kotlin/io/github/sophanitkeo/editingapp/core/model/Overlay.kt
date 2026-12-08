@@ -117,7 +117,10 @@ data class StickerOverlay(
     override fun withTransform(transform: Transform) = copy(transform = transform)
 }
 
-/** A TV-style scoreboard. Its score changes come from the project's score events. */
+/**
+ * A TV-style scoreboard. On a video, its score changes come from the project's score events; on a photo, it shows
+ * the [result] typed in for it.
+ */
 @Serializable
 @SerialName("scoreboard")
 data class ScoreboardOverlay(
@@ -126,6 +129,8 @@ data class ScoreboardOverlay(
     override val endUs: Long,
     override val transform: Transform = Transform(centerX = 0.25f, centerY = 0.08f),
     val config: ScoreboardConfig = ScoreboardConfig(),
+    /** The final score, typed in by hand: photos have no footage to record points on. Unused on videos. */
+    val result: MatchResult? = null,
 ) : OverlayItem {
     override fun withTiming(startUs: Long, endUs: Long) = copy(startUs = startUs, endUs = endUs)
     override fun withTransform(transform: Transform) = copy(transform = transform)
@@ -223,6 +228,22 @@ data class ScoreboardConfig(
     val firstServer: Player = Player.A,
     /** Shown on [ScoreboardKind.POINTS] boards, for example "HEAT 2" or "FINAL". */
     val periodLabel: String = "",
+)
+
+/** A finished set as typed in: each side's games, and the loser's points if it went to a tiebreak, as in 7-6(5). */
+@Serializable
+data class SetResult(val gamesA: Int, val gamesB: Int, val tiebreakLoserPoints: Int? = null) {
+    fun games(player: Player): Int = if (player == Player.A) gamesA else gamesB
+}
+
+/** A final score typed in by hand. */
+@Serializable
+data class MatchResult(
+    /** Tennis: the sets, in the order they were played. */
+    val sets: List<SetResult> = emptyList(),
+    /** Points boards: each side's total. */
+    val pointsA: Int = 0,
+    val pointsB: Int = 0,
 )
 
 /** A moment inside a specific clip, so it moves with the footage when clips are trimmed or reordered. */

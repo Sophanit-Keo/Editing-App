@@ -112,8 +112,9 @@ fun EditorToolbar(
     }
 }
 
+/** A tool: its icon over its name. */
 @Composable
-private fun ToolButton(icon: ImageVector, @StringRes label: Int, onClick: () -> Unit, enabled: Boolean) {
+internal fun ToolButton(icon: ImageVector, @StringRes label: Int, onClick: () -> Unit, enabled: Boolean) {
     val color = MaterialTheme.colorScheme.onSurface.let { if (enabled) it else it.copy(alpha = 0.38f) }
     Column(
         Modifier
