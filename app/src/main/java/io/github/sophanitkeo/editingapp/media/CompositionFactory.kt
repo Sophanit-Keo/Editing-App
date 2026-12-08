@@ -4,8 +4,11 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.GainProcessor
+import androidx.media3.common.audio.SpeedProvider
+import androidx.media3.common.util.SpeedProviderUtil
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.effect.OverlayEffect
@@ -22,12 +25,17 @@ import io.github.sophanitkeo.editingapp.core.render.RenderPlan
 import io.github.sophanitkeo.editingapp.core.render.RenderSegment
 import io.github.sophanitkeo.editingapp.media.audio.ConstantGain
 import io.github.sophanitkeo.editingapp.media.audio.MusicGain
-import io.github.sophanitkeo.editingapp.media.effects.FrameDecor
-import io.github.sophanitkeo.editingapp.media.effects.LiveLooks
+import io.github.sophanitkeo.editingapp.media.effects.ClipFinish
+import io.github.sophanitkeo.editingapp.media.effects.ClipFrames
+import io.github.sophanitkeo.editingapp.media.effects.LiveClips
+import io.github.sophanitkeo.editingapp.media.effects.SegmentTimes
 import io.github.sophanitkeo.editingapp.media.effects.TimelineLayer
 import io.github.sophanitkeo.editingapp.media.effects.TimelineOverlay
 
-/** What a composition is for. Export caps the frame rate; the preview plays whatever the clips have. */
+/**
+ * What a composition is for. Export caps the frame rate; the preview plays whatever the clips have, and its stills
+ * are decoded by its own player (see [PreviewController]).
+ */
 enum class Purpose { PREVIEW, EXPORT }
 
 /**
@@ -43,18 +51,27 @@ object CompositionFactory {
 
     /**
      * @param timelineLayer drawn over the finished frames, following the timeline: scoreboards, clocks, text.
-     * @param liveLooks where the clips' colors and vignettes are read for each frame, for a preview whose looks
-     *   change while it plays. Without it, the plan's looks are fixed.
+     * @param liveClips where the clips' colors, vignettes and transitions are read for each frame, for a preview
+     *   whose looks and transitions change while it plays. Without it, the plan's are fixed.
      */
     fun create(
         plan: RenderPlan,
         purpose: Purpose,
         timelineLayer: TimelineLayer? = null,
-        liveLooks: LiveLooks? = null,
+        liveClips: LiveClips? = null,
     ): Composition {
         require(plan.segments.isNotEmpty()) { "A composition needs at least one clip" }
+        val items = plan.segments.map { item(plan, it, purpose) }
+        // One list of effects for every clip, so Media3 builds it once rather than at every cut. Where clips differ,
+        // the effects find a frame's clip from its time, using the clip lengths Media3 works out itself.
+        val times = SegmentTimes.ofDurations(items.map(::presentationDurationUs))
+        val effects = videoEffects(plan, ClipFrames(plan, times, liveClips))
         val main = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_VIDEO))
-            .addItems(plan.segments.map { item(plan, it, purpose, liveLooks) })
+            .addItems(
+                items.mapIndexed { i, item ->
+                    item.buildUpon().setEffects(Effects(audioProcessors(plan.segments[i]), effects)).build()
+                },
+            )
             .build()
         val sequences = listOfNotNull(main, plan.music?.let(::musicSequence))
         val builder = Composition.Builder(sequences)
@@ -67,7 +84,8 @@ object CompositionFactory {
         return builder.build()
     }
 
-    private fun item(plan: RenderPlan, segment: RenderSegment, purpose: Purpose, liveLooks: LiveLooks?): EditedMediaItem {
+    /** A clip's media, timing, speed and sound, without effects. */
+    private fun item(plan: RenderPlan, segment: RenderSegment, purpose: Purpose): EditedMediaItem {
         val isImage = segment.kind == MediaKind.IMAGE
         val mediaItem = MediaItem.Builder()
             .setUri(segment.uri)
@@ -75,6 +93,8 @@ object CompositionFactory {
             .apply {
                 if (isImage) {
                     setImageDurationMs(Util.usToMs(segment.sourceDurationUs))
+                    // The preview's player decodes stills itself, at the size it shows them (see PreviewImages).
+                    if (purpose == Purpose.PREVIEW) setMimeType(MimeTypes.APPLICATION_EXTERNALLY_LOADED_IMAGE)
                 } else {
                     setClippingConfiguration(clipping(segment.clipStartUs, segment.clipEndUs))
                 }
@@ -83,7 +103,6 @@ object CompositionFactory {
         val builder = EditedMediaItem.Builder(mediaItem)
             // The player needs every item's full length up front, before clipping and speed.
             .setDurationUs(segment.sourceDurationUs.coerceAtLeast(1))
-            .setEffects(Effects(audioProcessors(segment), videoEffects(plan, segment, liveLooks)))
         if (!isImage && segment.speed != 1f) builder.setSpeed(ConstantSpeed(segment.speed))
         if (segment.removeAudio) builder.setRemoveAudio(true)
         if (isImage) {
@@ -95,27 +114,35 @@ object CompositionFactory {
         return builder.build()
     }
 
+    /**
+     * How long Media3 plays [item] for: its clipped length at its speed, worked out as Media3 works it out for the
+     * composition's timeline. (Media3's own `EditedMediaItem.getPresentationDurationUs` is internal to it.)
+     */
+    internal fun presentationDurationUs(item: EditedMediaItem): Long {
+        val clipping = item.mediaItem.clippingConfiguration
+        val clippedUs = when {
+            clipping == MediaItem.ClippingConfiguration.UNSET -> item.durationUs
+            clipping.endPositionUs == C.TIME_END_OF_SOURCE -> item.durationUs - clipping.startPositionUs
+            else -> clipping.endPositionUs - clipping.startPositionUs
+        }
+        return if (item.speedProvider === SpeedProvider.DEFAULT) {
+            clippedUs
+        } else {
+            SpeedProviderUtil.getDurationAfterSpeedProviderApplied(item.speedProvider, clippedUs)
+        }
+    }
+
     private fun audioProcessors(segment: RenderSegment): List<AudioProcessor> =
         if (!segment.removeAudio && segment.volume < 1f) listOf(GainProcessor(ConstantGain(segment.volume))) else emptyList()
 
-    private fun videoEffects(plan: RenderPlan, segment: RenderSegment, liveLooks: LiveLooks?): List<Effect> = buildList {
+    /** The effects every clip shares: [frames] says what each frame gets from its clip. */
+    private fun videoEffects(plan: RenderPlan, frames: ClipFrames): List<Effect> = buildList {
         val layout = if (plan.fit == FitMode.FIT) Presentation.LAYOUT_SCALE_TO_FIT else Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
         // Scaling first means every later effect works on canvas-sized frames, not 4K sources.
         add(Presentation.createForWidthAndHeight(plan.width, plan.height, layout))
-        if (liveLooks != null) {
-            // Every clip gets both effects, so any look can come and go without loading the composition again.
-            val clipId = segment.clipId
-            add(RgbMatrix { _, _ -> liveLooks.matrix(clipId) })
-            add(OverlayEffect(listOf(FrameDecor(segment.contentRect, plan.background) { liveLooks.vignette(clipId) })))
-            return@buildList
-        }
-        segment.colorMatrix?.let { colors ->
-            val matrix = colors.toMedia3RgbMatrix()
-            add(RgbMatrix { _, _ -> matrix })
-        }
-        if (FrameDecor.isNeeded(segment)) {
-            add(OverlayEffect(listOf(FrameDecor(segment.contentRect, plan.background, segment.vignette))))
-        }
+        if (frames.hasColors) add(RgbMatrix { timeUs, _ -> frames.matrixAt(timeUs) })
+        // Bars, vignettes and transitions, on the GPU in one pass.
+        if (frames.hasFinish) add(ClipFinish(plan.background, frames::finishAt))
     }
 
     /** The song as back-to-back pieces covering the timeline, each with the fades of its part of the timeline. */

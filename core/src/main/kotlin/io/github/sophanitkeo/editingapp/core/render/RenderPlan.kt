@@ -12,9 +12,11 @@ import io.github.sophanitkeo.editingapp.core.model.Quality
 import io.github.sophanitkeo.editingapp.core.model.RectF
 import io.github.sophanitkeo.editingapp.core.model.Rgba
 import io.github.sophanitkeo.editingapp.core.model.Size
+import io.github.sophanitkeo.editingapp.core.model.Transition
 import io.github.sophanitkeo.editingapp.core.model.VideoCodec
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.timeline.TimelineMath
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -62,6 +64,11 @@ data class RenderSegment(
     val timelineStartUs: Long,
     val timelineDurationUs: Long,
     val badge: Badge?,
+    /**
+     * The transition into the next segment, centered on the cut and shortened to fit both clips (see
+     * [TransitionMath.effective]). Null for a plain cut, and on the last segment.
+     */
+    val transitionOut: Transition? = null,
 ) {
     val removeAudio: Boolean get() = volume <= 0f
 }
@@ -153,7 +160,7 @@ object RenderPlanner {
         val size = CanvasMath.outputSize(project.canvas.aspect, previewShortEdge ?: settings.resolution.shortEdge)
         val fit = project.canvas.fit
         var timelineUs = 0L
-        val segments = project.clips.map { clip ->
+        val segments = project.clips.mapIndexed { i, clip ->
             val duration = TimelineMath.durationUs(clip)
             val matrix = LookMatrix.forLook(clip.look)
             RenderSegment(
@@ -171,6 +178,7 @@ object RenderPlanner {
                 timelineStartUs = timelineUs,
                 timelineDurationUs = duration,
                 badge = clip.badge,
+                transitionOut = TransitionMath.effective(clip, project.clips.getOrNull(i + 1)),
             ).also { timelineUs += duration }
         }
         val total = timelineUs
@@ -254,6 +262,27 @@ object CanvasMath {
             bottom = (placed.bottom / canvas.height).coerceIn(0f, 1f),
         )
     }
+
+    /**
+     * The size to decode a [content]-sized still to, for a [canvas]-sized frame that shows it as [fit] says: as
+     * large as the frame shows it, cropped parts included, so the frame only ever scales it down. Never larger than
+     * the still itself, nor than [maxLongEdge] on its long side.
+     */
+    fun stillSize(content: Size, canvas: Size, fit: FitMode, maxLongEdge: Int): Size {
+        if (content.width <= 0 || content.height <= 0) return content
+        val scaleX = canvas.width.toDouble() / content.width
+        val scaleY = canvas.height.toDouble() / content.height
+        val scale = minOf(
+            if (fit == FitMode.FIT) min(scaleX, scaleY) else max(scaleX, scaleY),
+            1.0,
+            maxLongEdge.toDouble() / max(content.width, content.height),
+        )
+        // Rounding up keeps a side that must cover the frame from falling a pixel short.
+        fun side(length: Int) = max(1, ceil(length * scale - ROUNDING).toInt())
+        return Size(side(content.width), side(content.height))
+    }
+
+    private const val ROUNDING = 1e-6
 
     private fun even(value: Double): Int = max(2, (value / 2).roundToInt() * 2)
 }

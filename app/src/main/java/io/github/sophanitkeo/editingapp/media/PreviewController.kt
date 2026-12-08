@@ -11,6 +11,13 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.amr.AmrExtractor
+import androidx.media3.extractor.ts.AdtsExtractor
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.CompositionPlayer
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -67,12 +74,22 @@ enum class PreviewProblem {
  * a new composition, and playback carries on from the same moment. Times are timeline microseconds.
  *
  * Use from the main thread only.
+ *
+ * @param images decodes the stills of preview compositions (see [Purpose.PREVIEW]); without it, only video plays.
  */
 @OptIn(UnstableApi::class, ExperimentalApi::class)
-class PreviewController(context: Context) {
+class PreviewController(context: Context, images: PreviewImages? = null) {
 
     // CompositionPlayer is marked experimental in Media3, which is why it needs the opt-in above.
-    val player: CompositionPlayer = CompositionPlayer.Builder(context).build()
+    val player: CompositionPlayer = CompositionPlayer.Builder(context)
+        .setLoadControl(loadControl())
+        .apply {
+            if (images != null) {
+                setMediaSourceFactory(mediaSources(context, images))
+                setImageDecoderFactory(images.decoderFactory)
+            }
+        }
+        .build()
 
     private val _state = MutableStateFlow(PreviewState())
     val state: StateFlow<PreviewState> = _state.asStateFlow()
@@ -158,6 +175,29 @@ class PreviewController(context: Context) {
 
     private companion object {
         const val TAG = "PreviewController"
+
+        /**
+         * Reads a few seconds ahead: plenty for files on the phone, and it bounds how many stills are decoded ahead
+         * of time (the player gets a still ready as soon as it reads that far). Media3's default reads 50 s ahead.
+         */
+        fun loadControl(): LoadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 5_000,
+                /* maxBufferMs = */ 10_000,
+                /* bufferForPlaybackMs = */ 1_000,
+                /* bufferForPlaybackAfterRebufferMs = */ 1_000,
+            )
+            .build()
+
+        /** Media3's own sources for a composition, with [images] loading the stills. */
+        fun mediaSources(context: Context, images: PreviewImages): MediaSource.Factory {
+            val extractors = DefaultExtractorsFactory()
+                .setAdtsExtractorFlags(AdtsExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING)
+                .setAmrExtractorFlags(AmrExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING)
+            return DefaultMediaSourceFactory(context, extractors)
+                .setEnableClippingInMediaPeriod(true)
+                .setExternalImageLoader(images)
+        }
 
         /** A decode for each redraw: often enough to follow a finger, rarely enough to keep up. */
         const val REDRAW_INTERVAL_MS = 100L

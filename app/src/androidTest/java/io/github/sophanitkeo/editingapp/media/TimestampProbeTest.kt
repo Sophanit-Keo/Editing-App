@@ -22,6 +22,7 @@ import io.github.sophanitkeo.editingapp.core.model.Clip
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.render.RenderPlanner
+import io.github.sophanitkeo.editingapp.media.effects.SegmentTimes
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -31,10 +32,10 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Pins down the presentation times Media3 gives overlay effects, which decide when scoreboards, clocks and text
- * appear. The app assumes that effects on the whole composition see timeline time, at any clip speed, in both
- * export and preview (see `TimelineOverlay.timelineUsFor`). The times a clip's own effects see are logged for
- * reference.
+ * Pins down the presentation times Media3 gives effects. The app assumes that effects see timeline time, at any
+ * clip speed, in both export and preview: effects on the whole composition, which decide when scoreboards, clocks
+ * and text appear (see `TimelineOverlay.timelineUsFor`), and the effects all clips share, which find a frame's clip
+ * from its time (see `SegmentTimes`).
  */
 @OptIn(UnstableApi::class, ExperimentalApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -68,6 +69,7 @@ class TimestampProbeTest {
         Log.i(TAG, "Export, composition effect times (µs): ${layer.times}")
         Log.i(TAG, "Export, second clip's own effect times (µs): ${clipProbe.times}")
         assertTimelineTimes(layer.times.toList(), strictSpacing = true)
+        assertSecondClipTimes(clipProbe.times.toList())
     }
 
     @Test
@@ -113,6 +115,15 @@ class TimestampProbeTest {
         Log.i(TAG, "Preview, second clip's own effect times (µs): ${clipProbe.times}")
         // Live playback may skip late frames, so the spacing check is looser.
         assertTimelineTimes(layer.times.toList(), strictSpacing = false)
+        assertSecondClipTimes(clipProbe.times.toList())
+    }
+
+    /** The second clip's own effects see the second clip's part of the timeline, from 2 s to 6 s. */
+    private fun assertSecondClipTimes(times: List<Long>) {
+        assertTrue("Only ${times.size} frames of the second clip", times.size > 10)
+        val window = (2_000_000L - SegmentTimes.TOLERANCE_US) until 6_000_000L
+        assertTrue("Second clip's frames at $times", times.all { it in window })
+        assertTrue("Second clip starts at ${times.min()} µs", times.min() < 2_100_000L)
     }
 
     private fun assertTimelineTimes(times: List<Long>, strictSpacing: Boolean) {

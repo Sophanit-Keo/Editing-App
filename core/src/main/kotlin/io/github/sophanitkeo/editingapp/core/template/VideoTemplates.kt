@@ -24,6 +24,8 @@ import io.github.sophanitkeo.editingapp.core.model.StatsOverlay
 import io.github.sophanitkeo.editingapp.core.model.TextOverlay
 import io.github.sophanitkeo.editingapp.core.model.TextStyle
 import io.github.sophanitkeo.editingapp.core.model.Transform
+import io.github.sophanitkeo.editingapp.core.model.Transition
+import io.github.sophanitkeo.editingapp.core.model.TransitionType
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.music.LibrarySong
@@ -33,6 +35,7 @@ import io.github.sophanitkeo.editingapp.core.sports.SportDefaults
 import io.github.sophanitkeo.editingapp.core.timeline.TimelineMath
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -148,7 +151,8 @@ object VideoTemplates {
             VideoTemplate.RACE_DAY -> racePlan(usable, grid)
             VideoTemplate.PERSONAL_BEST -> personalBestPlan(usable, grid)
         }
-        val clips = plan.clips(grid, look(template), newId)
+        val transitions = transitions(template, plan, zone)
+        val clips = plan.clips(grid, look(template), newId).mapIndexed { i, clip -> clip.copy(transition = transitions[i]) }
         val cuts = TimelineMath.startTimesUs(clips).toList() + TimelineMath.totalDurationUs(clips)
         val overlays = when (template) {
             VideoTemplate.YEAR_IN_REVIEW -> yearOverlays(plan, cuts, words, zone, nowEpochMs, newId)
@@ -195,6 +199,23 @@ object VideoTemplates {
     fun finishOnDropBeat(song: LibrarySong, buildUpBeats: Int): Int =
         song.dropBars.map { it * song.beatsPerBar }.firstOrNull { it >= buildUpBeats }?.minus(buildUpBeats)
             ?: ((song.beatsPerBar - buildUpBeats % song.beatsPerBar) % song.beatsPerBar)
+
+    /**
+     * The transitions of a template's clips, by the index of the clip each leads out of. They're kept for the
+     * moments that matter, where they land on the beat of the cut: a flash into each new month and a fade into the
+     * last words of a year in review, a zoom into a race's finish, a flash into a personal best on the song's drop.
+     */
+    private fun transitions(template: VideoTemplate, plan: Plan, zone: ZoneId): Map<Int, Transition> {
+        val last = plan.slots.lastIndex
+        if (last < 1) return emptyMap()
+        return when (template) {
+            VideoTemplate.YEAR_IN_REVIEW ->
+                monthStarts(dates(plan, zone)).associate { it - 1 to Transition(TransitionType.FLASH, FLASH_US) } +
+                    (last - 1 to Transition(TransitionType.FADE, OUTRO_FADE_US))
+            VideoTemplate.RACE_DAY -> mapOf(last - 1 to Transition(TransitionType.ZOOM, ZOOM_US))
+            VideoTemplate.PERSONAL_BEST -> mapOf(last - 1 to Transition(TransitionType.FLASH, FLASH_US))
+        }
+    }
 
     private fun look(template: VideoTemplate): Look = when (template) {
         VideoTemplate.YEAR_IN_REVIEW -> Look(FilterId.GOLDEN_HOUR, 0.6f)
@@ -249,7 +270,7 @@ object VideoTemplates {
         nowEpochMs: Long,
         newId: () -> String,
     ): List<OverlayItem> {
-        val dates = plan.slots.map { slot -> slot.media.takenAtEpochMs?.let { Instant.ofEpochMilli(it).atZone(zone) } }
+        val dates = dates(plan, zone)
         // The year most of the footage is from.
         val year = dates.filterNotNull().groupingBy { it.year }.eachCount().maxWithOrNull(compareBy({ it.value }, { it.key }))?.key
             ?: Instant.ofEpochMilli(nowEpochMs).atZone(zone).year
@@ -259,16 +280,24 @@ object VideoTemplates {
             text(newId(), year.toString(), 0, titleEnd, Transform(0.5f, 0.42f), YEAR_STYLE),
             text(newId(), words.yearSubtitle, 0, titleEnd, Transform(0.5f, 0.52f), SUBTITLE_STYLE),
         )
-        // A title for each new month, from the first photo or video after the year's title.
-        for (i in 1 until plan.slots.size) {
-            val date = dates[i] ?: continue
-            val previous = dates[i - 1]
-            if (i > 1 && previous != null && previous.year == date.year && previous.monthValue == date.monthValue) continue
-            result += text(newId(), words.month(date.monthValue), cuts[i], cuts[i + 1], Transform(0.5f, 0.13f), MONTH_STYLE)
+        for (i in monthStarts(dates)) {
+            val month = dates[i]?.monthValue ?: continue
+            result += text(newId(), words.month(month), cuts[i], cuts[i + 1], Transform(0.5f, 0.13f), MONTH_STYLE)
         }
         val outroStart = if (plan.slots.size == 1) titleEnd else cuts[plan.slots.lastIndex]
         result += text(newId(), words.nextYear(year + 1), outroStart, end, Transform(0.5f, 0.5f), OUTRO_STYLE)
         return result
+    }
+
+    /** When each slot's photo or video was taken, where the file says. */
+    private fun dates(plan: Plan, zone: ZoneId): List<ZonedDateTime?> =
+        plan.slots.map { slot -> slot.media.takenAtEpochMs?.let { Instant.ofEpochMilli(it).atZone(zone) } }
+
+    /** The slots that get a month's title: each that starts a new month, from the first after the year's title. */
+    private fun monthStarts(dates: List<ZonedDateTime?>): List<Int> = (1 until dates.size).filter { i ->
+        val date = dates[i]
+        val previous = dates[i - 1]
+        date != null && (i == 1 || previous == null || previous.year != date.year || previous.monthValue != date.monthValue)
     }
 
     private fun raceOverlays(
@@ -449,6 +478,9 @@ object VideoTemplates {
     private const val SLOW_MOTION_FPS = 100f
     private const val MUSIC_VOLUME = 0.9f
     private const val MAX_FADE_OUT_US = 2_000_000L
+    private const val FLASH_US = 400_000L
+    private const val ZOOM_US = 500_000L
+    private const val OUTRO_FADE_US = 1_000_000L
 
     /** How long, about, each photo or video plays in a year in review, a race and a build-up. */
     private const val YEAR_SHOT_US = 2_000_000L

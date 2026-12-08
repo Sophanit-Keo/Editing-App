@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.sophanitkeo.editingapp.R
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.TransitionIcon
 
 /**
  * What the tool bar can do. Tools for the selected clip appear only while a clip is selected; tools that add
@@ -70,6 +71,8 @@ class EditorTools(
     val onMusic: () -> Unit = {},
     val onLook: () -> Unit = {},
     val onCanvas: () -> Unit = {},
+    /** Opens the transition from the selected clip into the next one. */
+    val onTransition: () -> Unit = {},
 )
 
 @Composable
@@ -109,6 +112,8 @@ fun EditorToolbar(
             ToolButton(Icons.Filled.Speed, R.string.tool_speed, tools.onSpeed, enabled && isVideo)
             ToolButton(Icons.AutoMirrored.Filled.VolumeUp, R.string.tool_volume, tools.onVolume, enabled && isVideo)
             ToolButton(Icons.Filled.PhotoFilter, R.string.tool_look, tools.onLook, enabled)
+            // The last clip ends the video: there's no cut after it.
+            ToolButton(TransitionIcon, R.string.tool_transition, tools.onTransition, enabled && state.canTransitionSelected)
             ToolButton(Icons.Filled.Replay, R.string.tool_replay, tools.onReplay, enabled)
             // A freeze frame is taken from the footage, which a missing file doesn't have.
             ToolButton(Icons.Filled.AcUnit, R.string.tool_freeze, tools.onFreeze, enabled && !missing)

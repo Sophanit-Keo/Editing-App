@@ -15,6 +15,7 @@ import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
 import io.github.sophanitkeo.editingapp.core.model.ScoreEvent
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
 import io.github.sophanitkeo.editingapp.core.model.Transform
+import io.github.sophanitkeo.editingapp.core.model.Transition
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import kotlin.math.ceil
 import kotlin.math.max
@@ -46,21 +47,27 @@ object VideoEdits {
     fun addClips(project: VideoProject, clips: List<Clip>, index: Int = project.clips.size): VideoProject {
         if (clips.isEmpty()) return project
         val at = index.coerceIn(0, project.clips.size)
-        return project.copy(clips = project.clips.toMutableList().apply { addAll(at, clips) })
+        return project.copy(clips = project.clips.toMutableList().apply { addAll(at, clips) }).withoutTrailingTransition()
     }
 
-    /** Removes a clip together with the score events recorded in it. */
+    /**
+     * Removes a clip together with the score events recorded in it, and its transition into the next clip. The
+     * transition into it from the clip before now leads into the clip after it.
+     */
     fun removeClip(project: VideoProject, clipId: String): VideoProject {
         if (project.clips.none { it.id == clipId }) return project
         return clampOverlays(
             project.copy(
                 clips = project.clips.filterNot { it.id == clipId },
                 scoreEvents = project.scoreEvents.filterNot { it.at.clipId == clipId },
-            ),
+            ).withoutTrailingTransition(),
         )
     }
 
-    /** Inserts a copy right after the clip. Score events are not copied, so points aren't counted twice. */
+    /**
+     * Inserts a copy right after the clip, transition and all. Score events are not copied, so points aren't counted
+     * twice.
+     */
     fun duplicateClip(project: VideoProject, clipId: String, newId: String): VideoProject {
         val index = project.indexOfClip(clipId)
         if (index < 0) return project
@@ -74,7 +81,8 @@ object VideoEdits {
         if (target == fromIndex) return project
         val clips = project.clips.toMutableList()
         clips.add(target, clips.removeAt(fromIndex))
-        return project.copy(clips = clips)
+        // A clip takes its transition along, except to the end of the timeline, where there's nothing to hand over to.
+        return project.copy(clips = clips).withoutTrailingTransition()
     }
 
     /**
@@ -131,7 +139,10 @@ object VideoEdits {
         return isSplittable(location)
     }
 
-    /** Splits the clip under [timelineUs] in two. The second part gets [newId]. */
+    /**
+     * Splits the clip under [timelineUs] in two, with a plain cut between them. The second part gets [newId], and
+     * the clip's transition into the next clip.
+     */
     fun splitAt(project: VideoProject, timelineUs: Long, newId: String): VideoProject {
         val location = TimelineMath.locate(project.clips, timelineUs) ?: return project
         if (!isSplittable(location)) return project
@@ -168,10 +179,35 @@ object VideoEdits {
         return project.replaceClip(clip.copy(badge = badge))
     }
 
+    // ---- Transitions ----------------------------------------------------------------------------
+
+    /**
+     * Sets how the clip hands over to the next one: [transition], or a plain cut when it's null. The last clip has
+     * no next one, so it gets no transition.
+     */
+    fun setTransition(project: VideoProject, clipId: String, transition: Transition?): VideoProject {
+        val index = project.indexOfClip(clipId)
+        if (index < 0 || (transition != null && index == project.clips.lastIndex)) return project
+        val clip = project.clips[index]
+        val clamped = transition?.clamped()
+        if (clip.transition == clamped) return project
+        return project.replaceClip(clip.copy(transition = clamped))
+    }
+
+    /** Sets the same transition on every cut, or makes them all plain cuts when [transition] is null. */
+    fun setTransitionForAll(project: VideoProject, transition: Transition?): VideoProject {
+        val clamped = transition?.clamped()
+        val clips = project.clips.mapIndexed { i, clip ->
+            clip.copy(transition = if (i == project.clips.lastIndex) null else clamped)
+        }
+        return if (clips == project.clips) project else project.copy(clips = clips)
+    }
+
     /**
      * Instant replay: re-inserts the [lengthUs] of footage leading up to [timelineUs] in slow motion,
      * right after that moment, with a REPLAY badge. The clip is split at [timelineUs] when needed
-     * (the second half gets [splitId]); the replay clip gets [replayId].
+     * (the second half gets [splitId]); the replay clip gets [replayId]. The cuts into and out of the replay are
+     * plain; a transition out of the clip stays at the end, after the replay when it ends the clip.
      */
     fun insertReplay(
         project: VideoProject,
@@ -197,14 +233,20 @@ object VideoEdits {
             speed = replaySpeed,
             badge = Badge.REPLAY,
             volume = if (muteAudio) 0f else clip.volume,
+            transition = null,
         )
         val remainingUs = TimelineMath.durationUs(clip) - location.offsetUs
-        val base = if (remainingUs >= MIN_CLIP_DURATION_US) {
-            splitClipAt(project, location.index, location.offsetUs, splitId)
+        return if (remainingUs >= MIN_CLIP_DURATION_US) {
+            val split = splitClipAt(project, location.index, location.offsetUs, splitId)
+            split.copy(clips = split.clips.toMutableList().apply { add(location.index + 1, replay) })
         } else {
-            project
+            // The replay ends the clip, so it hands over to the next clip as the clip did.
+            val clips = project.clips.toMutableList().apply {
+                set(location.index, clip.copy(transition = null))
+                add(location.index + 1, replay.copy(transition = clip.transition))
+            }
+            project.copy(clips = clips)
         }
-        return base.copy(clips = base.clips.toMutableList().apply { add(location.index + 1, replay) })
     }
 
     /** The video moment a freeze frame at [timelineUs] would show, or null if there is no video there. */
@@ -216,7 +258,8 @@ object VideoEdits {
 
     /**
      * Freeze frame: holds the video frame at [timelineUs] for [durationUs]. [frameUri] is the still
-     * image already grabbed from [freezeFrameSource]. The clip is split around the still when needed.
+     * image already grabbed from [freezeFrameSource]. The clip is split around the still when needed. The cuts
+     * around the still are plain; a transition out of the clip stays at the end, after the still when it ends the clip.
      */
     fun insertFreezeFrame(
         project: VideoProject,
@@ -241,12 +284,22 @@ object VideoEdits {
             media = MediaInfo(width = clip.media.displayWidth, height = clip.media.displayHeight),
         )
         val clipDurationUs = TimelineMath.durationUs(clip)
-        val (base, insertAt) = when {
-            location.offsetUs < MIN_CLIP_DURATION_US -> project to location.index
-            clipDurationUs - location.offsetUs < MIN_CLIP_DURATION_US -> project to location.index + 1
-            else -> splitClipAt(project, location.index, location.offsetUs, splitId) to location.index + 1
+        return when {
+            location.offsetUs < MIN_CLIP_DURATION_US ->
+                project.copy(clips = project.clips.toMutableList().apply { add(location.index, frame) })
+            clipDurationUs - location.offsetUs < MIN_CLIP_DURATION_US -> {
+                // The still ends the clip, so it hands over to the next clip as the clip did.
+                val clips = project.clips.toMutableList().apply {
+                    set(location.index, clip.copy(transition = null))
+                    add(location.index + 1, frame.copy(transition = clip.transition))
+                }
+                project.copy(clips = clips)
+            }
+            else -> {
+                val split = splitClipAt(project, location.index, location.offsetUs, splitId)
+                split.copy(clips = split.clips.toMutableList().apply { add(location.index + 1, frame) })
+            }
         }
-        return base.copy(clips = base.clips.toMutableList().apply { add(insertAt, frame) })
     }
 
     // ---- Overlays -------------------------------------------------------------------------------
@@ -377,12 +430,12 @@ object VideoEdits {
         val second: Clip
         if (clip.isImage) {
             splitSourceUs = offsetUs
-            first = clip.copy(trimEndUs = offsetUs)
+            first = clip.copy(trimEndUs = offsetUs, transition = null)
             second = clip.copy(id = newId, trimStartUs = 0, trimEndUs = clip.trimEndUs - offsetUs)
         } else {
             splitSourceUs = (clip.trimStartUs + (offsetUs * clip.speed.toDouble()).roundToLong())
                 .coerceIn(clip.trimStartUs + 1, clip.trimEndUs - 1)
-            first = clip.copy(trimEndUs = splitSourceUs)
+            first = clip.copy(trimEndUs = splitSourceUs, transition = null)
             second = clip.copy(id = newId, trimStartUs = splitSourceUs)
         }
         val clips = project.clips.toMutableList().apply {
@@ -425,3 +478,10 @@ internal fun VideoProject.clip(clipId: String): Clip? = clips.find { it.id == cl
 
 internal fun VideoProject.replaceClip(clip: Clip): VideoProject =
     copy(clips = clips.map { if (it.id == clip.id) clip else it })
+
+/** Only cuts have transitions: the last clip hands over to nothing, so it keeps none. */
+private fun VideoProject.withoutTrailingTransition(): VideoProject {
+    val last = clips.lastOrNull()
+    if (last?.transition == null) return this
+    return copy(clips = clips.dropLast(1) + last.copy(transition = null))
+}

@@ -213,6 +213,25 @@ class CanvasMathTest {
 
         assertEquals(RectF(0f, 0f, 1080f, 1920f), CanvasMath.placeContent(Size(0, 0), portraitFrame, FitMode.FIT))
     }
+
+    @Test
+    fun `stills are decoded as large as the frame shows them`() {
+        val photo = Size(4000, 3000)
+        val frame = Size(720, 1280)
+        // Fitted, the photo spans the frame's width; filling, its height, with the sides cut off.
+        assertEquals(Size(720, 540), CanvasMath.stillSize(photo, frame, FitMode.FIT, 4096))
+        assertEquals(Size(1707, 1280), CanvasMath.stillSize(photo, frame, FitMode.FILL, 4096))
+        // Exact fits don't gain a pixel from rounding.
+        assertEquals(Size(960, 1280), CanvasMath.stillSize(Size(3000, 4000), frame, FitMode.FILL, 4096))
+    }
+
+    @Test
+    fun `stills are never decoded larger than they are, or than the limit`() {
+        assertEquals(Size(400, 300), CanvasMath.stillSize(Size(400, 300), Size(1080, 1920), FitMode.FILL, 4096))
+        // A panorama filling a portrait frame would need 7680 pixels across.
+        assertEquals(Size(4096, 683), CanvasMath.stillSize(Size(12000, 2000), Size(720, 1280), FitMode.FILL, 4096))
+        assertEquals(Size(0, 0), CanvasMath.stillSize(Size(0, 0), Size(720, 1280), FitMode.FIT, 4096))
+    }
 }
 
 class ExportMathTest {

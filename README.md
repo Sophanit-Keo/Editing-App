@@ -13,11 +13,12 @@ the phone, with no accounts or servers.
 | Core editing logic (`:core`) | **Done and unit-tested.** Plain Kotlin with no Android dependencies. |
 | App shell (`:app`) | **Done.** Home screen with recent projects and import, settings, project storage, theme, icon and navigation. |
 | Media engine (Media3 preview and export) | **Built and unit-tested.** Its device tests are written and wait for a phone or the CI emulator. |
-| Video editor | **Done.** Live preview, timeline with thumbnails, trim, split, reorder, speed, volume, instant replay, freeze frame, undo and redo, autosave. |
+| Video editor | **Done.** Live preview, which stays smooth with photos and videos mixed; timeline with thumbnails, trim, split, reorder, speed, volume, instant replay, freeze frame, undo and redo, autosave. |
 | Export | **Done.** 720p, 1080p or 4K, 30 or 60 fps, H.264 or HEVC, in the background with a progress notification. Saves to the gallery (`Movies/Editing App`), then share or open. |
 | Sports overlays | **Done.** Text in five sports fonts, tennis and points scoreboards scored at the playhead, stats cards, a race clock, badges and stickers. Drag, pinch and turn them on the preview, and set when they show on the timeline. Exports draw them with the same code as the preview. |
 | Looks, canvas and music | **Done.** Ten sports filters with a strength slider and six adjustments, shown live in the preview; 9:16, 4:5, 1:1 or 16:9 with fit or fill and a background color; a built-in song or one from the phone, with volume, start, repeat and fades, on its own timeline lane, and a separate level for the clips' own sound. |
 | Video templates and built-in music | **Done.** Year in review, Race day and Personal best, on Home: pick up to 50 photos and videos, and the app puts them in order and cuts them on the beat of a built-in song, with titles, month names, a race clock and a finish card. Four built-in songs, two made for this app and two CC0 ones, which you can play before choosing; the video editor offers them too. |
+| Transitions | **Done.** Fade, flash, zoom, whip, spin and blur, 0.2 to 2 s long. Tap the button on a cut in the timeline, or Transition on a selected clip: the preview plays a transition as soon as you pick it, and Apply to all puts it on every cut. Preview and export draw them on the GPU, in the same pass as the bars and vignettes. The templates use them for their big moments. |
 | Photo editor | **Done.** Crop to a fixed shape or freely, turn and flip; the same filters and adjustments as video, plus vignette; Focus, which blurs the background or spotlights the athlete (found on the phone by ML Kit); four templates (race result, activity stats, match result, athlete spotlight); text, scores, stats and stickers; hold to compare; undo, redo and autosave. Exports a JPEG or PNG of up to 4096 px to the gallery (`Pictures/Editing App`), then share or open. |
 | When things go wrong | **Done.** Clips, songs and photos whose files were moved or deleted are marked, the rest still plays, and Relink picks the file again. The preview tells a missing file from a clip this phone can't decode, with Try again. A full phone gets a message instead of a crash, and export checks for room first. Without Google Play services, Focus says why it's off. |
 | Open-source licenses | **Done.** Settings lists every font, song, library and service the app ships, with its license. |
@@ -42,6 +43,10 @@ which the tests can't play.
 |---|---|---|
 | <img src="app/src/test/screenshots/template_sheet.png" width="240" alt="The Year in review template with its songs"> | <img src="app/src/test/screenshots/template_frames.png" width="240" alt="Moments from the three template videos: titles, months, race clock and finish cards"> | <img src="app/src/test/screenshots/song_chooser.png" width="240" alt="The song chooser with the built-in songs"> |
 
+| Transitions | Music | Stats card |
+|---|---|---|
+| <img src="app/src/test/screenshots/video_editor_transition.png" width="240" alt="Video editor with the transition panel open on a cut, and a fade marked on the timeline"> | <img src="app/src/test/screenshots/video_editor_music.png" width="240" alt="Video editor with the music panel and the song on its lane"> | <img src="app/src/test/screenshots/video_editor_stats.png" width="240" alt="Video editor with a stats card over the video"> |
+
 Every reference screenshot is in [app/src/test/screenshots](app/src/test/screenshots).
 
 ## What the core does
@@ -52,6 +57,10 @@ Every reference screenshot is in [app/src/test/screenshots](app/src/test/screens
   - *Instant replay* re-inserts the last seconds in slow motion with a REPLAY badge.
   - *Freeze frame* holds the current frame as a still.
   - Undo and redo work through an immutable history.
+- **Transitions:** each clip can hand over to the next with a fade, flash, zoom, whip, spin or blur. A transition
+  plays across the cut, half on each clip, so nothing moves on the timeline: overlays, score points and the music stay
+  where they were. Between short clips it's shortened to fit. Splits, replays and freeze frames add plain cuts, and
+  the clip still hands over at its end.
 - **Overlays:** text, badges, stickers, scoreboards, stats cards and a race clock. Each has normalized placement and
   its own timing on the timeline. The core works out what every overlay shows at any moment (the score, the clock's
   time), keeps overlays on the canvas, and sorts them into timeline lanes that never overlap.
@@ -71,7 +80,7 @@ Every reference screenshot is in [app/src/test/screenshots](app/src/test/screens
 - **Looks:** ten sports filter presets and adjustment sliders, each built as one color matrix. Photos (Android color
   filters) and video (Media3 `RgbMatrix`) share the same matrix.
 - **Render plan:** everything preview and export need is worked out in plain Kotlin before playback or export starts:
-  segments, sizes, music fades, frame rate and bitrate. The Android layer then only translates it to Media3.
+  segments, sizes, transitions, music fades, frame rate and bitrate. The Android layer then only translates it to Media3.
 - **Photos:** crop with fixed or free ratios, including dragging the crop box by its edges and corners; rotate,
   flip and zoom; the transform from the decoded photo to the screen; decode plans that read only the part that's
   kept; and the export size. Four templates are plain overlays laid out to fit any crop shape, and scoreboards on
@@ -97,7 +106,7 @@ core/                       Plain-Kotlin editing logic (JVM library)
     timeline/               Timeline math, video edits, undo history, overlay defaults
     sports/                 Tennis scoring, score timeline, race clock, stat formatting and parsing
     look/                   Color matrices for filters and adjustments
-    render/                 Render plan, canvas sizes, export bitrates, overlay scenes and placement
+    render/                 Render plan, canvas sizes, export bitrates, transitions, overlay scenes and placement
     photo/                  Photo geometry, crop dragging, overlays and templates
     music/                  Built-in songs: tempo, beats and drops
     template/               Video templates: shots cut on the beat, titles, overlays and settings
@@ -114,6 +123,7 @@ app/                        The Android app (Jetpack Compose)
     navigation/             Routes between screens
     ui/                     Theme and shared components
   src/main/assets/          Built-in songs and license texts
+  src/main/res/raw/         GPU shaders that finish each frame: bars, vignettes and transitions
   src/test/...              Robolectric unit tests and Roborazzi screenshot tests
   src/test/screenshots/     Reference screenshots
   src/androidTest/...       Tests that run on a device or emulator

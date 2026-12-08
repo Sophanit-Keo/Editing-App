@@ -44,6 +44,21 @@ deletes its projects.
 - [ ] Replay right after a good moment: a slow copy of the last seconds follows, with a REPLAY badge.
 - [ ] Freeze holds the frame at the playhead.
 - [ ] Undo and Redo walk through the edits. Close the project and open it again: everything is still there.
+- [ ] **(device only)** Make a video of 5 or more photos and videos mixed, with large photos straight from the camera.
+      Play it from the start: it doesn't stall or stutter where a photo starts or ends. Scrub onto a photo: it shows
+      at once.
+
+### Transitions
+- [ ] Each cut between two clips has a small white button on the timeline. Tap one: the Transition panel opens, and
+      the cut is ringed.
+- [ ] **(device only)** Tap Fade, Flash, Zoom, Whip, Spin and Blur in turn. Each plays at once, from a little before
+      the cut to a little after it, then pauses. Each looks smooth, with no flicker or black frame at the cut.
+- [ ] Drag Length: the band over the two clips grows and shrinks, and the transition plays again when you let go.
+      On a cut next to a very short clip, the panel says the transition plays shorter.
+- [ ] Apply to all, then None and Apply to all again: every cut changes, and Undo brings them back.
+- [ ] Select a clip: Transition is in its tools, and greyed out on the last clip.
+- [ ] **(device only)** With Fit on the canvas and a vignette on a clip, the bars and the vignette look right through
+      a transition.
 
 ### Sports overlays
 - [ ] Text: try the five fonts. Drag, pinch and turn it on the preview. Drag the ends of its bar on the timeline to
@@ -80,6 +95,7 @@ deletes its projects.
 - [ ] Start another export and cancel it from the notification.
 - [ ] **(device only)** The finished video is in the gallery, in `Movies/Editing App`. It looks like the preview:
       overlays, looks, canvas, music, slow motion.
+- [ ] **(device only)** Transitions in the video look and land as in the preview.
 - [ ] **(device only)** Overlays show at the same moments as in the preview, also after the slow-motion clip. Watch
       when the score changes and when text appears. This checks how Media3 reports time to effects after a speed
       change, which the device tests would have checked. If overlays drift, `TimelineOverlay.timelineUsFor` is the

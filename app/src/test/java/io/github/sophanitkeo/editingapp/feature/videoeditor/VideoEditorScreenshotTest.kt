@@ -23,6 +23,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -56,10 +57,13 @@ import io.github.sophanitkeo.editingapp.core.model.TextBox
 import io.github.sophanitkeo.editingapp.core.model.TextOverlay
 import io.github.sophanitkeo.editingapp.core.model.TextStyle
 import io.github.sophanitkeo.editingapp.core.model.Transform
+import io.github.sophanitkeo.editingapp.core.model.Transition
+import io.github.sophanitkeo.editingapp.core.model.TransitionType
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayPanelActions
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.StickerSheetContent
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.MusicPanelActions
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.TransitionPanelActions
 import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.MusicLaneActions
 import io.github.sophanitkeo.editingapp.media.PreviewProblem
 import io.github.sophanitkeo.editingapp.media.PreviewState
@@ -264,6 +268,48 @@ class VideoEditorScreenshotTest {
     }
 
     @Test
+    fun transitionPanel() {
+        val picked = mutableListOf<TransitionType?>()
+        val cuts = mutableListOf<String>()
+        val selected = mutableListOf<String?>()
+        // Into the replay with a whip; a plain cut into the celebration; then a fade to the photo.
+        val withTransitions = project.copy(
+            clips = project.clips.map {
+                when (it.id) {
+                    "rally" -> it.copy(transition = Transition(TransitionType.WHIP))
+                    "win" -> it.copy(transition = Transition(TransitionType.FADE, 1_200_000))
+                    else -> it
+                }
+            },
+        )
+        show(
+            VideoEditorUiState(loading = false, project = withTransitions, selectedClipId = "win", panel = EditorPanel.TRANSITION),
+            VideoEditorActions(
+                onCut = { cuts += it },
+                onSelectClip = { selected += it },
+                transitionPanel = TransitionPanelActions(onPick = { picked += it }),
+            ),
+            playheadUs = 14_000_000L,
+        )
+        compose.onNodeWithText("1.2 s").assertExists()
+        compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_transition.png")
+
+        compose.onNodeWithText("Spin").performClick()
+        assertEquals(listOf<TransitionType?>(TransitionType.SPIN), picked)
+        // The plain cut 2 s before the playhead, at 48 dp a second, then the celebration beside it.
+        tapClipStrip((-96).dp)
+        assertEquals(listOf("replay"), cuts)
+        tapClipStrip((-40).dp)
+        assertEquals(listOf<String?>("win"), selected)
+    }
+
+    @Test
+    fun noTransitionAfterTheLastClip() {
+        show(VideoEditorUiState(loading = false, project = project, selectedClipId = "photo"), playheadUs = 17_000_000L)
+        compose.onNodeWithText("Transition").assertIsNotEnabled()
+    }
+
+    @Test
     fun canvasPanel() {
         val feed = project.copy(canvas = CanvasSpec(aspect = AspectRatio.RATIO_4_5, fit = FitMode.FIT, background = Rgba.WHITE))
         show(VideoEditorUiState(loading = false, project = feed, panel = EditorPanel.CANVAS))
@@ -379,6 +425,13 @@ class VideoEditorScreenshotTest {
         compose.onNodeWithText("This song's file is missing", substring = true).assertExists()
         compose.onNodeWithText("Choose song").performClick()
         assertEquals(1, chosen)
+    }
+
+    /** Taps the clip strip [dx] from the playhead, on its middle, where the cuts have their buttons. */
+    private fun tapClipStrip(dx: Dp) {
+        compose.onNodeWithContentDescription("Timeline", substring = true).performTouchInput {
+            click(Offset(centerX + dx.toPx(), 60.dp.toPx()))
+        }
     }
 
     /** Taps the music lane, under the clips: there are no overlay lanes in these projects. */

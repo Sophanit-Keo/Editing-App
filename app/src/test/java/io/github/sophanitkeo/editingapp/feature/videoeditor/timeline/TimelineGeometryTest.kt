@@ -2,11 +2,14 @@ package io.github.sophanitkeo.editingapp.feature.videoeditor.timeline
 
 import androidx.compose.ui.graphics.Color
 import io.github.sophanitkeo.editingapp.core.model.Clip
+import io.github.sophanitkeo.editingapp.core.model.Transition
+import io.github.sophanitkeo.editingapp.core.model.TransitionType
 import io.github.sophanitkeo.editingapp.feature.videoeditor.SpeedScale
 import io.github.sophanitkeo.editingapp.feature.videoeditor.TrimEdge
 import io.github.sophanitkeo.editingapp.feature.videoeditor.fpsLabel
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -54,6 +57,51 @@ class TimelineGeometryTest {
         val far = TimelineGeometry(listOf(a, b, c), 2f / 1_000_000, viewWidthPx = 1000f)
         assertEquals(TrimEdge.START, far.handleAt(492f, playhead, 1, 20f, 10f))
         assertEquals(TrimEdge.END, far.handleAt(508f, playhead, 1, 20f, 10f))
+    }
+
+    @Test
+    fun `cuts between clips have buttons where there's room`() {
+        // With the playhead at 11 s, the cuts are at x = 400 (a | b) and 600 (b | c); b is 200 px wide.
+        val playhead = 11_000_000L
+        assertEquals(400f, geometry.cutX(0, playhead), 0.001f)
+        assertEquals(600f, geometry.cutX(1, playhead), 0.001f)
+        assertTrue(geometry.showsCut(0, minClipPx = 48f))
+        assertTrue(geometry.showsCut(1, minClipPx = 48f))
+        // The last clip has no cut after it.
+        assertFalse(geometry.showsCut(2, minClipPx = 48f))
+        // Too narrow to leave room for the clip itself.
+        assertFalse(geometry.showsCut(0, minClipPx = 250f))
+        // The selected clip's trim handles take the place of the cuts at its ends.
+        assertFalse(geometry.showsCut(0, minClipPx = 48f, selectedIndex = 1))
+        assertFalse(geometry.showsCut(1, minClipPx = 48f, selectedIndex = 1))
+        assertTrue(geometry.showsCut(1, minClipPx = 48f, selectedIndex = 0))
+    }
+
+    @Test
+    fun `a tap near a cut's button finds the cut`() {
+        val playhead = 11_000_000L
+        fun cut(x: Float, selectedIndex: Int? = null) =
+            geometry.cutAt(x, playhead, halfWidthPx = 16f, minClipPx = 48f, selectedIndex = selectedIndex)
+        assertEquals(0, cut(400f))
+        assertEquals(0, cut(388f))
+        assertEquals(1, cut(612f))
+        assertNull(cut(500f))
+        assertNull(cut(420f))
+        assertNull(cut(400f, selectedIndex = 0))
+        // Zoomed far out, b is 4 px wide: neither cut has room for a button.
+        val far = TimelineGeometry(listOf(a, b, c), 2f / 1_000_000, viewWidthPx = 1000f)
+        assertNull(far.cutAt(498f, playhead, 16f, 48f))
+    }
+
+    @Test
+    fun `transitions play as long as both clips allow`() {
+        val fade = Transition(TransitionType.FADE, 1_000_000)
+        val spin = Transition(TransitionType.SPIN, 2_000_000)
+        val clips = listOf(a.copy(transition = fade), b.copy(transition = spin), c.copy(transition = fade))
+        val withTransitions = TimelineGeometry(clips, pxPerUs, viewWidthPx = 1000f)
+        // b lasts 2 s, so its spin into c can't be longer; c ends the video.
+        assertEquals(listOf(fade, spin, null), withTransitions.transitions)
+        assertEquals(listOf(null, null, null), geometry.transitions)
     }
 
     // Two lanes of overlay bars, from y = 100: lane 0 is 100..117, lane 1 is 120..137.

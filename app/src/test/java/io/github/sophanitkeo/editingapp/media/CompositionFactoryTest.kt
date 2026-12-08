@@ -1,13 +1,13 @@
 package io.github.sophanitkeo.editingapp.media
 
 import androidx.media3.common.C
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.audio.GainProcessor
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.RgbMatrix
 import androidx.media3.transformer.Composition
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import io.github.sophanitkeo.editingapp.core.look.ColorMatrix
 import io.github.sophanitkeo.editingapp.core.model.Adjustments
 import io.github.sophanitkeo.editingapp.core.model.AspectRatio
 import io.github.sophanitkeo.editingapp.core.model.CanvasSpec
@@ -21,12 +21,17 @@ import io.github.sophanitkeo.editingapp.core.model.MediaInfo
 import io.github.sophanitkeo.editingapp.core.model.MusicTrack
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.model.TextOverlay
+import io.github.sophanitkeo.editingapp.core.model.Transition
+import io.github.sophanitkeo.editingapp.core.model.TransitionType
 import io.github.sophanitkeo.editingapp.core.render.RenderPlanner
-import io.github.sophanitkeo.editingapp.media.effects.LiveLooks
+import io.github.sophanitkeo.editingapp.core.timeline.VideoEdits
+import io.github.sophanitkeo.editingapp.media.effects.ClipFinish
+import io.github.sophanitkeo.editingapp.media.effects.LiveClips
 import io.github.sophanitkeo.editingapp.media.effects.TimelineLayer
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -81,19 +86,74 @@ class CompositionFactoryTest {
     }
 
     @Test
-    fun `every clip is scaled to the canvas, with its look and bars where needed`() {
-        val (a, b, c) = preview().sequences[0].editedMediaItems
-        for (item in listOf(a, b, c)) {
-            val scale = item.effects.videoEffects.first() as Presentation
-            val output = scale.configure(1920, 1080)
-            assertEquals(1080, output.width)
-            assertEquals(1920, output.height)
+    fun `clip lengths come out as Media3 works them out, to the microsecond`() {
+        // The shared effects find a frame's clip from these lengths, so they must match Media3's own.
+        val odd = project.copy(
+            clips = listOf(
+                Clip.video("a", "content://media/a", 10 * sec, landscape).copy(trimStartUs = 1_234_567, trimEndUs = 5_432_101, speed = 3f),
+                Clip.video("b", "content://media/b", 7_777_777, portrait).copy(speed = 0.3f),
+                Clip.image("c", "content://media/c", 2_345_678),
+                Clip.video("d", "content://media/d", 4 * sec, landscape).copy(speed = 1.7f, volume = 0f),
+                Clip.video("e", "content://media/e", 3 * sec, landscape),
+            ),
+        )
+        for (purpose in Purpose.entries) {
+            CompositionFactory.create(RenderPlanner.plan(odd), purpose).sequences[0].editedMediaItems.forEach { item ->
+                assertEquals(item.mediaItem.mediaId, item.presentationDurationUs, CompositionFactory.presentationDurationUs(item))
+            }
         }
-        assertTrue(a.effects.videoEffects.none { it is RgbMatrix })
-        assertTrue(b.effects.videoEffects.any { it is RgbMatrix })
-        // The landscape clip leaves bars above and below; the portrait one fills the canvas.
-        assertTrue(a.effects.videoEffects.last() is OverlayEffect)
-        assertTrue(b.effects.videoEffects.none { it is OverlayEffect })
+    }
+
+    @Test
+    fun `all clips share one list of effects, so Media3 builds it once instead of at every cut`() {
+        for (purpose in Purpose.entries) {
+            val items = CompositionFactory.create(RenderPlanner.plan(project), purpose).sequences[0].editedMediaItems
+            val shared = items[0].effects.videoEffects
+            for (item in items) {
+                assertEquals(shared.size, item.effects.videoEffects.size)
+                item.effects.videoEffects.zip(shared).forEach { (effect, first) -> assertSame(first, effect) }
+            }
+        }
+    }
+
+    @Test
+    fun `every frame is scaled to the canvas and takes the colors of its own clip`() {
+        val plan = RenderPlanner.plan(project)
+        val effects = CompositionFactory.create(plan, Purpose.EXPORT).sequences[0].editedMediaItems[0].effects.videoEffects
+        val output = (effects.first() as Presentation).configure(1920, 1080)
+        assertEquals(1080, output.width)
+        assertEquals(1920, output.height)
+        // a plays from 0 to 6 s, b from 6 to 14 s (4 s at half speed), c from 14 to 17 s.
+        val colors = effects.filterIsInstance<RgbMatrix>().single()
+        assertArrayEquals(LiveClips.IDENTITY, colors.getMatrix(5_966_667, false), 0f)
+        assertArrayEquals(plan.segments[1].colorMatrix!!.toMedia3RgbMatrix(), colors.getMatrix(6 * sec, false), 0f)
+        assertArrayEquals(plan.segments[1].colorMatrix!!.toMedia3RgbMatrix(), colors.getMatrix(13_966_667, false), 0f)
+        assertArrayEquals(LiveClips.IDENTITY, colors.getMatrix(14 * sec, false), 0f)
+        // The landscape clip leaves bars above and below it.
+        assertTrue(effects.last() is ClipFinish)
+    }
+
+    @Test
+    fun `an export with no looks, no bars and no transitions only scales`() {
+        val plain = project.copy(canvas = CanvasSpec(fit = FitMode.FILL), clips = project.clips.map { it.copy(look = Look()) })
+        val items = CompositionFactory.create(RenderPlanner.plan(plain), Purpose.EXPORT).sequences[0].editedMediaItems
+        assertTrue(items.all { it.effects.videoEffects.single() is Presentation })
+
+        // A transition needs the frames finished.
+        val faded = VideoEdits.setTransition(plain, plain.clips[0].id, Transition(TransitionType.FADE))
+        val effects = CompositionFactory.create(RenderPlanner.plan(faded), Purpose.EXPORT).sequences[0].editedMediaItems[0]
+            .effects.videoEffects
+        assertEquals(2, effects.size)
+        assertTrue(effects.last() is ClipFinish)
+    }
+
+    @Test
+    fun `the preview decodes its stills itself, and exports leave them to Media3`() {
+        val preview = preview().sequences[0].editedMediaItems
+        assertEquals(MimeTypes.APPLICATION_EXTERNALLY_LOADED_IMAGE, preview[2].mediaItem.localConfiguration!!.mimeType)
+        assertEquals(null, preview[0].mediaItem.localConfiguration!!.mimeType)
+        val export = CompositionFactory.create(RenderPlanner.plan(project), Purpose.EXPORT).sequences[0].editedMediaItems
+        assertEquals(null, export[2].mediaItem.localConfiguration!!.mimeType)
     }
 
     @Test
@@ -135,24 +195,23 @@ class CompositionFactoryTest {
     @Test
     fun `a preview reads looks as it plays, so they change without a new composition`() {
         val plan = RenderPlanner.plan(project)
-        val looks = LiveLooks().apply { set(plan) }
-        val items = CompositionFactory.create(plan, Purpose.PREVIEW, liveLooks = looks).sequences[0].editedMediaItems
-        // Every clip can take colors and a vignette, even one that has neither yet.
-        for (item in items) {
-            assertEquals(1, item.effects.videoEffects.count { it is RgbMatrix })
-            assertTrue(item.effects.videoEffects.last() is OverlayEffect)
-        }
-        val colors = items[0].effects.videoEffects.filterIsInstance<RgbMatrix>().single()
-        assertArrayEquals(ColorMatrix.IDENTITY.toMedia3RgbMatrix(), colors.getMatrix(0, false), 0f)
+        val looks = LiveClips().apply { set(plan) }
+        val effects = CompositionFactory.create(plan, Purpose.PREVIEW, liveClips = looks)
+            .sequences[0].editedMediaItems[0].effects.videoEffects
+        // Colors, vignettes and transitions are ready for every clip, even when none has any yet.
+        val colors = effects.filterIsInstance<RgbMatrix>().single()
+        assertTrue(effects.last() is ClipFinish)
+        assertArrayEquals(LiveClips.IDENTITY, colors.getMatrix(0, false), 0f)
 
         val graded = project.copy(clips = project.clips.map { it.copy(look = Look(FilterId.GOLDEN_HOUR)) })
         val gradedPlan = RenderPlanner.plan(graded)
         looks.set(gradedPlan)
         assertArrayEquals(gradedPlan.segments[0].colorMatrix!!.toMedia3RgbMatrix(), colors.getMatrix(33_333, false), 0f)
+        assertArrayEquals(gradedPlan.segments[2].colorMatrix!!.toMedia3RgbMatrix(), colors.getMatrix(15 * sec, false), 0f)
     }
 
     @Test
-    fun `only new looks show without loading the project again`() {
+    fun `only new looks and transitions show without loading the project again`() {
         val shown = RenderPlanner.plan(project)
         assertEquals(PreviewChange.RELOAD, PreviewChange.between(null, shown))
         // Overlays are drawn over the player, not by it.
@@ -162,7 +221,9 @@ class CompositionFactoryTest {
         val graded = project.copy(
             clips = project.clips.map { it.copy(look = Look(FilterId.MATTE, adjustments = Adjustments(vignette = 0.5f))) },
         )
-        assertEquals(PreviewChange.LOOKS, PreviewChange.between(shown, RenderPlanner.plan(graded)))
+        assertEquals(PreviewChange.LIVE, PreviewChange.between(shown, RenderPlanner.plan(graded)))
+        val zoomed = VideoEdits.setTransitionForAll(project, Transition(TransitionType.ZOOM))
+        assertEquals(PreviewChange.LIVE, PreviewChange.between(shown, RenderPlanner.plan(zoomed)))
 
         val louder = project.copy(clips = project.clips.map { it.copy(volume = 1f) })
         assertEquals(PreviewChange.RELOAD, PreviewChange.between(shown, RenderPlanner.plan(louder)))

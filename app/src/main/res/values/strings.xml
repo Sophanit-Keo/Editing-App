@@ -66,7 +66,7 @@
     <string name="tool_duplicate">Duplicate</string>
     <string name="tool_delete">Delete</string>
     <string name="tool_close">Close</string>
-    <string name="timeline_description">Timeline. Drag to move through the video, pinch to zoom, tap a clip to select it.</string>
+    <string name="timeline_description">Timeline. Drag to move through the video, pinch to zoom, tap a clip to select it, or the button between two clips to choose a transition.</string>
     <string name="editor_time">%1$s / %2$s</string>
     <string name="editor_preview_error">A file this video uses can\'t be read right now. It may have been moved or deleted.</string>
     <string name="editor_preview_format">This phone can\'t play one of these clips: its format, size or frame rate may be more than this phone handles, or its file may be damaged.</string>
@@ -226,6 +226,23 @@
     <string name="music_missing">Missing: %1$s</string>
     <string name="music_missing_note">This song\'s file is missing: it may have been moved or deleted. Choose it again, or another song.</string>
     <string name="action_choose_song">Choose song</string>
+
+    <!-- Transitions -->
+    <string name="tool_transition">Transition</string>
+    <string name="panel_transition">Transition</string>
+    <string name="transition_none">None</string>
+    <string name="transition_fade">Fade</string>
+    <string name="transition_flash">Flash</string>
+    <string name="transition_zoom">Zoom</string>
+    <string name="transition_whip">Whip</string>
+    <string name="transition_spin">Spin</string>
+    <string name="transition_blur">Blur</string>
+    <string name="transition_length">Length</string>
+    <string name="transition_seconds">%1$s s</string>
+    <string name="transition_shortened">Plays for %1$s: the clips are too short for longer.</string>
+    <string name="transition_apply_all">Apply to all</string>
+    <string name="message_transition_applied_all">Every cut now has this transition.</string>
+    <string name="message_transitions_removed">Every cut is a plain cut now.</string>
 
     <!-- Song chooser -->
     <string name="songs_title">Choose a song</string>

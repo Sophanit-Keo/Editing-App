@@ -24,6 +24,7 @@ An Android app for editing videos and photos, built for sports.
 | M8 Photo editor | **Done; unit- and screenshot-tested.** Needs a try on a phone: Focus depends on Google Play services downloading ML Kit's model, which only a device can show. |
 | M9 Polish and handoff | **Done; unit- and screenshot-tested.** Missing files with Relink, clearer errors, the licenses screen, and a checklist for the first run on a phone: [PHONE_TEST.md](PHONE_TEST.md). That run is what's next. |
 | M10 Video templates and built-in music | **Done; unit- and screenshot-tested.** Year in review, Race day and Personal best, cut on the beat of four built-in songs, and a song chooser in the editor. Needs a try on a phone: how the songs sound, and whether cuts land on the beat in the preview and in exports. |
+| M11 Smooth preview and transitions | **Done; unit- and screenshot-tested.** The preview no longer stalls where photos and videos meet, and clips can hand over with six transitions. Needs a try on a phone: how smooth the preview is can only be judged there, and the transitions' shader has only run in a browser's WebGL so far. |
 
 ### What exists
 The plain-Kotlin core is its own Gradle module, `:core`, not packages inside `:app` as first sketched below. The
@@ -61,7 +62,7 @@ The media layer (`media` package in `:app`), built in M3:
 | Part | What it does |
 |---|---|
 | `CompositionFactory` | Maps a `RenderPlan` onto a Media3 `Composition`, the same way for preview and export: clipping, speed, volume, scaling to the canvas, looks, bars and vignette, music, HDR to SDR, and a timeline overlay. |
-| `effects.FrameDecor` | A clip's bars in the background color, and its vignette, drawn once per clip. |
+| `effects.FrameDecor` | A clip's bars in the background color, and its vignette, drawn once per clip. Replaced in M11 by `effects.ClipFinish`, which draws them on the GPU. |
 | `effects.TimelineOverlay` | Draws a `TimelineLayer` (scores, clocks, text, from M6) over the finished frames. It redraws only when what's visible changes. |
 | `audio.ConstantGain`, `audio.MusicGain` | Clip volume, and music volume with fades that follow the timeline across repeats of the song. |
 | `PreviewController` | Wraps Media3's `CompositionPlayer` for the editor. |
@@ -123,7 +124,7 @@ Looks, canvas and music, built in M7:
 
 | Part | What it does |
 |---|---|
-| `media.effects.LiveLooks`, `PreviewChange` | Live looks. In the preview, every clip's color matrix and vignette are read from `LiveLooks` on each frame instead of being fixed when the composition is built. `PreviewChange.between` compares the plan on screen with the new one: when only looks differ, `PlayerPreview.update` hands them to `LiveLooks` and redraws a paused frame (a seek to where it is, at most every 100 ms), with no reload. Export still builds fixed effects. |
+| `media.effects.LiveLooks`, `PreviewChange` | Live looks (`LiveLooks` became `LiveClips` in M11, and carries transitions too). In the preview, every clip's color matrix and vignette are read from `LiveLooks` on each frame instead of being fixed when the composition is built. `PreviewChange.between` compares the plan on screen with the new one: when only looks differ, `PlayerPreview.update` hands them to `LiveLooks` and redraws a paused frame (a seek to where it is, at most every 100 ms), with no reload. Export still builds fixed effects. |
 | `panels.LookPanel` | Filters as tiles that show a frame of the clip with the filter applied (a sample scene until it loads), the strength of the chosen one, and the adjustments one slider at a time; sliders snap back to "no change" near it, a dot marks the ones in use, and Reset clears one. Apply to all copies the clip's look to every clip in one step. |
 | `panels.CanvasPanel` | The frame's shape (9:16 for Reels and TikTok, 4:5 for the feed, 1:1, 16:9 for YouTube), fit or fill, and the color around pictures that don't fill the frame. A new shape moves overlays back onto the canvas. |
 | `panels.MusicPanel`, `timeline.MusicLane` | A song chosen with the system's file picker (no permission needed; the app keeps access). Its volume next to the clips' own sound, where in the song the video starts (in whole seconds), whether it repeats, and fades of up to 5 s; a new song keeps the old one's settings. The timeline's bottom lane shows the song with its volume over time, fades included, and a line where it repeats, or "Add music" when there's none. |
@@ -179,6 +180,21 @@ Video templates and built-in music, built in M10:
 | `feature.music` | The song chooser: the built-in songs, each with play and stop, and a song from the phone. The editor's Music tool opens it. A built-in song replaces the old one with its settings kept. |
 | `feature.templates`, `HomeViewModel.makeFromTemplate` | Home's Templates row, with a poster for each template drawn in its own type, and the sheet that offers its songs and picks the footage (up to 50 items, with the system photo picker). The project is made from what was picked, with access kept only to the files it uses, and opens in the editor. |
 | `render.StatsLayout`, `render.FadedLayout` | Stats with no numbers yet, like a template's finish card, show faded in the editors, as an unset race clock does, and are left out of videos and saved photos. |
+
+A smooth preview with photos and videos mixed, and transitions, built in M11:
+
+| Part | What it does |
+|---|---|
+| `media.PreviewImages` | Media3 on its own decodes a photo at full size (48 MB for 12 megapixels) whenever its clip starts or the playhead moves onto it, which stalled the preview at every photo. The preview now decodes each photo once, only as large as it shows it, while the clip before it plays, and keeps it for next time. Exports still decode at full size through Media3. `PreviewController` also reads only a few seconds ahead instead of Media3's 50, which bounds how many photos are decoded ahead. |
+| `media.effects.ClipFrames`, `SegmentTimes`, `LiveClips` | One list of effects for all the clips of a composition, so Media3 doesn't build them again, compiling their GPU programs, at every cut. Where clips differ, as in looks and transitions, an effect finds a frame's clip from its time, using the clip lengths Media3 works out (`CompositionFactory.presentationDurationUs`). In the preview, looks, vignettes and transitions are read live, so changing them doesn't reload the player. |
+| `media.effects.ClipFinish`, `res/raw/clip_finish_*.glsl` | One GPU pass finishes every frame: the bars around a picture that doesn't fill the frame, the clip's vignette, and transitions. It replaces the vignette and bars that were drawn as a bitmap on the CPU for each frame. |
+| `core.model.Transition`, `core.render.TransitionMath` | A clip's transition into the next one: fade, flash, zoom, whip, spin or blur, 0.2 to 2 s. It plays across the cut, half on each clip, strongest at the cut, so the timeline, overlays, score points and music don't move. Its length is cut to what both clips allow. |
+| `VideoEdits.setTransition`, `setTransitionForAll` | One cut's transition, or every cut's. Splits, replays and freeze frames add plain cuts and leave the transition at the end of the clip it leads out of; a deleted or moved clip takes its own along, and the last clip never has one. |
+| `feature.videoeditor.panels.TransitionPanel`, `timeline.Timeline` | A button on each cut of the timeline, white for a plain cut and in the accent color for a transition, whose length is marked over the two clips. It opens the panel: a tile for each transition and for none, the length, and Apply to all. A picked transition plays at once, from a little before it to a little after it. |
+| `core.template.VideoTemplates` | Year in review flashes into each new month and fades into its closing shot; Race day zooms into the finish; Personal best flashes into the PB. |
+
+The shader was checked by rendering it with WebGL in a headless browser, which showed every transition along its way,
+and tests check that the program sets exactly the uniforms the shader has. Only a phone can show it on Media3.
 
 **Waiting on a device:** the tests in `app/src/androidTest` (`TimestampProbeTest`, `ExportSmokeTest`,
 `FrameGrabberTest`, `MediaProbeDeviceTest`, `GallerySaverTest`, which saves photos as well as videos) need an emulator
@@ -291,8 +307,9 @@ app/src/main/java/io/github/sophanitkeo/editingapp/   (Android)
              SettingsRepository, MediaProbe (duration, size, rotation, fps, audio, HDR, recording time),
              MediaAccess, ProjectFactory, ProjectNames
   render/    OverlayRenderer (Android Canvas) and its layouts, OverlayFonts, OverlayIcons, OverlayStrings
-  media/     CompositionFactory, PreviewController (CompositionPlayer), ProjectPreview, FrameGrabber,
-             VideoExporter, audio/, effects/ (TimelineOverlay, LiveLooks, FrameDecor)
+  media/     CompositionFactory, PreviewController (CompositionPlayer), PreviewImages, ProjectPreview,
+             FrameGrabber, VideoExporter, audio/,
+             effects/ (TimelineOverlay, ClipFrames, ClipFinish, LiveClips, SegmentTimes)
   export/    ExportWorker, ExportQueue, GallerySaver, ExportNotifications, ExportChoices, MediaIntents
   photo/     PhotoDecoder (downsampling + EXIF rotation), PhotoRenderer, FocusPainter, PixelEffects,
              SubjectMasker (ML Kit), PhotoExporter
@@ -371,6 +388,10 @@ After each milestone, `assembleDebug`, the unit tests and lint must pass before 
   - Four built-in songs, two made for the app in code and two CC0 ones, with their beats and drops.
   - The song chooser, with a preview of each song.
   - Year in review, Race day and Personal best, cut on the beat, from photos and videos picked on Home.
+- **M11 Smooth preview and transitions:** done (see Status).
+  - Photos decoded for the preview at the size it shows them, ahead of time; effects shared by all clips.
+  - Six transitions in the core, drawn on the GPU in preview and export, with a panel and buttons on the timeline's
+    cuts. The templates use them.
 
 ## Verification
 - **JVM unit tests:** edge cases of timeline edits (split, trim, speed, replay, freeze), tennis scoring (deuce,
@@ -406,8 +427,8 @@ After each milestone, `assembleDebug`, the unit tests and lint must pass before 
     to the video: pace, speed, heart rate, power, an elevation profile, and a route trace with a moving dot. Also a
     route sticker for photos.
   - Automatic highlight suggestions from audio peaks such as ball strikes or crowd noise.
-  - Transitions, and drawing or spotlights on freeze frames. Templates already cut on the beat (M10); beat marks on
-    the timeline would bring that to editing by hand.
+  - Drawing or spotlights on freeze frames. Templates already cut on the beat (M10); beat marks on the timeline would
+    bring that to editing by hand. Transitions came in M11.
   - Side-by-side comparison, more video templates, a logo watermark, and more languages.
 - **Phase 3, release:** release signing, R8 and baseline profiles, Play Console setup (including the foreground-service
   declaration), the store listing, and optional crash reporting.

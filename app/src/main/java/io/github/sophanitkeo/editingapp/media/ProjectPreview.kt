@@ -7,7 +7,7 @@ import androidx.media3.common.util.UnstableApi
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.render.RenderPlan
 import io.github.sophanitkeo.editingapp.core.render.RenderPlanner
-import io.github.sophanitkeo.editingapp.media.effects.LiveLooks
+import io.github.sophanitkeo.editingapp.media.effects.LiveClips
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 
@@ -26,14 +26,15 @@ interface ProjectPreview {
 
     /**
      * Shows [project], starting at [positionUs]. Projects that would look and sound the same aren't reloaded, and
-     * new looks show without reloading (see [update]). Clips whose file is in [missing] play as a stand-in, so the
+     * new looks and transitions show without reloading (see [update]). Clips whose file is in [missing] play as a stand-in, so the
      * rest of the project still plays, and a missing song is left out.
      */
     fun show(project: VideoProject, positionUs: Long, missing: Set<String> = emptySet())
 
     /**
      * Shows [project] right away if that needs no reload: when it looks and sounds the same as what's shown, or
-     * differs only in its clips' looks, which change while the same project plays. False when it needs [show].
+     * differs only in its clips' looks and transitions, which change while the same project plays. False when it
+     * needs [show].
      */
     fun update(project: VideoProject, missing: Set<String> = emptySet()): Boolean
 
@@ -63,8 +64,8 @@ enum class PreviewChange {
     /** It looks and sounds the same: nothing to do. */
     NONE,
 
-    /** Only clip looks changed: the preview's effects read them live. */
-    LOOKS,
+    /** Only clips' looks or transitions changed: the preview's effects read them live. */
+    LIVE,
 
     /** Anything else: the player loads the project again, which restarts its decoders. */
     RELOAD,
@@ -75,24 +76,26 @@ enum class PreviewChange {
         fun between(shown: RenderPlan?, next: RenderPlan): PreviewChange = when {
             shown == null -> RELOAD
             shown == next -> NONE
-            shown.withoutLooks() == next.withoutLooks() -> LOOKS
+            shown.withoutLiveParts() == next.withoutLiveParts() -> LIVE
             else -> RELOAD
         }
 
-        private fun RenderPlan.withoutLooks(): RenderPlan =
-            copy(segments = segments.map { it.copy(colorMatrix = null, vignette = 0f) })
+        private fun RenderPlan.withoutLiveParts(): RenderPlan =
+            copy(segments = segments.map { it.copy(colorMatrix = null, vignette = 0f, transitionOut = null) })
     }
 }
 
 /**
  * The real preview: plans the project at a screen-friendly size and plays it with [PreviewController]. Loading a
- * new composition restarts the decoders, so it happens only when the plan changed in more than its looks.
+ * new composition restarts the decoders, so it happens only when the plan changed in more than its looks and
+ * transitions.
  */
 @OptIn(UnstableApi::class)
 class PlayerPreview(context: Context, private val shortEdge: Int = DEFAULT_SHORT_EDGE) : ProjectPreview {
 
-    private val controller = PreviewController(context)
-    private val looks = LiveLooks()
+    private val images = PreviewImages(context)
+    private val controller = PreviewController(context, images)
+    private val live = LiveClips()
     private val standIns = StandInImages(File(context.cacheDir, STAND_IN_DIR))
     private var shownPlan: RenderPlan? = null
 
@@ -104,8 +107,9 @@ class PlayerPreview(context: Context, private val shortEdge: Int = DEFAULT_SHORT
         if (project.clips.isEmpty()) return
         val plan = plan(project, missing)
         if (showWithoutReload(plan)) return
-        looks.set(plan)
-        controller.show(CompositionFactory.create(plan, Purpose.PREVIEW, liveLooks = looks), positionUs)
+        live.set(plan)
+        images.setCanvas(plan.width, plan.height, plan.fit)
+        controller.show(CompositionFactory.create(plan, Purpose.PREVIEW, liveClips = live), positionUs)
         shownPlan = plan
     }
 
@@ -123,10 +127,10 @@ class PlayerPreview(context: Context, private val shortEdge: Int = DEFAULT_SHORT
     private fun showWithoutReload(plan: RenderPlan): Boolean =
         when (PreviewChange.between(shownPlan, plan)) {
             PreviewChange.NONE -> true
-            PreviewChange.LOOKS -> {
-                looks.set(plan)
+            PreviewChange.LIVE -> {
+                live.set(plan)
                 shownPlan = plan
-                // Playing frames pick up the new looks; a paused frame is drawn again.
+                // Playing frames pick up the new looks and transitions; a paused frame is drawn again.
                 controller.redraw()
                 true
             }
@@ -143,11 +147,14 @@ class PlayerPreview(context: Context, private val shortEdge: Int = DEFAULT_SHORT
 
     override fun stop() {
         controller.stop()
+        // An export is likely next, and needs the memory more.
+        images.clear()
         shownPlan = null
     }
 
     override fun release() {
         controller.release()
+        images.release()
         shownPlan = null
     }
 

@@ -63,6 +63,8 @@ data class Clip(
     /** Set on freeze frames: the video moment this still was taken from. */
     val frozenFrom: FrozenFrame? = null,
     val media: MediaInfo = MediaInfo(),
+    /** How this clip hands over to the next one; null for a plain cut. The last clip has none. */
+    val transition: Transition? = null,
 ) {
     init {
         require(trimStartUs >= 0) { "trimStartUs must be >= 0 but was $trimStartUs" }

@@ -15,6 +15,8 @@ import io.github.sophanitkeo.editingapp.core.model.StatType
 import io.github.sophanitkeo.editingapp.core.model.StatsLayout
 import io.github.sophanitkeo.editingapp.core.model.StatsOverlay
 import io.github.sophanitkeo.editingapp.core.model.TextOverlay
+import io.github.sophanitkeo.editingapp.core.model.Transition
+import io.github.sophanitkeo.editingapp.core.model.TransitionType
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.music.LibrarySong
 import io.github.sophanitkeo.editingapp.core.music.MusicLibrary
@@ -29,6 +31,7 @@ import kotlin.math.abs
 import kotlin.math.roundToLong
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class VideoTemplatesTest {
@@ -146,6 +149,21 @@ class VideoTemplatesTest {
         )
         val outro = texts.getValue("See you in 2027")
         assertEquals(cuts[5] to cuts[6], outro.startUs to outro.endUs)
+    }
+
+    @Test
+    fun `templates mark their big moments with a transition on the beat of the cut`() {
+        val flash = Transition(TransitionType.FLASH, 400_000)
+        // A flash into each new month, and a fade into the last words, where November's flash would have been.
+        val year = build(VideoTemplate.YEAR_IN_REVIEW, someFootage)
+        assertEquals(listOf(flash, flash, flash, null, Transition(TransitionType.FADE, SEC), null), year.clips.map { it.transition })
+        // Into the finish.
+        val race = build(VideoTemplate.RACE_DAY, someFootage)
+        assertEquals(listOf(null, null, null, null, Transition(TransitionType.ZOOM, 500_000), null), race.clips.map { it.transition })
+        val best = build(VideoTemplate.PERSONAL_BEST, someFootage)
+        assertEquals(listOf(null, null, null, null, flash, null), best.clips.map { it.transition })
+        // A single shot has no cuts.
+        assertNull(build(VideoTemplate.YEAR_IN_REVIEW, someFootage.take(1)).clips.single().transition)
     }
 
     @Test

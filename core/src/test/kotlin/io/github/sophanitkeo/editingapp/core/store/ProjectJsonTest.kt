@@ -50,6 +50,8 @@ import io.github.sophanitkeo.editingapp.core.model.TextOutline
 import io.github.sophanitkeo.editingapp.core.model.TextOverlay
 import io.github.sophanitkeo.editingapp.core.model.TextStyle
 import io.github.sophanitkeo.editingapp.core.model.Transform
+import io.github.sophanitkeo.editingapp.core.model.Transition
+import io.github.sophanitkeo.editingapp.core.model.TransitionType
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.model.VideoCodec
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
@@ -77,6 +79,7 @@ internal fun fullVideoProject(): VideoProject {
         badge = Badge.SLOW_MO,
         speed = 0.25f,
         volume = 0.5f,
+        transition = Transition(TransitionType.WHIP, 700_000),
     )
     val frame = Clip.image("f", "file:///frames/f.jpg").copy(
         frozenFrom = FrozenFrame("content://media/a", 4 * SEC, recordedAt),
@@ -167,6 +170,16 @@ class ProjectJsonTest {
         assertEquals(listOf("text", "badge", "sticker", "scoreboard", "stats", "race_clock"), overlayTypes)
         assertEquals("#FF0E1116", json.getValue("canvas").jsonObject.getValue("background").jsonPrimitive.content)
         assertEquals("photo", tree(ProjectJson.encode(photo())).getValue("type").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `a transition is saved with its clip, and a plain cut isn't written at all`() {
+        val clips = tree(ProjectJson.encode(fullVideoProject())).getValue("clips").jsonArray.map { it.jsonObject }
+        val transition = clips[0].getValue("transition").jsonObject
+        assertEquals("WHIP", transition.getValue("type").jsonPrimitive.content)
+        assertEquals(700_000, transition.getValue("durationUs").jsonPrimitive.int)
+        // Files from before transitions read the same way: as plain cuts.
+        assertEquals(null, clips[1]["transition"])
     }
 
     @Test

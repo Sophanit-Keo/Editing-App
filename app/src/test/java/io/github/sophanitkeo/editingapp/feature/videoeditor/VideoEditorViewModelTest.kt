@@ -34,6 +34,8 @@ import io.github.sophanitkeo.editingapp.core.model.StatsOverlay
 import io.github.sophanitkeo.editingapp.core.model.StickerOverlay
 import io.github.sophanitkeo.editingapp.core.model.TextOverlay
 import io.github.sophanitkeo.editingapp.core.model.Transform
+import io.github.sophanitkeo.editingapp.core.model.Transition
+import io.github.sophanitkeo.editingapp.core.model.TransitionType
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.model.VideoCodec
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
@@ -96,7 +98,7 @@ private class FakePreview : ProjectPreview {
     val shown = mutableListOf<Pair<VideoProject, Long>>()
 
     /** Projects shown without a reload because only their looks changed. */
-    val liveLooks = mutableListOf<VideoProject>()
+    val liveUpdates = mutableListOf<VideoProject>()
     val seeks = mutableListOf<Long>()
     var scrubModeOn = false
     var stopped = false
@@ -134,8 +136,8 @@ private class FakePreview : ProjectPreview {
         val plan = RenderPlanner.plan(playable(project, missing))
         return when (PreviewChange.between(onScreen, plan)) {
             PreviewChange.NONE -> true
-            PreviewChange.LOOKS -> {
-                liveLooks += project
+            PreviewChange.LIVE -> {
+                liveUpdates += project
                 onScreen = plan
                 true
             }
@@ -1150,7 +1152,7 @@ class VideoEditorViewModelTest {
 
         assertEquals(Look(filter = FilterId.VIVID, filterIntensity = 0.3f), vm.clip("b").look)
         assertEquals(shows, preview.shown.size)
-        assertEquals(vm.clip("b").look, preview.liveLooks.last().clips[1].look)
+        assertEquals(vm.clip("b").look, preview.liveUpdates.last().clips[1].look)
 
         // One step for the tap, one for the drag; undo is live too.
         vm.undo()
@@ -1159,7 +1161,7 @@ class VideoEditorViewModelTest {
         assertEquals(Look(), vm.clip("b").look)
         advanceUntilIdle()
         assertEquals(shows, preview.shown.size)
-        assertEquals(Look(), preview.liveLooks.last().clips[1].look)
+        assertEquals(Look(), preview.liveUpdates.last().clips[1].look)
     }
 
     @Test
@@ -1192,6 +1194,136 @@ class VideoEditorViewModelTest {
         assertEquals(EditorPanel.CANVAS, vm.uiState.value.panel)
 
         vm.selectClip("b")
+        assertNull(vm.uiState.value.panel)
+    }
+
+    @Test
+    fun `the transition panel opens on a cut, moves between cuts and closes back to the selection`() = runTest(dispatcher) {
+        val vm = editor()
+        // The last clip ends the video: there's no cut after it.
+        vm.openTransition("c")
+        assertNull(vm.uiState.value.panel)
+
+        vm.selectClip("c")
+        vm.openTransition("a")
+        assertEquals(EditorPanel.TRANSITION, vm.uiState.value.panel)
+        assertEquals("a", vm.uiState.value.transitionClipId)
+        vm.openTransition("b")
+        assertEquals("b", vm.uiState.value.transitionClipId)
+        vm.closePanel()
+        assertNull(vm.uiState.value.panel)
+        assertEquals("c", vm.uiState.value.selectedClipId)
+
+        // From the tool bar, on the selected clip.
+        assertFalse(vm.uiState.value.canTransitionSelected)
+        vm.openPanel(EditorPanel.TRANSITION)
+        assertNull(vm.uiState.value.panel)
+        vm.selectClip("a")
+        assertTrue(vm.uiState.value.canTransitionSelected)
+        vm.openPanel(EditorPanel.TRANSITION)
+        assertEquals("a", vm.uiState.value.transitionClipId)
+
+        // Selecting a clip leaves the cut.
+        vm.selectClip("b")
+        assertNull(vm.uiState.value.panel)
+        assertEquals("b", vm.uiState.value.selectedClipId)
+    }
+
+    @Test
+    fun `a picked transition shows at once, plays from just before it and pauses after it`() = runTest(dispatcher) {
+        val vm = editor()
+        val shows = preview.shown.size
+        vm.openTransition("a")
+
+        vm.pickTransition(TransitionType.WHIP)
+        advanceUntilIdle()
+
+        assertEquals(Transition(TransitionType.WHIP), vm.clip("a").transition)
+        // The preview draws transitions as it plays: no reload.
+        assertEquals(shows, preview.shown.size)
+        assertEquals(vm.clip("a").transition, preview.liveUpdates.last().clips[0].transition)
+        // The cut is at 10 s, in the middle of the half second of whip.
+        val reach = 250_000 + VideoEditorViewModel.TRANSITION_LEAD_US
+        assertEquals(10_000_000 - reach, preview.seeks.last())
+        assertEquals(10_000_000 - reach, vm.playheadUs.value)
+        assertTrue(preview.state.value.isPlaying)
+
+        preview.positionUs = 10_500_000
+        vm.onPlaybackFrame()
+        assertTrue(preview.state.value.isPlaying)
+        preview.positionUs = 10_000_000 + reach
+        vm.onPlaybackFrame()
+        assertFalse(preview.state.value.isPlaying)
+        assertEquals(10_000_000 + reach, vm.playheadUs.value)
+
+        // Played by hand from there, the video plays on.
+        vm.play()
+        preview.positionUs = 12_000_000
+        vm.onPlaybackFrame()
+        assertTrue(preview.state.value.isPlaying)
+
+        // A plain cut has nothing to play.
+        vm.pause()
+        val seeks = preview.seeks.size
+        vm.pickTransition(null)
+        assertNull(vm.clip("a").transition)
+        assertEquals(seeks, preview.seeks.size)
+        assertFalse(preview.state.value.isPlaying)
+    }
+
+    @Test
+    fun `a transition's length changes live in one step, plays when let go and stays with a new kind`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.openTransition("b")
+        vm.pickTransition(TransitionType.FADE)
+
+        vm.changeTransitionLength(900_000)
+        vm.changeTransitionLength(1_500_000)
+        vm.finishTransitionLength()
+        advanceUntilIdle()
+
+        assertEquals(Transition(TransitionType.FADE, 1_500_000), vm.clip("b").transition)
+        // The cut is at 14 s.
+        assertEquals(14_000_000 - 750_000 - VideoEditorViewModel.TRANSITION_LEAD_US, preview.seeks.last())
+
+        vm.pickTransition(TransitionType.ZOOM)
+        assertEquals(Transition(TransitionType.ZOOM, 1_500_000), vm.clip("b").transition)
+
+        vm.undo()
+        assertEquals(Transition(TransitionType.FADE, 1_500_000), vm.clip("b").transition)
+        vm.undo()
+        assertEquals(Transition(TransitionType.FADE), vm.clip("b").transition)
+        vm.undo()
+        assertNull(vm.clip("b").transition)
+    }
+
+    @Test
+    fun `a transition can go on every cut at once, and so can a plain cut`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.openTransition("a")
+        vm.pickTransition(TransitionType.FLASH)
+        val flash = Transition(TransitionType.FLASH)
+
+        vm.applyTransitionToAll()
+        assertEquals(EditorMessage.TransitionAppliedToAll, vm.messageFlow.first())
+        assertEquals(listOf(flash, flash, null), vm.clips.map { it.transition })
+
+        vm.pickTransition(null)
+        vm.applyTransitionToAll()
+        assertEquals(EditorMessage.TransitionsRemoved, vm.messageFlow.first())
+        assertEquals(listOf(null, null, null), vm.clips.map { it.transition })
+        vm.undo()
+        assertEquals(listOf(null, flash, null), vm.clips.map { it.transition })
+    }
+
+    @Test
+    fun `the transition panel closes when its clip comes to end the video`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.openTransition("b")
+
+        vm.moveClip(fromIndex = 1, toIndex = 2)
+
+        assertEquals(listOf("a", "c", "b"), vm.clips.map { it.id })
         assertNull(vm.uiState.value.panel)
     }
 

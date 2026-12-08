@@ -106,6 +106,8 @@ import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.LookPanel
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.LookPanelActions
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.MusicPanel
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.MusicPanelActions
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.TransitionPanel
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.TransitionPanelActions
 import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.MusicLaneActions
 import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.OverlayBarActions
 import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.Timeline
@@ -231,6 +233,8 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
                 EditorMessage.SaveFailed -> resources.getString(R.string.message_save_failed)
                 EditorMessage.ClockNotPossible -> resources.getString(R.string.message_clock_not_possible)
                 EditorMessage.LookAppliedToAll -> resources.getString(R.string.message_look_applied_all)
+                EditorMessage.TransitionAppliedToAll -> resources.getString(R.string.message_transition_applied_all)
+                EditorMessage.TransitionsRemoved -> resources.getString(R.string.message_transitions_removed)
                 EditorMessage.MusicFailed -> resources.getString(R.string.message_music_failed)
                 is EditorMessage.MediaMissing ->
                     resources.getQuantityString(R.plurals.message_media_missing, message.count, message.count)
@@ -372,7 +376,9 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
                 onMusic = { if (state.project?.music == null) chooseSong() else viewModel.openPanel(EditorPanel.MUSIC) },
                 onLook = { viewModel.openPanel(EditorPanel.LOOK) },
                 onCanvas = { viewModel.openPanel(EditorPanel.CANVAS) },
+                onTransition = { viewModel.openPanel(EditorPanel.TRANSITION) },
             ),
+            onCut = viewModel::openTransition,
             onSpeedChange = { viewModel.setSpeed(it) },
             onSpeedPreset = { viewModel.setSpeed(it, final = true) },
             onVolumeChange = { viewModel.setVolume(it) },
@@ -404,6 +410,13 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
                 onDone = viewModel::closePanel,
             ),
             canvasPanel = CanvasPanelActions(onCanvas = viewModel::setCanvas, onDone = viewModel::closePanel),
+            transitionPanel = TransitionPanelActions(
+                onPick = viewModel::pickTransition,
+                onLength = viewModel::changeTransitionLength,
+                onLengthFinished = viewModel::finishTransitionLength,
+                onApplyToAll = viewModel::applyTransitionToAll,
+                onDone = viewModel::closePanel,
+            ),
             musicPanel = MusicPanelActions(
                 onChange = viewModel::changeMusic,
                 onChangeFinished = viewModel::finishContinuousEdit,
@@ -463,6 +476,8 @@ class VideoEditorActions(
     val onTrimEnd: () -> Unit = {},
     val onMoveClip: (fromIndex: Int, toIndex: Int) -> Unit = { _, _ -> },
     val tools: EditorTools = EditorTools(),
+    /** A tap on the button of the cut after a clip, on the timeline. */
+    val onCut: (clipId: String) -> Unit = {},
     val onSpeedChange: (Float) -> Unit = {},
     val onSpeedPreset: (Float) -> Unit = {},
     val onVolumeChange: (Float) -> Unit = {},
@@ -478,6 +493,7 @@ class VideoEditorActions(
     val overlayPanel: OverlayPanelActions = OverlayPanelActions(),
     val lookPanel: LookPanelActions = LookPanelActions(),
     val canvasPanel: CanvasPanelActions = CanvasPanelActions(),
+    val transitionPanel: TransitionPanelActions = TransitionPanelActions(),
     val musicPanel: MusicPanelActions = MusicPanelActions(),
     val musicLane: MusicLaneActions = MusicLaneActions(),
     /** Picks the file again for a clip whose file is missing. */
@@ -579,7 +595,10 @@ fun VideoEditorContent(
                 Timeline(
                     clips = project.clips,
                     playheadUs = playheadUs,
-                    selectedClipId = state.selectedClipId,
+                    // With the transition panel open, the cut is what's selected, not the clip before it.
+                    selectedClipId = state.selectedClipId.takeIf { state.transitionClipId == null },
+                    selectedCutClipId = state.transitionClipId,
+                    onCut = actions.onCut,
                     enabled = state.work == null,
                     onScrubStart = actions.onScrubStart,
                     onScrub = actions.onScrub,
@@ -761,6 +780,7 @@ private fun BottomTools(state: VideoEditorUiState, playheadUs: () -> Long, actio
     val project = state.project ?: return
     val outputFps = project.export.frameRate.fps
     val clip = state.selectedClip
+    val next = clip?.let { state.nextClip(it.id) }
     val overlay = state.selectedOverlay
     val music = project.music
     Box(
@@ -787,6 +807,8 @@ private fun BottomTools(state: VideoEditorUiState, playheadUs: () -> Long, actio
             )
             state.panel == EditorPanel.LOOK && clip != null -> LookPanel(clip, actions.lookPanel)
             state.panel == EditorPanel.CANVAS -> CanvasPanel(project.canvas, actions.canvasPanel)
+            state.panel == EditorPanel.TRANSITION && clip != null && next != null ->
+                TransitionPanel(clip, next, actions.transitionPanel)
             state.panel == EditorPanel.MUSIC && music != null ->
                 MusicPanel(music, videoVolume = project.clipAudioLevel, actions = actions.musicPanel, missing = state.musicMissing)
             overlay != null -> OverlayPanel(overlay, OverlayContext.Video(project, playheadUs), actions.overlayPanel)

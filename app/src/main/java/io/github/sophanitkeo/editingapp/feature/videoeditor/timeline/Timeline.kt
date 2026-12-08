@@ -44,6 +44,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -116,6 +117,19 @@ private val MinLabelSpacing = 72.dp
 private val ReorderSlot = 64.dp
 private val ReorderGap = 8.dp
 
+/** The button on a cut between two clips, to choose its transition. */
+private val CutButtonSize = 20.dp
+
+/** A cut's button answers taps this far either side of the cut, and this far above and below the strip's middle. */
+private val CutTouchHalfWidth = 16.dp
+private val CutTouchHalfHeight = 22.dp
+
+/** A cut has a button only between clips at least this wide, so there's room left to tap the clips themselves. */
+private val MinCutClipWidth = 48.dp
+
+/** The line under the part of two clips a transition plays on. */
+private val TransitionBand = 3.dp
+
 /** Slowest finger speed, per second, that still flings the strip. */
 private val MinFlingVelocity = 120.dp
 
@@ -130,12 +144,15 @@ private const val MAX_DP_PER_SECOND = 800f
  *
  * - Drag to scrub (with fling), pinch to zoom, tap the ruler to jump there.
  * - Tap a clip or an overlay to select it; tap empty space to deselect.
+ * - Tap the button on a cut between two clips to choose its transition. A transition shows as a band over the part
+ *   of the clips it plays on.
  * - Drag the handles of the selected clip to trim it, or of the selected overlay to change when it shows. Overlay
  *   ends snap to the playhead.
  * - Long-press a clip, then drag, to move it; long-press an overlay, then drag, to move it in time.
  * - Tap the music lane to edit the song, or to choose one.
  *
- * Clips whose file is in [missingMedia] show as striped gaps marked "missing".
+ * Clips whose file is in [missingMedia] show as striped gaps marked "missing". The cut after the clip
+ * [selectedCutClipId] is ringed: the transition panel is open on it.
  *
  * [playheadUs] is read while drawing and placing, so playback moves the strip without recomposing it.
  */
@@ -153,6 +170,9 @@ fun Timeline(
     onTrimEnd: () -> Unit,
     onMoveClip: (fromIndex: Int, toIndex: Int) -> Unit,
     modifier: Modifier = Modifier,
+    selectedCutClipId: String? = null,
+    /** A tap on the button of the cut after a clip. */
+    onCut: (clipId: String) -> Unit = {},
     overlayBars: List<OverlayBar> = emptyList(),
     selectedOverlayId: String? = null,
     overlayActions: OverlayBarActions = OverlayBarActions(),
@@ -200,6 +220,7 @@ fun Timeline(
             onTrim = onTrim,
             onTrimEnd = onTrimEnd,
             onMoveClip = onMoveClip,
+            onCut = onCut,
             onZoom = { factor -> dpPerSecond = (dpPerSecond * factor).coerceIn(MIN_DP_PER_SECOND, MAX_DP_PER_SECOND) },
             onReorder = { reorder = it },
             bars = overlayBars,
@@ -222,7 +243,7 @@ fun Timeline(
             TimelineBackground(geometry, playheadUs, showClips = reorderNow == null, missingMedia)
             if (reorderNow == null) {
                 ThumbnailStrip(geometry, playheadUs, missingMedia)
-                TimelineForeground(geometry, playheadUs, selectedClipId, missingMedia)
+                TimelineForeground(geometry, playheadUs, selectedClipId, selectedCutClipId, missingMedia)
                 if (lanes.count > 0) OverlayLanes(geometry, overlayBars, lanes, playheadUs, selectedOverlayId)
                 MusicLane(geometry, music, musicSelected, musicTopPx, musicBarPx, playheadUs)
             } else {
@@ -371,12 +392,16 @@ private fun ThumbnailImage(tile: ThumbnailTile, geometry: TimelineGeometry, play
     )
 }
 
-/** Speed and badge labels, the mute and missing marks, and the selected clip's frame and trim handles. */
+/**
+ * Transitions, speed and badge labels, the mute and missing marks, the selected clip's frame and trim handles, and
+ * the cuts' buttons.
+ */
 @Composable
 private fun TimelineForeground(
     geometry: TimelineGeometry,
     playheadUs: () -> Long,
     selectedClipId: String?,
+    selectedCutClipId: String?,
     missingMedia: Set<String>,
 ) {
     val textMeasurer = rememberTextMeasurer()
@@ -393,6 +418,7 @@ private fun TimelineForeground(
         val top = TrackTop.toPx()
         val height = TrackHeight.toPx()
         val pad = 4.dp.toPx()
+        drawTransitions(geometry, playhead, accent)
         geometry.clips.forEachIndexed { index, clip ->
             val left = geometry.xOf(geometry.startsUs[index], playhead)
             val right = geometry.xOf(geometry.endUs(index), playhead)
@@ -449,8 +475,85 @@ private fun TimelineForeground(
                 drawLine(onAccent, Offset(x, top + (height - grip) / 2), Offset(x, top + (height + grip) / 2), 2.dp.toPx())
             }
         }
+        drawCuts(geometry, playhead, selectedIndex.takeIf { it >= 0 }, selectedCutClipId, accent)
     }
 }
+
+/** Over the part of two clips each transition plays on: a tint, and a band along the bottom. */
+private fun DrawScope.drawTransitions(geometry: TimelineGeometry, playheadUs: Long, accent: Color) {
+    val top = TrackTop.toPx()
+    val height = TrackHeight.toPx()
+    val band = TransitionBand.toPx()
+    geometry.transitions.forEachIndexed { index, transition ->
+        if (transition == null) return@forEachIndexed
+        val cut = geometry.cutX(index, playheadUs)
+        val half = transition.durationUs / 2 * geometry.pxPerUs
+        if (cut + half < 0 || cut - half > size.width) return@forEachIndexed
+        drawRect(accent.copy(alpha = 0.22f), Offset(cut - half, top), Size(2 * half, height))
+        drawRect(accent, Offset(cut - half, top + height - band), Size(2 * half, band))
+    }
+}
+
+/**
+ * A button on each cut with room for one: white for a plain cut, the accent for a transition, and ringed on
+ * [selectedCutClipId]'s cut, which shows even where there's no room.
+ */
+private fun DrawScope.drawCuts(
+    geometry: TimelineGeometry,
+    playheadUs: Long,
+    selectedIndex: Int?,
+    selectedCutClipId: String?,
+    accent: Color,
+) {
+    val selectedCut = geometry.clips.indexOfFirst { it.id == selectedCutClipId }
+    val minClipPx = MinCutClipWidth.toPx()
+    val buttonSize = CutButtonSize.toPx()
+    val middle = (TrackTop + TrackHeight / 2).toPx()
+    for (index in 0 until geometry.clips.size - 1) {
+        if (index != selectedCut && !geometry.showsCut(index, minClipPx, selectedIndex)) continue
+        val x = geometry.cutX(index, playheadUs)
+        if (x < -buttonSize || x > size.width + buttonSize) continue
+        drawCutButton(Offset(x, middle), geometry.transitions[index] != null, index == selectedCut, accent)
+    }
+}
+
+private fun DrawScope.drawCutButton(center: Offset, hasTransition: Boolean, selected: Boolean, accent: Color) {
+    val side = CutButtonSize.toPx()
+    val corner = 5.dp.toPx()
+    val topLeft = Offset(center.x - side / 2, center.y - side / 2)
+    if (selected) {
+        val ring = 3.dp.toPx()
+        drawRoundRect(
+            Color.White,
+            Offset(topLeft.x - ring, topLeft.y - ring),
+            Size(side + 2 * ring, side + 2 * ring),
+            CornerRadius(corner + ring),
+        )
+    }
+    drawRoundRect(if (hasTransition) accent else Color.White, topLeft, Size(side, side), CornerRadius(corner))
+    // A dark edge, so a white button reads on a bright picture.
+    drawRoundRect(Color.Black.copy(alpha = 0.4f), topLeft, Size(side, side), CornerRadius(corner), style = Stroke(1.dp.toPx()))
+    val mark = transitionMark(center, side * 0.32f, side * 0.26f, gap = 1.dp.toPx())
+    if (hasTransition) {
+        drawPath(mark, CutInk)
+    } else {
+        drawPath(mark, CutInk, style = Stroke(1.5.dp.toPx(), join = StrokeJoin.Round))
+    }
+}
+
+/** Two triangles pointing at each other across a cut, the mark of a transition: [halfWidth] wide each side. */
+private fun transitionMark(center: Offset, halfWidth: Float, halfHeight: Float, gap: Float): Path = Path().apply {
+    moveTo(center.x - halfWidth, center.y - halfHeight)
+    lineTo(center.x - gap, center.y)
+    lineTo(center.x - halfWidth, center.y + halfHeight)
+    close()
+    moveTo(center.x + halfWidth, center.y - halfHeight)
+    lineTo(center.x + gap, center.y)
+    lineTo(center.x + halfWidth, center.y + halfHeight)
+    close()
+}
+
+private val CutInk = Color(0xFF121212)
 
 /** The overlay bars: faint lanes along the video, a bar per overlay, and the selected one's frame and handles. */
 @Composable
@@ -633,6 +736,7 @@ private fun rememberTimelineGestures(
     onTrim: (clipId: String, edge: TrimEdge, startUs: Long, endUs: Long) -> Unit,
     onTrimEnd: () -> Unit,
     onMoveClip: (fromIndex: Int, toIndex: Int) -> Unit,
+    onCut: (clipId: String) -> Unit,
     onZoom: (Float) -> Unit,
     onReorder: (ReorderLayout?) -> Unit,
     bars: List<OverlayBar>,
@@ -658,6 +762,7 @@ private fun rememberTimelineGestures(
         onTrim = onTrim,
         onTrimEnd = onTrimEnd,
         onMoveClip = onMoveClip,
+        onCut = onCut,
         onZoom = onZoom,
         onReorder = onReorder,
         onLongPress = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
@@ -688,6 +793,7 @@ private class TimelineGestureState(
     val onTrim: (clipId: String, edge: TrimEdge, startUs: Long, endUs: Long) -> Unit,
     val onTrimEnd: () -> Unit,
     val onMoveClip: (fromIndex: Int, toIndex: Int) -> Unit,
+    val onCut: (clipId: String) -> Unit,
     val onZoom: (Float) -> Unit,
     val onReorder: (ReorderLayout?) -> Unit,
     val onLongPress: () -> Unit,
@@ -762,8 +868,19 @@ private class TimelineGestures(
                 endScrub()
                 when (region) {
                     Region.CLIPS -> {
-                        val index = geometry.clipIndexAt(x, playhead)
-                        state.onSelectClip(index?.let { geometry.clips[it].id })
+                        // A cut's button sits on the strip's middle, over the ends of two clips.
+                        val nearMiddle = abs(y - (TrackTop + TrackHeight / 2).px()) <= CutTouchHalfHeight.px()
+                        val cut = if (nearMiddle) {
+                            geometry.cutAt(x, playhead, CutTouchHalfWidth.px(), MinCutClipWidth.px(), selectedIndex)
+                        } else {
+                            null
+                        }
+                        if (cut != null) {
+                            state.onCut(geometry.clips[cut].id)
+                        } else {
+                            val index = geometry.clipIndexAt(x, playhead)
+                            state.onSelectClip(index?.let { geometry.clips[it].id })
+                        }
                     }
                     Region.LANES -> if (bar != null) {
                         state.overlay.onSelect(bar.id)

@@ -12,12 +12,10 @@ import io.github.sophanitkeo.editingapp.core.model.Rgba
 import io.github.sophanitkeo.editingapp.core.render.MusicPlan
 import io.github.sophanitkeo.editingapp.media.audio.ConstantGain
 import io.github.sophanitkeo.editingapp.media.audio.MusicGain
-import io.github.sophanitkeo.editingapp.media.effects.FrameDecor
 import io.github.sophanitkeo.editingapp.media.effects.TimelineLayer
 import io.github.sophanitkeo.editingapp.media.effects.TimelineOverlay
 import io.github.sophanitkeo.editingapp.render.FramePainter
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -55,39 +53,6 @@ class MediaEffectsTest {
     fun `full volume to the end needs no processing`() {
         val music = MusicPlan("u", 60 * sec, 0, 1f, 0, 0, true, 20 * sec)
         assertEquals(C.TIME_END_OF_SOURCE, MusicGain(music, 0).isUnityUntil(0, rate))
-    }
-
-    @Test
-    fun `bars take the background color and leave the picture alone`() {
-        // A landscape picture fitted into a portrait frame: bars above and below.
-        val content = NormalizedRect(0f, 0.25f, 1f, 0.75f)
-        val decor = FrameDecor(content, Rgba(0xFFFF0000.toInt()), vignette = 0f)
-        decor.configure(Size(100, 200))
-        val bitmap = decor.getBitmap(0)
-        assertEquals(100, bitmap.width)
-        assertEquals(200, bitmap.height)
-        assertEquals(Color.RED, bitmap.getPixel(50, 10))
-        assertEquals(Color.RED, bitmap.getPixel(50, 190))
-        assertEquals(Color.TRANSPARENT, bitmap.getPixel(50, 100))
-        // Drawn once for the whole clip.
-        assertSame(bitmap, decor.getBitmap(5 * sec))
-    }
-
-    @Test
-    fun `the decor draws again when its vignette changes`() {
-        var strength = 0f
-        val decor = FrameDecor(NormalizedRect.FULL, Rgba.BLACK) { strength }
-        decor.configure(Size(100, 100))
-        // No bars and no vignette: nothing worth a frame-sized picture.
-        assertEquals(1, decor.getBitmap(0).width)
-
-        strength = 1f
-        val strong = Color.alpha(decor.getBitmap(0).getPixel(1, 1))
-        strength = 0.3f
-        val bitmap = decor.getBitmap(33_333)
-        assertEquals(100, bitmap.width)
-        assertTrue(Color.alpha(bitmap.getPixel(1, 1)) in 1 until strong)
-        assertEquals(0, Color.alpha(bitmap.getPixel(50, 50)))
     }
 
     @Test

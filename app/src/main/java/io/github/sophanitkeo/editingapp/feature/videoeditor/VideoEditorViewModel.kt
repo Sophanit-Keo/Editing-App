@@ -17,10 +17,13 @@ import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
 import io.github.sophanitkeo.editingapp.core.model.SportIcon
 import io.github.sophanitkeo.editingapp.core.model.Transform
+import io.github.sophanitkeo.editingapp.core.model.Transition
+import io.github.sophanitkeo.editingapp.core.model.TransitionType
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.music.LibrarySong
 import io.github.sophanitkeo.editingapp.core.render.OverlayPlacement
+import io.github.sophanitkeo.editingapp.core.render.TransitionMath
 import io.github.sophanitkeo.editingapp.core.sports.RaceClock
 import io.github.sophanitkeo.editingapp.core.sports.ScoreTimeline
 import io.github.sophanitkeo.editingapp.core.timeline.History
@@ -64,12 +67,20 @@ import java.io.IOException
 
 /** A panel that takes the tool bar's place while it's open. */
 enum class EditorPanel(
-    /** Acts on the selected clip, and stays open while another clip is selected. Others act on the project. */
+    /** Acts on the selected clip. Others act on the project. */
     val forClip: Boolean,
+    /** Stays open while another clip is selected, and acts on that one. */
+    val followsSelection: Boolean = forClip,
 ) {
     SPEED(forClip = true),
     VOLUME(forClip = true),
     LOOK(forClip = true),
+
+    /**
+     * The transition from the selected clip into the next one. It's about the cut, not the clip, so selecting a
+     * clip closes it; [VideoEditorViewModel.openTransition] moves it to another cut.
+     */
+    TRANSITION(forClip = true, followsSelection = false),
     CANVAS(forClip = false),
     MUSIC(forClip = false),
 }
@@ -107,6 +118,19 @@ data class VideoEditorUiState(
 
     /** A project keeps at least one clip. */
     val canDeleteSelected: Boolean get() = selectedClip != null && (project?.clips?.size ?: 0) > 1
+
+    /** The selected clip leads into another, so the cut between them can have a transition. */
+    val canTransitionSelected: Boolean get() = selectedClipId != null && nextClip(selectedClipId) != null
+
+    /** The clip whose cut into the next one the transition panel is open on. */
+    val transitionClipId: String? get() = selectedClipId?.takeIf { panel == EditorPanel.TRANSITION }
+
+    /** The clip after [clipId], or null after the last one. */
+    fun nextClip(clipId: String): Clip? {
+        val clips = project?.clips ?: return null
+        val index = clips.indexOfFirst { it.id == clipId }
+        return if (index < 0) null else clips.getOrNull(index + 1)
+    }
 }
 
 /** The export sheet: the settings to pick, then how the export is going and where the video went. */
@@ -136,6 +160,12 @@ sealed interface EditorMessage {
     data object ClockNotPossible : EditorMessage
 
     data object LookAppliedToAll : EditorMessage
+
+    /** Every cut has the selected cut's transition now. */
+    data object TransitionAppliedToAll : EditorMessage
+
+    /** Every cut is a plain cut now. */
+    data object TransitionsRemoved : EditorMessage
 
     /** A picked song couldn't be read. */
     data object MusicFailed : EditorMessage
@@ -233,6 +263,12 @@ class VideoEditorViewModel(
     private val checkedMedia = mutableSetOf<String>()
 
     private var scrubbing = false
+
+    /** Where playback pauses by itself: the end of a transition played after a change. */
+    private var playUntilUs: Long? = null
+
+    /** What was selected when the transition panel opened, selected again when it closes. */
+    private var selectionBeforeTransition: String? = null
     private var reloadJob: Job? = null
     private var saveJob: Job? = null
     private val saveLock = Mutex()
@@ -291,6 +327,7 @@ class VideoEditorViewModel(
     fun play() {
         val durationUs = _uiState.value.durationUs
         if (present == null || durationUs <= 0) return
+        playUntilUs = null
         finishContinuousEdit()
         if (_playheadUs.value >= durationUs - END_TOLERANCE_US) {
             // At the end, play starts over.
@@ -302,19 +339,27 @@ class VideoEditorViewModel(
     }
 
     fun pause() {
+        playUntilUs = null
         val wasPlaying = preview.state.value.isPlaying
         preview.pause()
         // Only a playing preview has moved on from the playhead.
         if (wasPlaying) syncPlayheadWithPlayback()
     }
 
-    /** Moves the playhead along with playback. The screen calls this on every frame while the preview plays. */
+    /**
+     * Moves the playhead along with playback. The screen calls this on every frame while the preview plays. A
+     * transition played after a change pauses once it's over.
+     */
     fun onPlaybackFrame() {
-        if (!scrubbing) syncPlayheadWithPlayback()
+        if (scrubbing) return
+        syncPlayheadWithPlayback()
+        val stopUs = playUntilUs ?: return
+        if (_playheadUs.value >= stopUs) pause()
     }
 
     fun startScrubbing() {
         if (scrubbing) return
+        playUntilUs = null
         if (preview.state.value.playWhenReady) preview.pause()
         scrubbing = true
         preview.setScrubbing(true)
@@ -346,8 +391,8 @@ class VideoEditorViewModel(
         finishContinuousEdit()
         _uiState.update { state ->
             val id = clipId?.takeIf { id -> state.project?.clips?.any { it.id == id } == true }
-            // A clip's panel follows the selection to another clip; the project's panels close.
-            val panel = state.panel?.takeIf { it.forClip && id != null }
+            // A clip's panel follows the selection to another clip; the project's panels and the transition close.
+            val panel = state.panel?.takeIf { it.followsSelection && id != null }
             state.copy(selectedClipId = id, selectedOverlayId = null, panel = panel)
         }
     }
@@ -363,6 +408,7 @@ class VideoEditorViewModel(
             val clipId = _uiState.value.selectedClipId
                 ?: TimelineMath.locate(project.clips, _playheadUs.value.coerceAtMost(project.durationUs - 1))?.clip?.id
                 ?: return
+            if (panel == EditorPanel.TRANSITION) return openTransition(clipId)
             _uiState.update { it.copy(selectedClipId = clipId, selectedOverlayId = null, panel = panel) }
         } else {
             _uiState.update { it.copy(selectedClipId = null, selectedOverlayId = null, panel = panel) }
@@ -371,7 +417,16 @@ class VideoEditorViewModel(
 
     fun closePanel() {
         finishContinuousEdit()
-        _uiState.update { it.copy(panel = null) }
+        _uiState.update { state ->
+            if (state.panel == EditorPanel.TRANSITION) {
+                // Back to what was selected before the transition panel opened, which may be nothing.
+                val before = selectionBeforeTransition?.takeIf { id -> state.project?.clips?.any { it.id == id } == true }
+                state.copy(panel = null, selectedClipId = before)
+            } else {
+                state.copy(panel = null)
+            }
+        }
+        selectionBeforeTransition = null
     }
 
     // ---- Clip edits -----------------------------------------------------------------------------
@@ -588,6 +643,67 @@ class VideoEditorViewModel(
         val look = _uiState.value.selectedClip?.look ?: return
         edit { VideoEdits.setLookForAll(it, look) }
         messages.trySend(EditorMessage.LookAppliedToAll)
+    }
+
+    // ---- Transitions ------------------------------------------------------------------------------
+
+    /**
+     * Opens the transition panel on the cut after [clipId], selecting that clip while it's open. The last clip ends
+     * the video: there's no cut after it.
+     */
+    fun openTransition(clipId: String) {
+        finishContinuousEdit()
+        val state = _uiState.value
+        if (state.nextClip(clipId) == null) return
+        if (state.panel != EditorPanel.TRANSITION) selectionBeforeTransition = state.selectedClipId
+        _uiState.update { it.copy(selectedClipId = clipId, selectedOverlayId = null, panel = EditorPanel.TRANSITION) }
+    }
+
+    /**
+     * Gives the selected clip's cut a [type] of transition, or makes it a plain cut (null): one undo step. A new
+     * transition keeps the length of the one before. The preview then plays it, even when it was already there.
+     */
+    fun pickTransition(type: TransitionType?) {
+        val clip = _uiState.value.selectedClip ?: return
+        val transition = type?.let { Transition(it, clip.transition?.durationUs ?: Transition.DEFAULT_DURATION_US) }
+        edit { VideoEdits.setTransition(it, clip.id, transition) }
+        if (transition != null) playTransition(clip.id)
+    }
+
+    /** The length of the selected cut's transition as a slider moves: live in the preview, one undo step per gesture. */
+    fun changeTransitionLength(durationUs: Long) {
+        val clip = _uiState.value.selectedClip ?: return
+        val transition = clip.transition ?: return
+        editContinuously { VideoEdits.setTransition(it, clip.id, transition.copy(durationUs = durationUs)) }
+    }
+
+    /** Ends a change of length, and plays the transition as it is now. */
+    fun finishTransitionLength() {
+        finishContinuousEdit()
+        _uiState.value.selectedClip?.takeIf { it.transition != null }?.let { playTransition(it.id) }
+    }
+
+    /** Gives every cut the selected cut's transition, or makes them all plain cuts: one undo step. */
+    fun applyTransitionToAll() {
+        finishContinuousEdit()
+        val clip = _uiState.value.selectedClip ?: return
+        edit { VideoEdits.setTransitionForAll(it, clip.transition) }
+        messages.trySend(if (clip.transition == null) EditorMessage.TransitionsRemoved else EditorMessage.TransitionAppliedToAll)
+    }
+
+    /** Plays the transition out of [clipId], from a little before it to a little after it, then pauses. */
+    private fun playTransition(clipId: String) {
+        val project = present ?: return
+        val index = project.clips.indexOfFirst { it.id == clipId }
+        if (index < 0) return
+        val transition = TransitionMath.effective(project.clips[index], project.clips.getOrNull(index + 1)) ?: return
+        val cutUs = TimelineMath.startTimesUs(project.clips)[index + 1]
+        val reachUs = transition.durationUs / 2 + TRANSITION_LEAD_US
+        val fromUs = (cutUs - reachUs).coerceAtLeast(0)
+        _playheadUs.value = fromUs
+        preview.seekTo(fromUs)
+        play()
+        playUntilUs = (cutUs + reachUs).coerceAtMost(project.durationUs)
     }
 
     /** Changes the canvas. Overlays that would stick out of a new shape move back onto it. One undo step. */
@@ -1043,7 +1159,10 @@ class VideoEditorViewModel(
                 selectedClipId = selected,
                 selectedOverlayId = selectedOverlay,
                 panel = state.panel?.takeIf { panel ->
-                    (!panel.forClip || selected != null) && (panel != EditorPanel.MUSIC || project.music != null)
+                    (!panel.forClip || selected != null) &&
+                        (panel != EditorPanel.MUSIC || project.music != null) &&
+                        // The transition panel's clip may have moved to the end, where there's no cut after it.
+                        (panel != EditorPanel.TRANSITION || project.clips.lastOrNull()?.id != selected)
                 },
                 // Mid-gesture the history is provisional: undo waits until the gesture ends.
                 canUndo = current.canUndo && continuousBase == null,
@@ -1127,5 +1246,8 @@ class VideoEditorViewModel(
 
         /** A playhead this close to the end counts as at the end. */
         private const val END_TOLERANCE_US = 50_000L
+
+        /** How much plays before and after a transition when it's shown after a change. */
+        const val TRANSITION_LEAD_US: Long = 700_000L
     }
 }

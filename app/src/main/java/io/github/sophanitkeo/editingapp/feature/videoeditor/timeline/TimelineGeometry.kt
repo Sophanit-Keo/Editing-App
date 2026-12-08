@@ -1,6 +1,8 @@
 package io.github.sophanitkeo.editingapp.feature.videoeditor.timeline
 
 import io.github.sophanitkeo.editingapp.core.model.Clip
+import io.github.sophanitkeo.editingapp.core.model.Transition
+import io.github.sophanitkeo.editingapp.core.render.TransitionMath
 import io.github.sophanitkeo.editingapp.core.timeline.TimelineMath
 import io.github.sophanitkeo.editingapp.feature.videoeditor.TrimEdge
 import kotlin.math.abs
@@ -28,6 +30,32 @@ class TimelineGeometry(
     val totalUs: Long = if (clips.isEmpty()) 0L else startsUs.last() + durationsUs.last()
 
     fun endUs(index: Int): Long = startsUs[index] + durationsUs[index]
+
+    /** The transition out of each clip as it plays, fitted to both clips; null at a plain cut and at the end. */
+    val transitions: List<Transition?> =
+        clips.mapIndexed { index, clip -> TransitionMath.effective(clip, clips.getOrNull(index + 1)) }
+
+    /** Screen x of the cut after clip [index], where the next clip starts. */
+    fun cutX(index: Int, playheadUs: Long): Float = xOf(startsUs[index + 1], playheadUs)
+
+    /**
+     * Whether the cut after clip [index] has a button to choose its transition. Both clips must be at least
+     * [minClipPx] wide, so there's room left to tap them, and neither may be the selected clip at [selectedIndex],
+     * whose trim handles are there.
+     */
+    fun showsCut(index: Int, minClipPx: Float, selectedIndex: Int? = null): Boolean =
+        index in 0 until clips.size - 1 &&
+            selectedIndex != index &&
+            selectedIndex != index + 1 &&
+            durationsUs[index] * pxPerUs >= minClipPx &&
+            durationsUs[index + 1] * pxPerUs >= minClipPx
+
+    /** The cut whose button answers a tap at screen x, within [halfWidthPx] of it, as the index of the clip before it. */
+    fun cutAt(x: Float, playheadUs: Long, halfWidthPx: Float, minClipPx: Float, selectedIndex: Int? = null): Int? =
+        (0 until clips.size - 1)
+            .filter { showsCut(it, minClipPx, selectedIndex) }
+            .minByOrNull { abs(cutX(it, playheadUs) - x) }
+            ?.takeIf { abs(cutX(it, playheadUs) - x) <= halfWidthPx }
 
     /** Screen x of a timeline moment. */
     fun xOf(timelineUs: Long, playheadUs: Long): Float = viewWidthPx / 2f + (timelineUs - playheadUs) * pxPerUs

@@ -19,6 +19,8 @@ import io.github.sophanitkeo.editingapp.core.model.FitMode
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.MusicTrack
 import io.github.sophanitkeo.editingapp.core.model.Rgba
+import io.github.sophanitkeo.editingapp.core.model.Transition
+import io.github.sophanitkeo.editingapp.core.model.TransitionType
 import io.github.sophanitkeo.editingapp.ui.theme.EditingAppTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -27,7 +29,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
-/** What the look, canvas and music panels send back. */
+/** What the look, canvas, music and transition panels send back. */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [36])
 class EditorPanelsTest {
@@ -59,6 +61,48 @@ class EditorPanelsTest {
     private fun slide(value: Float, index: Int = 0) {
         compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))[index]
             .performSemanticsAction(SemanticsActions.SetProgress) { setProgress -> check(setProgress(value)) }
+    }
+
+    @Test
+    fun `a transition is picked and made longer, and says when the clips make it play shorter`() {
+        val picked = mutableListOf<TransitionType?>()
+        val lengths = mutableListOf<Long>()
+        var appliedToAll = 0
+        // A 1 s photo comes next: a 1.5 s spin can only play for 1 s.
+        val photo = Clip.image("p", "content://media/p", displayDurationUs = 1_000_000)
+        show {
+            TransitionPanel(
+                clip.copy(transition = Transition(TransitionType.SPIN, 1_500_000)),
+                photo,
+                TransitionPanelActions(
+                    onPick = { picked += it },
+                    onLength = { lengths += it },
+                    onLengthFinished = { finished++ },
+                    onApplyToAll = { appliedToAll++ },
+                ),
+            )
+        }
+        compose.onNodeWithText("1.5 s").assertExists()
+        compose.onNodeWithText("Plays for 1.0 s", substring = true).assertExists()
+
+        compose.onNodeWithText("Flash").performScrollTo().performClick()
+        compose.onNodeWithText("None").performScrollTo().performClick()
+        assertEquals(listOf(TransitionType.FLASH, null), picked)
+
+        // Lengths go in tenths of a second.
+        slide(712_345f)
+        assertEquals(700_000L, lengths.last())
+        assertTrue(finished > 0)
+
+        compose.onNodeWithText("Apply to all").performClick()
+        assertEquals(1, appliedToAll)
+    }
+
+    @Test
+    fun `a plain cut has no length to set`() {
+        show { TransitionPanel(clip, clip.copy(id = "b"), TransitionPanelActions()) }
+        compose.onNodeWithText("Length").assertDoesNotExist()
+        compose.onNodeWithText("Plays for", substring = true).assertDoesNotExist()
     }
 
     @Test
