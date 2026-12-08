@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import java.io.IOException
 
 data class HomeUiState(
     val projects: List<ProjectSummary> = emptyList(),
@@ -47,6 +48,9 @@ sealed interface HomeEvent {
 
     /** None of the picked files could be read. */
     data object ImportFailed : HomeEvent
+
+    /** A new or renamed project couldn't be saved, usually because the phone is full. */
+    data object SaveFailed : HomeEvent
 
     data object OpenFailed : HomeEvent
 }
@@ -101,9 +105,9 @@ class HomeViewModel(
                     events.send(HomeEvent.ImportFailed)
                     return@launch
                 }
-                media.forEach { keepAccess(it.uri.toUri()) }
                 val project = create(media, settings.settings.first().sport)
-                projects.save(project)
+                if (!save(project)) return@launch
+                media.forEach { keepAccess(it.uri.toUri()) }
                 val skipped = uris.size - media.size
                 if (skipped > 0) events.send(HomeEvent.ImportSkipped(skipped))
                 events.send(HomeEvent.OpenProject(project.kind, project.id))
@@ -125,8 +129,18 @@ class HomeViewModel(
                 is VideoProject -> project.copy(name = cleaned, updatedAtEpochMs = now())
                 is PhotoProject -> project.copy(name = cleaned, updatedAtEpochMs = now())
             }
-            projects.save(renamed)
+            save(renamed)
         }
+    }
+
+    /** Saves [project], or tells the screen it couldn't. */
+    private suspend fun save(project: Project): Boolean = try {
+        projects.save(project)
+        true
+    } catch (e: IOException) {
+        Log.w(TAG, "Couldn't save project ${project.id}", e)
+        events.send(HomeEvent.SaveFailed)
+        false
     }
 
     fun delete(id: String) {

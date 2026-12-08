@@ -53,6 +53,7 @@ import io.github.sophanitkeo.editingapp.export.ExportRun
 import io.github.sophanitkeo.editingapp.export.ExportStatus
 import io.github.sophanitkeo.editingapp.export.SavedVideo
 import io.github.sophanitkeo.editingapp.media.PreviewChange
+import io.github.sophanitkeo.editingapp.media.PreviewProblem
 import io.github.sophanitkeo.editingapp.media.PreviewState
 import io.github.sophanitkeo.editingapp.media.ProjectPreview
 import kotlinx.coroutines.CoroutineScope
@@ -103,6 +104,9 @@ private class FakePreview : ProjectPreview {
     /** The files the editor said were missing, at the last [show]. */
     var missing: Set<String> = emptySet()
 
+    /** Projects loaded again after an error, and where. */
+    val retried = mutableListOf<Pair<VideoProject, Long>>()
+
     // What the player would be playing, decided as the real preview decides it.
     private var onScreen: RenderPlan? = null
 
@@ -116,6 +120,13 @@ private class FakePreview : ProjectPreview {
         onScreen = RenderPlanner.plan(playable(project, missing))
         this.positionUs = positionUs
         stopped = false
+    }
+
+    override fun retry(project: VideoProject, positionUs: Long, missing: Set<String>) {
+        retried += project to positionUs
+        show(project, positionUs, missing)
+        // As the real player does when it's prepared again.
+        mutableState.update { it.copy(problem = null) }
     }
 
     override fun update(project: VideoProject, missing: Set<String>): Boolean {
@@ -609,6 +620,47 @@ class VideoEditorViewModelTest {
         advanceUntilIdle()
         assertEquals(emptySet<String>(), vm.uiState.value.missingMedia)
         assertEquals(emptySet<String>(), preview.missing)
+    }
+
+    @Test
+    fun `when the preview can't read a file, the editor looks for missing files`() = runTest(dispatcher) {
+        val vm = editor()
+        gone += clipA.uri
+
+        preview.mutableState.value = PreviewState(problem = PreviewProblem.FILE)
+        advanceUntilIdle()
+
+        assertEquals(setOf(clipA.uri), vm.uiState.value.missingMedia)
+        // Reloaded with a stand-in, which clears the error.
+        assertEquals(setOf(clipA.uri), preview.missing)
+        assertEquals(project to 0L, preview.shown.last())
+        assertEquals(EditorMessage.MediaMissing(1), vm.messageFlow.first())
+    }
+
+    @Test
+    fun `a preview that stopped on an error can be tried again`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.startScrubbing()
+        vm.scrubTo(2_000_000)
+        vm.finishScrubbing()
+        val shows = preview.shown.size
+
+        // A format this phone can't play: no file is missing, but trying again loads the same project again.
+        preview.mutableState.value = PreviewState(problem = PreviewProblem.FORMAT)
+        advanceUntilIdle()
+        assertEquals(shows, preview.shown.size)
+        vm.retryPreview()
+        advanceUntilIdle()
+
+        assertEquals(listOf(project to 2_000_000L), preview.retried)
+        assertNull(preview.state.value.problem)
+        assertEquals(emptySet<String>(), vm.uiState.value.missingMedia)
+
+        // A file that went missing meanwhile plays as a stand-in.
+        gone += clipB.uri
+        vm.retryPreview()
+        advanceUntilIdle()
+        assertEquals(setOf(clipB.uri), preview.missing)
     }
 
     @Test

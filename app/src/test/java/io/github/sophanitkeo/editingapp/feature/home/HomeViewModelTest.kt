@@ -135,6 +135,34 @@ class HomeViewModelTest {
     }
 
     @Test
+    fun `a new project that can't be saved says so, and keeps no access`() = runTest(dispatcher) {
+        // A file where the projects folder goes: nothing can be saved, as on a full phone.
+        projects = ProjectRepository(ProjectStore(tmp.newFile("projects-full")), dispatcher)
+        val p = Uri.parse("content://media/p")
+        val vm = viewModel(mapOf(p to image(p)))
+
+        vm.importPhoto(p)
+
+        assertEquals(HomeEvent.SaveFailed, vm.eventFlow.first())
+        assertTrue(kept.isEmpty())
+    }
+
+    @Test
+    fun `a rename that can't be saved says so, and the name stays`() = runTest(dispatcher) {
+        val p = Uri.parse("content://media/p")
+        val vm = viewModel(mapOf(p to image(p)))
+        vm.importPhoto(p)
+        val open = vm.eventFlow.first() as HomeEvent.OpenProject
+        // A folder where the save writes first.
+        File(tmp.root, "projects/${open.id}/project.json.tmp").mkdirs()
+
+        vm.rename(open.id, "Race day")
+
+        assertEquals(HomeEvent.SaveFailed, vm.eventFlow.first())
+        assertEquals("New running", projects.load(open.id)?.name)
+    }
+
+    @Test
     fun `deleting gives back access to files no other project uses`() = runTest(dispatcher) {
         val shared = Uri.parse("content://media/shared")
         val own = Uri.parse("content://media/own")

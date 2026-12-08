@@ -4,7 +4,9 @@ import android.content.Context
 import android.icu.util.LocaleData
 import android.icu.util.ULocale
 import android.os.Build
+import android.util.Log
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
@@ -39,15 +41,22 @@ class SettingsRepository(
             )
         }
 
-    suspend fun setUnits(units: UnitSystem) {
-        dataStore.edit { it[UNITS] = units.name }
-    }
+    /** Saves the units new stats start in. False if that failed, as when the phone is full: they stay as they were. */
+    suspend fun setUnits(units: UnitSystem): Boolean = write { it[UNITS] = units.name }
 
-    suspend fun setSport(sport: Sport) {
-        dataStore.edit { it[SPORT] = sport.name }
+    /** Saves the sport new projects get. False if that failed: it stays as it was. */
+    suspend fun setSport(sport: Sport): Boolean = write { it[SPORT] = sport.name }
+
+    private suspend fun write(change: (MutablePreferences) -> Unit): Boolean = try {
+        dataStore.edit { change(it) }
+        true
+    } catch (e: IOException) {
+        Log.w(TAG, "Couldn't save the settings", e)
+        false
     }
 
     companion object {
+        private const val TAG = "SettingsRepository"
         private val UNITS = stringPreferencesKey("units")
         private val SPORT = stringPreferencesKey("sport")
 

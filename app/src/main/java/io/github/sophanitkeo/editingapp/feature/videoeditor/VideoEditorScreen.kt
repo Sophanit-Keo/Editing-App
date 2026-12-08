@@ -39,6 +39,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SnackbarHost
@@ -109,6 +110,7 @@ import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.rememberMus
 import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.rememberOverlayBars
 import io.github.sophanitkeo.editingapp.media.FrameGrabber
 import io.github.sophanitkeo.editingapp.media.PlayerPreview
+import io.github.sophanitkeo.editingapp.media.PreviewProblem
 import io.github.sophanitkeo.editingapp.media.PreviewState
 import io.github.sophanitkeo.editingapp.render.OverlayRenderer
 import kotlinx.coroutines.Dispatchers
@@ -375,6 +377,7 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
             ),
             musicLane = MusicLaneActions(onOpen = { viewModel.openPanel(EditorPanel.MUSIC) }, onAdd = chooseSong),
             onRelink = relink,
+            onRetryPreview = viewModel::retryPreview,
         ),
         preview = { modifier -> PlayerView(viewModel.player, modifier) },
         overlayRenderer = overlayRenderer,
@@ -441,6 +444,8 @@ class VideoEditorActions(
     val musicLane: MusicLaneActions = MusicLaneActions(),
     /** Picks the file again for a clip whose file is missing. */
     val onRelink: (Clip) -> Unit = {},
+    /** Loads the preview again after it stopped on an error. */
+    val onRetryPreview: () -> Unit = {},
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -505,6 +510,7 @@ fun VideoEditorContent(
                     previewState = previewState,
                     missingClip = rememberMissingClipAt(project, state.missingMedia, playheadUs),
                     onRelink = actions.onRelink,
+                    onRetry = actions.onRetryPreview,
                     enabled = state.work == null,
                     preview = preview,
                     overlays = overlayRenderer?.let { renderer ->
@@ -579,6 +585,7 @@ private fun PreviewArea(
     modifier: Modifier = Modifier,
     missingClip: Clip? = null,
     onRelink: (Clip) -> Unit = {},
+    onRetry: () -> Unit = {},
     enabled: Boolean = true,
 ) {
     Box(modifier.padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
@@ -590,22 +597,39 @@ private fun PreviewArea(
             overlays?.invoke(Modifier.fillMaxSize())
             when {
                 missingClip != null -> MissingClipNote(missingClip, onRelink, enabled)
-                previewState.error != null -> Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.7f))
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        stringResource(R.string.editor_preview_error),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White,
-                        textAlign = TextAlign.Center,
-                    )
-                }
+                previewState.problem != null -> PreviewProblemNote(previewState.problem, onRetry)
                 !previewState.isReady -> CircularProgressIndicator(Modifier.size(32.dp), strokeWidth = 3.dp)
             }
+        }
+    }
+}
+
+/** Over a preview that stopped on an error: why, in words people can act on, and a way to try again. */
+@Composable
+private fun PreviewProblemNote(problem: PreviewProblem, onRetry: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.8f))
+            .padding(24.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            stringResource(
+                when (problem) {
+                    PreviewProblem.FILE -> R.string.editor_preview_error
+                    PreviewProblem.FORMAT -> R.string.editor_preview_format
+                    PreviewProblem.OTHER -> R.string.editor_preview_other
+                },
+            ),
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color.White,
+            textAlign = TextAlign.Center,
+        )
+        OutlinedButton(onClick = onRetry, modifier = Modifier.padding(top = 12.dp)) {
+            Text(stringResource(R.string.action_try_again), color = Color.White)
         }
     }
 }

@@ -37,6 +37,7 @@ import io.github.sophanitkeo.editingapp.export.ExportFailure
 import io.github.sophanitkeo.editingapp.export.ExportQueue
 import io.github.sophanitkeo.editingapp.export.ExportRun
 import io.github.sophanitkeo.editingapp.export.ExportStatus
+import io.github.sophanitkeo.editingapp.media.PreviewProblem
 import io.github.sophanitkeo.editingapp.media.PreviewState
 import io.github.sophanitkeo.editingapp.media.ProjectPreview
 import kotlinx.coroutines.CancellationException
@@ -241,9 +242,13 @@ class VideoEditorViewModel(
         viewModelScope.launch {
             // When playback stops on its own (at the end), the playhead stays where it stopped.
             var wasPlaying = false
+            var problem: PreviewProblem? = null
             preview.state.collect { state ->
                 if (wasPlaying && !state.isPlaying && !scrubbing) syncPlayheadWithPlayback()
                 wasPlaying = state.isPlaying
+                // A file the preview can't read has most likely gone: if so, it's marked and a stand-in plays.
+                if (state.problem == PreviewProblem.FILE && problem != PreviewProblem.FILE) checkMedia()
+                problem = state.problem
             }
         }
         viewModelScope.launch {
@@ -536,6 +541,20 @@ class VideoEditorViewModel(
             } finally {
                 _uiState.update { it.copy(work = null) }
             }
+        }
+    }
+
+    /**
+     * Loads the preview again after it stopped on an error. The project's files are checked first, so one that's gone
+     * plays as a stand-in instead.
+     */
+    fun retryPreview() {
+        val project = present ?: return
+        viewModelScope.launch {
+            refreshMissing(MissingMedia.uris(project), reload = false)
+            reloadJob?.cancel()
+            if (previewOnHold) return@launch
+            present?.let { preview.retry(it, _playheadUs.value, missingIn(it)) }
         }
     }
 

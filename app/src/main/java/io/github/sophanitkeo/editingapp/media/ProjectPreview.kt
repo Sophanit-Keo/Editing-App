@@ -37,6 +37,9 @@ interface ProjectPreview {
      */
     fun update(project: VideoProject, missing: Set<String> = emptySet()): Boolean
 
+    /** Loads [project] again, even if it's what's shown: after an error, that's how to try again. See [show]. */
+    fun retry(project: VideoProject, positionUs: Long, missing: Set<String> = emptySet())
+
     fun play()
 
     fun pause()
@@ -108,6 +111,11 @@ class PlayerPreview(context: Context, private val shortEdge: Int = DEFAULT_SHORT
 
     override fun update(project: VideoProject, missing: Set<String>): Boolean =
         project.clips.isNotEmpty() && showWithoutReload(plan(project, missing))
+
+    override fun retry(project: VideoProject, positionUs: Long, missing: Set<String>) {
+        shownPlan = null
+        show(project, positionUs, missing)
+    }
 
     private fun plan(project: VideoProject, missing: Set<String>): RenderPlan =
         RenderPlanner.plan(standIns.apply(project, missing), previewShortEdge = shortEdge)

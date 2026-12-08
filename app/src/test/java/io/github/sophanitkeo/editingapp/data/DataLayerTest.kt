@@ -12,7 +12,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -39,9 +41,21 @@ class DataLayerTest {
         val settings = SettingsRepository(store, defaultUnits = UnitSystem.IMPERIAL)
         assertEquals(AppSettings(UnitSystem.IMPERIAL, Sport.RUNNING), settings.settings.first())
 
-        settings.setUnits(UnitSystem.METRIC)
-        settings.setSport(Sport.TENNIS)
+        assertTrue(settings.setUnits(UnitSystem.METRIC))
+        assertTrue(settings.setSport(Sport.TENNIS))
         assertEquals(AppSettings(UnitSystem.METRIC, Sport.TENNIS), settings.settings.first())
+    }
+
+    @Test
+    fun `settings that can't be saved stay as they were`() = runTest {
+        // A folder where the settings file goes: it can be neither read nor written.
+        val file = File(tmp.root, "s.preferences_pb").apply { mkdirs() }
+        val store = PreferenceDataStoreFactory.create(scope = scope) { file }
+        val settings = SettingsRepository(store, defaultUnits = UnitSystem.IMPERIAL)
+
+        assertFalse(settings.setUnits(UnitSystem.METRIC))
+        assertFalse(settings.setSport(Sport.TENNIS))
+        assertEquals(AppSettings(UnitSystem.IMPERIAL, Sport.RUNNING), settings.settings.first())
     }
 
     @Test

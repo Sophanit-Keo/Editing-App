@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -24,8 +25,42 @@ data class PreviewState(
     val playWhenReady: Boolean = false,
     val isReady: Boolean = false,
     val hasEnded: Boolean = false,
-    val error: PlaybackException? = null,
+    /** Why playback stopped, if it stopped on an error. */
+    val problem: PreviewProblem? = null,
 )
+
+/** Why the preview stopped on an error, in terms people can act on. */
+enum class PreviewProblem {
+    /** A file couldn't be read: moved or deleted, or access to it was lost. */
+    FILE,
+
+    /** One of the clips is in a format, or at a size or frame rate, this phone can't play; or its file is damaged. */
+    FORMAT,
+
+    /** Anything else, such as another app taking the video decoder: trying again may help. */
+    OTHER,
+    ;
+
+    companion object {
+        /** The problem behind a [PlaybackException] with [errorCode]. */
+        fun of(errorCode: Int): PreviewProblem = when (errorCode) {
+            PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+            PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+            PlaybackException.ERROR_CODE_IO_NO_PERMISSION,
+            PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+            -> FILE
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+            PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+            -> FORMAT
+            else -> OTHER
+        }
+    }
+}
 
 /**
  * The editor's live preview: Media3's [CompositionPlayer] playing the project. Each change to the project gives it
@@ -59,8 +94,12 @@ class PreviewController(context: Context) {
                 playWhenReady = player.playWhenReady,
                 isReady = player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_ENDED,
                 hasEnded = player.playbackState == Player.STATE_ENDED,
-                error = player.playerError,
+                problem = player.playerError?.let { PreviewProblem.of(it.errorCode) },
             )
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            Log.w(TAG, "The preview stopped: ${error.errorCodeName}", error)
         }
     }
 
@@ -118,6 +157,8 @@ class PreviewController(context: Context) {
     }
 
     private companion object {
+        const val TAG = "PreviewController"
+
         /** A decode for each redraw: often enough to follow a finger, rarely enough to keep up. */
         const val REDRAW_INTERVAL_MS = 100L
     }

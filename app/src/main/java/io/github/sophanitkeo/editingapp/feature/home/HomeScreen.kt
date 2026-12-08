@@ -127,6 +127,9 @@ fun HomeScreen(
                 HomeEvent.OpenFailed -> launch {
                     snackbarHostState.showSnackbar(resources.getString(R.string.home_open_failed))
                 }
+                HomeEvent.SaveFailed -> launch {
+                    snackbarHostState.showSnackbar(resources.getString(R.string.home_save_failed))
+                }
             }
         }
     }

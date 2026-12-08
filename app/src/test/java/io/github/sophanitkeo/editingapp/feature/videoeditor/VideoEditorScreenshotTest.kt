@@ -6,6 +6,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -58,6 +61,7 @@ import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayPanel
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.StickerSheetContent
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.MusicPanelActions
 import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.MusicLaneActions
+import io.github.sophanitkeo.editingapp.media.PreviewProblem
 import io.github.sophanitkeo.editingapp.media.PreviewState
 import io.github.sophanitkeo.editingapp.render.OverlayFonts
 import io.github.sophanitkeo.editingapp.render.OverlayRenderer
@@ -139,12 +143,13 @@ class VideoEditorScreenshotTest {
         actions: VideoEditorActions = VideoEditorActions(),
         overlayRenderer: OverlayRenderer? = null,
         playheadUs: Long = 7_500_000L,
+        previewState: PreviewState = PreviewState(isReady = true),
     ) {
         compose.setContent {
             EditingAppTheme {
                 VideoEditorContent(
                     state = state,
-                    previewState = PreviewState(isReady = true),
+                    previewState = previewState,
                     playheadUs = { playheadUs },
                     snackbarHostState = SnackbarHostState(),
                     actions = actions,
@@ -327,6 +332,35 @@ class VideoEditorScreenshotTest {
         )
         compose.onNodeWithText("This clip's video is missing", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Relink").assertDoesNotExist()
+    }
+
+    @Test
+    fun previewProblems() {
+        var retried = 0
+        var problem by mutableStateOf(PreviewProblem.FORMAT)
+        compose.setContent {
+            EditingAppTheme {
+                VideoEditorContent(
+                    state = VideoEditorUiState(loading = false, project = project),
+                    previewState = PreviewState(problem = problem),
+                    playheadUs = { 7_500_000L },
+                    snackbarHostState = SnackbarHostState(),
+                    actions = VideoEditorActions(onRetryPreview = { retried++ }),
+                    preview = { modifier -> Box(modifier.background(Color.Black)) },
+                )
+            }
+        }
+        compose.onNodeWithText("This phone can't play one of these clips", substring = true).assertExists()
+        compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_preview_format.png")
+        compose.onNodeWithText("Try again").performClick()
+        assertEquals(1, retried)
+
+        problem = PreviewProblem.FILE
+        compose.onNodeWithText("A file this video uses can't be read", substring = true).assertExists()
+        problem = PreviewProblem.OTHER
+        compose.onNodeWithText("The preview stopped unexpectedly.").assertExists()
+        compose.onNodeWithText("Try again").performClick()
+        assertEquals(2, retried)
     }
 
     @Test

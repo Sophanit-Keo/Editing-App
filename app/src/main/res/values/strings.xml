@@ -33,6 +33,7 @@
         <item quantity="other">%d files couldn\'t be read and were skipped.</item>
     </plurals>
     <string name="home_open_failed">Couldn\'t open this project.</string>
+    <string name="home_save_failed">Couldn\'t save the project. Check that your phone has free space.</string>
     <string name="project_kind_photo">Photo</string>
     <plurals name="project_clip_count">
         <item quantity="one">%d clip</item>
@@ -67,7 +68,9 @@
     <string name="tool_close">Close</string>
     <string name="timeline_description">Timeline. Drag to move through the video, pinch to zoom, tap a clip to select it.</string>
     <string name="editor_time">%1$s / %2$s</string>
-    <string name="editor_preview_error">This part can\'t be played. The file may have been moved or deleted.</string>
+    <string name="editor_preview_error">A file this video uses can\'t be read right now. It may have been moved or deleted.</string>
+    <string name="editor_preview_format">This phone can\'t play one of these clips: its format, size or frame rate may be more than this phone handles, or its file may be damaged.</string>
+    <string name="editor_preview_other">The preview stopped unexpectedly.</string>
     <string name="editor_adding">Adding clips…</string>
     <string name="editor_freezing">Grabbing the frame…</string>
     <string name="editor_adding_music">Adding the song…</string>
