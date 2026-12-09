@@ -15,13 +15,16 @@ import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
 import io.github.sophanitkeo.editingapp.core.model.PhotoExportSettings
 import io.github.sophanitkeo.editingapp.core.model.PhotoFormat
 import io.github.sophanitkeo.editingapp.core.model.PhotoProject
+import io.github.sophanitkeo.editingapp.core.photo.ImageLayers
 import io.github.sophanitkeo.editingapp.core.photo.PhotoEdits
+import io.github.sophanitkeo.editingapp.core.photo.PhotoLayers
 import io.github.sophanitkeo.editingapp.export.SavedPhoto
 import io.github.sophanitkeo.editingapp.render.LayerImages
 import io.github.sophanitkeo.editingapp.render.OverlayFonts
 import io.github.sophanitkeo.editingapp.render.OverlayRenderer
 import io.github.sophanitkeo.editingapp.render.OverlayStrings
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -63,6 +66,14 @@ class PhotoExporterTest {
         file.toUri().toString()
     }
 
+    /** A [width]×[height] JPEG all of [color]. */
+    private fun jpegOf(color: Int, width: Int, height: Int): String {
+        val bitmap = createBitmap(width, height).apply { eraseColor(color) }
+        val file = File.createTempFile("layer", ".jpg", context.cacheDir)
+        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 100, it) }
+        return file.toUri().toString()
+    }
+
     private val project = PhotoProject(
         id = "p1",
         name = "Finish line",
@@ -85,6 +96,7 @@ class PhotoExporterTest {
             write(saved)
             SavedPhoto("content://media/external/images/media/7", name, mimeType)
         },
+        prepareLayers: suspend (PhotoProject, Int, Int) -> PreparedLayers = { _, _, _ -> PreparedLayers.NONE },
     ) = PhotoExporter(
         decode = { uri, maxLongEdge, region ->
             decoded += maxLongEdge to region
@@ -92,6 +104,7 @@ class PhotoExporterTest {
         },
         render = render,
         save = save,
+        prepareLayers = prepareLayers,
         now = { 0L },
     )
 
@@ -144,6 +157,44 @@ class PhotoExporterTest {
         // A quarter turn clockwise brings the photo's left side to the top.
         assertColor(Color.RED, image.getPixel(25, 10))
         assertColor(Color.BLUE, image.getPixel(25, 90))
+    }
+
+    @Test
+    fun `photos added as layers are drawn in it, as large as it's saved`() = runTest {
+        val green = ImageLayers.create("green", jpegOf(Color.GREEN, 300, 300), 300, 300)
+        val hidden = ImageLayers.create("hidden", jpegOf(Color.YELLOW, 300, 300), 300, 300)
+            .let { it.copy(transform = it.transform.copy(centerX = 0.8f)) }
+        val layered = PhotoLayers.setHidden(ImageLayers.add(project, listOf(green, hidden)), "hidden", hidden = true)
+        val maker = LayerPictureMaker(
+            decode = { uri, maxLongEdge, region -> decoder.decode(uri.toUri(), maxLongEdge, region) },
+            masks = LayerMasks(masker = { SubjectMask.NoSubject }, decode = { _, _ -> null }, io = Dispatchers.Unconfined),
+            work = Dispatchers.Unconfined,
+        )
+        val sizes = mutableListOf<Pair<Int, Int>>()
+        val exporter = exporter(
+            render = { project, photo, width, height, mask, layers ->
+                PhotoRenderer(OverlayRenderer(OverlayFonts(context), OverlayStrings.from(context.resources), Locale.US, layers))
+                    .render(project, photo, width, height, mask)
+            },
+            prepareLayers = { project, width, height ->
+                sizes += width to height
+                maker.prepare(project, width, height)
+            },
+        )
+
+        exporter.export(layered, mask = null)
+
+        // The layers are made for the photo as it's saved: 400×200.
+        assertEquals(listOf(400 to 200), sizes)
+        val image = savedImage()
+        // In the middle, half the photo's short edge across: 100×100 pixels around (200, 100).
+        assertColor(Color.GREEN, image.getPixel(200, 100))
+        assertColor(Color.GREEN, image.getPixel(160, 60))
+        assertColor(Color.GREEN, image.getPixel(240, 140))
+        assertColor(Color.RED, image.getPixel(140, 100))
+        assertColor(Color.BLUE, image.getPixel(260, 100))
+        // The hidden one isn't drawn.
+        assertColor(Color.BLUE, image.getPixel(320, 100))
     }
 
     @Test

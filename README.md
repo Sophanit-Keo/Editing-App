@@ -20,10 +20,11 @@ personal API key, the app fetches your watch activities from Garmin to show thei
 | Looks, canvas and music | **Done.** Ten sports filters with a strength slider and six adjustments, shown live in the preview; 9:16, 4:5, 1:1 or 16:9 with fit or fill and a background color; a built-in song or one from the phone, with volume, start, repeat and fades, on its own timeline lane, and a separate level for the clips' own sound. |
 | Video templates and built-in music | **Done.** Year in review, Race day and Personal best, on Home: pick up to 50 photos and videos, and the app puts them in order and cuts them on the beat of a built-in song, with titles, month names, a race clock and a finish card. Four built-in songs, two made for this app and two CC0 ones, which you can play before choosing; the video editor offers them too. |
 | Transitions | **Done.** Fade, flash, zoom, whip, spin and blur, 0.2 to 2 s long. Tap the button on a cut in the timeline, or Transition on a selected clip: the preview plays a transition as soon as you pick it, and Apply to all puts it on every cut. Preview and export draw them on the GPU, in the same pass as the bars and vignettes. The templates use them for their big moments. |
-| Photo editor | **Done.** Crop to a fixed shape or freely, turn and flip; the same filters and adjustments as video, plus vignette; Focus, which blurs the background or spotlights the athlete (found on the phone by ML Kit); four templates (race result, activity stats, match result, athlete spotlight); text, scores, stats and stickers; a Layers list to reorder, hide and lock them; hold to compare; undo, redo and autosave. Exports a JPEG or PNG of up to 4096 px to the gallery (`Pictures/Editing App`), then share or open. |
-| When things go wrong | **Done.** Clips, songs and photos whose files were moved or deleted are marked, the rest still plays, and Relink picks the file again. The preview tells a missing file from a clip this phone can't decode, with Try again. A full phone gets a message instead of a crash, and export checks for room first. Without Google Play services, Focus says why it's off. |
+| Photo editor | **Done.** Crop to a fixed shape or freely, turn and flip; the same filters and adjustments as video, plus vignette; Focus, which blurs the background or spotlights the athlete (found on the phone by ML Kit); four templates (race result, activity stats, match result, athlete spotlight); text, scores, stats, stickers and other photos; a Layers list to reorder, hide and lock them; hold to compare; undo, redo and autosave. Exports a JPEG or PNG of up to 4096 px to the gallery (`Pictures/Editing App`), then share or open. |
+| When things go wrong | **Done.** Clips, songs and photos whose files were moved or deleted are marked, the rest still plays, and Relink picks the file again; a photo added on a photo that's gone says so, and Replace picks another. The preview tells a missing file from a clip this phone can't decode, with Try again. A full phone gets a message instead of a crash, and export checks for room first. Without Google Play services, Focus says why it's off. |
 | Watch data (Garmin) | **Built and unit-tested.** Link a watch activity to a video or a photo: from Garmin Connect with your own personal API key (kept encrypted on the phone), or from a FIT file. Videos get live stats that follow the footage (distance, pace, speed, heart rate, power, cadence), a route map with a moving marker, and an elevation profile; photos get the activity's totals, the stats when the photo was taken, and the route. Footage lines up by its recording time, with a one-tap fix for a camera on another time zone, the watch timer typed in on one frame, or nudges of a second. Not yet tried against Garmin Connect itself, nor on a phone. |
 | Route sticker and route GIF | **Built and unit-tested.** On a photo with a watch activity: a route sticker, the route in a thin line with distance, pace and time under it and no background, in white, black or an accent color; and an animated GIF of the route drawing itself with a dot where you were, the distance and time counting up, over the photo or as the sticker alone on a see-through background for stories. Not yet tried on a phone. |
+| Photos as layers | **Built and unit-tested.** Add other photos from the gallery on a photo, several at once, and move, size, turn, reorder, hide and lock them like the rest. Cut the person out of one (found on the phone by ML Kit, as Focus finds the athlete), with an outline that follows their shape; frame one with square, rounded or round corners, a border and a soft shadow; make one see-through; and crop it with the same shapes as the photo. Not yet tried on a phone. |
 | Open-source licenses | **Done.** Settings lists every font, song, library and service the app ships, with its license. |
 | Trying it on a phone | **Next.** The app hasn't run on a real phone yet: [docs/PHONE_TEST.md](docs/PHONE_TEST.md) is the checklist. |
 
@@ -57,6 +58,12 @@ which the tests can't play.
 | Photo layers | Route sticker | Route GIF |
 |---|---|---|
 | <img src="app/src/test/screenshots/photo_editor_layers.png" width="240" alt="The Layers panel: the route sticker locked on top, a stats card hidden, and the photo at the bottom"> | <img src="app/src/test/screenshots/photo_editor_route_sticker.png" width="240" alt="A route sticker over the sky of a race photo, with its stats panel"> | <img src="app/src/test/screenshots/photo_export_gif.png" width="240" alt="Exporting a GIF of the route sticker alone, picking its color"> |
+
+| Photos on a photo | A cut-out's outline | Cropping an added photo |
+|---|---|---|
+| <img src="app/src/test/screenshots/photo_editor_photo_layers.png" width="240" alt="A photo of a medal framed with rounded corners and a white border over the sky of a race photo, and a runner cut out of another photo in front, with the added photo's panel"> | <img src="app/src/test/screenshots/photo_editor_photo_layer_outline.png" width="240" alt="The cut-out runner selected, with its outline's width and color"> | <img src="app/src/test/screenshots/photo_editor_photo_layer_crop.png" width="240" alt="The medal photo's whole picture with a square crop box on it, and the crop shapes"> |
+
+The frames a photo layer can have, on a checkerboard that shows where they're see-through: <img src="app/src/test/screenshots/photo_layer_frames.png" width="720" alt="The same photo plain with a shadow, with a white border, with rounded corners and a green border, in a circle, and with the runner cut out and outlined">
 
 Three frames of a route GIF, read back from the saved file: <img src="app/src/test/screenshots/route_gif_over_photo.png" width="720" alt="The route sticker drawing itself over a photo: the start, halfway, and the finish, the distance counting up to 2.05 km">
 
@@ -102,7 +109,9 @@ Every reference screenshot is in [app/src/test/screenshots](app/src/test/screens
   - A route sticker shows the route with up to four totals under it. Replays run through the activity in a few
     seconds, skipping pauses: the route draws itself and its distance, time and climb count up.
 - **Photo layers:** a photo's overlays in drawing order, each of which can move to another place, be hidden or be
-  locked in place, in one undo step.
+  locked in place, in one undo step. Other photos added as layers are placed a little apart when several come at once,
+  cropped with the photo's own crop shapes (a circle crops square), framed or cut out to the person in them, and keep
+  their frame when another photo takes their place.
 - **Animated GIFs:** an encoder of its own: a palette by median cut, ordered dithering, LZW, loops, and frames that
   store only what changed, or clear themselves on a see-through background.
 - **Looks:** ten sports filter presets and adjustment sliders, each built as one color matrix. Photos (Android color
@@ -150,7 +159,8 @@ app/                        The Android app (Jetpack Compose)
     export/                 Background exports: the worker, the gallery, notifications, encoder choices
     garmin/                 Garmin Connect: the Personal API client, and the user's key, encrypted on the phone
     render/                 Drawing shared by preview, export and photos: overlays, fonts, icons
-    photo/                  Photos: decoding, drawing, focus on the athlete (ML Kit), export and route GIFs
+    photo/                  Photos: decoding, drawing, focus on the athlete (ML Kit), photo layers and their
+                            cut-outs, export and route GIFs
     feature/                Screens: home, video templates, video editor, song chooser, photo editor, watch activities,
                             settings, licenses
     navigation/             Routes between screens

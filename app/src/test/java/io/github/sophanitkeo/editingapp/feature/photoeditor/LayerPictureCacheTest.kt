@@ -130,6 +130,33 @@ class LayerPictureCacheTest {
     }
 
     @Test
+    fun `a photo found gone loses its picture until it's back`() = runTest {
+        var readable = true
+        val cache = LayerPictureCache(this) { _, _ -> if (readable) picture() else null }
+        cache.update(listOf(a, b))
+        advanceUntilIdle()
+        val version = cache.version.value
+
+        // Deleted while the app was away.
+        readable = false
+        cache.markUnreadable(listOf("b", "gone"))
+        assertEquals(setOf("b"), cache.unreadable.value)
+        assertNull(cache.picture(b))
+        assertNotNull(cache.picture(a))
+        assertTrue(cache.version.value > version)
+        // It isn't tried again on every change.
+        cache.update(listOf(a, b))
+        advanceUntilIdle()
+        assertNull(cache.picture(b))
+
+        readable = true
+        cache.retryUnreadable()
+        advanceUntilIdle()
+        assertNotNull(cache.picture(b))
+        assertEquals(emptySet<String>(), cache.unreadable.value)
+    }
+
+    @Test
     fun `layers taken away are forgotten, even while their pictures are made`() = runTest {
         val gate = CompletableDeferred<Unit>()
         val cache = LayerPictureCache(this) { layer, longEdge ->

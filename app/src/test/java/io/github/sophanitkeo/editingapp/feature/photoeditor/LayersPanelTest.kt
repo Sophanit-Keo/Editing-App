@@ -17,6 +17,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.PhotoProject
 import io.github.sophanitkeo.editingapp.core.model.SportIcon
+import io.github.sophanitkeo.editingapp.core.photo.ImageLayers
 import io.github.sophanitkeo.editingapp.core.photo.PhotoLayers
 import io.github.sophanitkeo.editingapp.core.photo.PhotoOverlays
 import io.github.sophanitkeo.editingapp.ui.theme.EditingAppTheme
@@ -54,6 +55,7 @@ class LayersPanelTest {
     private val reordered = mutableListOf<Pair<String, Int>>()
     private val hidden = mutableListOf<Pair<String, Boolean>>()
     private val locked = mutableListOf<Pair<String, Boolean>>()
+    private var addingPhotos = 0
 
     private fun show(project: PhotoProject = this.project) {
         compose.setContent {
@@ -65,6 +67,7 @@ class LayersPanelTest {
                         onReorder = { id, toIndex -> reordered += id to toIndex },
                         onHidden = { id, hide -> hidden += id to hide },
                         onLocked = { id, lock -> locked += id to lock },
+                        onAddPhotos = { addingPhotos++ },
                     ),
                 )
             }
@@ -144,6 +147,20 @@ class LayersPanelTest {
 
         assertEquals(listOf("t" to 2), reordered)
         assertTrue(selected.isEmpty())
+    }
+
+    @Test
+    fun `photos are added from the list, and listed like the rest`() {
+        val medal = ImageLayers.create("m", "content://media/medal", 3000, 2000)
+        val cutOut = ImageLayers.create("c", "content://media/me", 3000, 2000).copy(cutOut = true)
+        show(project.copy(overlays = project.overlays + medal + cutOut))
+
+        compose.onNodeWithText("Add photos").performClick()
+        assertEquals(1, addingPhotos)
+        val tops = listOf("Cut-out photo", "Added photo", "Run").map(::top)
+        assertEquals(tops.sorted(), tops)
+        compose.onNodeWithText("Added photo").performClick()
+        assertEquals(listOf("m"), selected)
     }
 
     @Test

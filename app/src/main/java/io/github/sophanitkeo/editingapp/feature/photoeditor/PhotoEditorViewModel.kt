@@ -67,6 +67,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -338,6 +339,9 @@ class PhotoEditorViewModel(
     /** Looking for the person in a photo layer, to cut them out. */
     private var cutOutJob: Job? = null
 
+    /** Checking that photo layers' photos can still be read, as the app comes back to the front. */
+    private var layerCheckJob: Job? = null
+
     private val _layerCropPhoto = MutableStateFlow<PhotoPreviewState>(PhotoPreviewState.Loading)
 
     /** The whole photo of the photo layer being cropped, to crop it on. */
@@ -354,7 +358,13 @@ class PhotoEditorViewModel(
     init {
         viewModelScope.launch { load() }
         viewModelScope.launch { focusInputs.collect(::showFocus) }
-        viewModelScope.launch { layerPictures.unreadable.collect(::reportUnreadable) }
+        viewModelScope.launch {
+            // Photos found unreadable one after another, as a project opens, are told of together.
+            layerPictures.unreadable.collectLatest { ids ->
+                delay(UNREADABLE_SETTLE_MS)
+                reportUnreadable(ids)
+            }
+        }
     }
 
     private suspend fun load() {
@@ -439,12 +449,12 @@ class PhotoEditorViewModel(
     }
 
     /**
-     * Checks again that the photo can be read, as when the app comes back to the front: meanwhile, it may have been
-     * deleted, or come back.
+     * Checks again that the photo, and the photos added on it, can be read, as when the app comes back to the front:
+     * meanwhile, they may have been deleted, or come back.
      */
     fun checkPhoto() {
         val project = present ?: return
-        layerPictures.retryUnreadable()
+        checkLayers(project)
         if (checkJob?.isActive == true || _uiState.value.relinking) return
         checkJob = viewModelScope.launch {
             when (_preview.value) {
@@ -452,6 +462,19 @@ class PhotoEditorViewModel(
                 is PhotoPreviewState.Failed -> showPhoto(project.sourceUri)
                 PhotoPreviewState.Loading -> Unit
             }
+        }
+    }
+
+    /** The photos of [project]'s photo layers may have gone while the app was away, or come back. */
+    private fun checkLayers(project: PhotoProject) {
+        if (makeLayerPicture == null) return
+        layerPictures.retryUnreadable()
+        val known = layerPictures.unreadable.value
+        val layers = project.overlays.filterIsInstance<ImageOverlay>().filter { it.id !in known }
+        if (layers.isEmpty()) return
+        layerCheckJob?.cancel()
+        layerCheckJob = viewModelScope.launch {
+            layerPictures.markUnreadable(layers.filterNot { canRead(it.sourceUri) }.map { it.id })
         }
     }
 
@@ -466,13 +489,14 @@ class PhotoEditorViewModel(
     fun openPanel(panel: PhotoPanel) {
         finishContinuousEdit()
         _uiState.update { it.copy(panel = panel, selectedOverlayId = null) }
+        syncLayerCropPhoto()
         if (panel == PhotoPanel.FOCUS) findSubject()
     }
 
     fun closePanel() {
         finishContinuousEdit()
-        if (_uiState.value.panel == PhotoPanel.LAYER_CROP) forgetLayerCropPhoto()
         _uiState.update { it.copy(panel = null) }
+        syncLayerCropPhoto()
     }
 
     /**
@@ -491,6 +515,7 @@ class PhotoEditorViewModel(
                 else -> state.copy(selectedOverlayId = overlay.id, panel = null)
             }
         }
+        syncLayerCropPhoto()
     }
 
     // ---- Turning, mirroring and cropping --------------------------------------------------------
@@ -786,10 +811,10 @@ class PhotoEditorViewModel(
 
     /** Crops the selected photo layer, on its whole photo. */
     fun openLayerCrop() {
-        val layer = selectedLayer() ?: return
+        if (selectedLayer() == null) return
         finishContinuousEdit()
         _uiState.update { it.copy(panel = PhotoPanel.LAYER_CROP) }
-        showLayerCropPhoto(layer.sourceUri)
+        syncLayerCropPhoto()
     }
 
     /** Switches the selected photo layer's crop ratio, starting again from the largest centered area. One undo step. */
@@ -845,8 +870,21 @@ class PhotoEditorViewModel(
 
     private fun selectedLayer(): ImageOverlay? = _uiState.value.selectedOverlayId?.let { imageLayer(it) }
 
+    /**
+     * Reads the whole photo of the layer being cropped, once: it follows the layer's photo, as after an undo, and is
+     * let go as the crop closes.
+     */
+    private fun syncLayerCropPhoto() {
+        val state = _uiState.value
+        val layer = state.selectedOverlayId?.takeIf { state.panel == PhotoPanel.LAYER_CROP }?.let { imageLayer(it) }
+        when {
+            layer != null -> showLayerCropPhoto(layer.sourceUri)
+            layerCropUri != null -> forgetLayerCropPhoto()
+        }
+    }
+
     private fun showLayerCropPhoto(uri: String) {
-        if (uri == layerCropUri && _layerCropPhoto.value is PhotoPreviewState.Ready) return
+        if (uri == layerCropUri) return
         layerCropJob?.cancel()
         layerCropUri = uri
         _layerCropPhoto.value = PhotoPreviewState.Loading
@@ -1251,6 +1289,7 @@ class PhotoEditorViewModel(
             )
         }
         refreshTrack()
+        syncLayerCropPhoto()
         if (makeLayerPicture != null) layerPictures.update(current.present.overlays.filterIsInstance<ImageOverlay>())
     }
 
@@ -1301,5 +1340,8 @@ class PhotoEditorViewModel(
 
         /** The long edge of a photo layer's whole photo, read to crop it on. */
         const val LAYER_CROP_LONG_EDGE: Int = 1600
+
+        /** How long to wait for other photo layers being read before saying which can't be. */
+        const val UNREADABLE_SETTLE_MS: Long = 500L
     }
 }

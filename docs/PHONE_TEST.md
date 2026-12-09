@@ -128,6 +128,27 @@ deletes its projects.
 - [ ] With TalkBack on, the rows read their name and whether they're hidden or locked, and Move up and Move down
       move them.
 
+### Photos as layers
+- [ ] On a photo, Photos (in the tools, after Stickers): pick three photos at once, one with a person in it. They're
+      added a little apart from each other, and the top one is selected. One Undo takes all three away; Redo brings
+      them back.
+- [ ] Drag, pinch and turn one. In Layers, each photo has its picture in its row; Add photos there picks more.
+- [ ] **(device only)** Select the photo with a person: Cut out person. The panel says it's finding the person (the
+      first time, Google Play services may need a minute to get the tool ready). Then only the person shows, with a
+      white outline around their shape. In Border, make the outline wider and pick another color. Whole photo brings
+      the background back, and Cut out person again is instant.
+- [ ] Another photo: Shape, Circle, then Shadow; Border, pick white and widen it. Opacity: slide it down, and the
+      photo under shows through.
+- [ ] Crop: the layer's whole photo shows with a crop box. Try 1:1 and 4:5 and drag the box; ✓ goes back to the
+      photo, with the layer showing only that part. Reset brings the whole photo back.
+- [ ] Replace picks another photo for the layer: it keeps its place, size, shape and border.
+- [ ] **(device only)** Export a JPEG: the added photos, the cut-out and its outline, the borders, shadows and
+      opacity look as in the editor, and sharp.
+- [ ] Delete one of the added photos from the gallery, then come back to the app: a message says an added photo
+      can't be read, the layer shows only where it goes, and its panel offers Replace. Replace it.
+- [ ] Close the project and open it again, in airplane mode: the cut-out is still there, without finding the person
+      again.
+
 ### Watch data (Garmin)
 Your Garmin key works like a password: keep it out of screenshots, screen recordings and problem reports.
 

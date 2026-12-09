@@ -243,7 +243,7 @@ data class ImageOverlay(
     override fun withTransform(transform: Transform) = copy(transform = transform)
 
     companion object {
-        /** The widest border: a twelfth of the photo's short edge, like a print's white margin. */
+        /** The widest border: about a twelfth of the photo's short edge, like a print's white margin. */
         const val MAX_BORDER: Float = 0.08f
     }
 }

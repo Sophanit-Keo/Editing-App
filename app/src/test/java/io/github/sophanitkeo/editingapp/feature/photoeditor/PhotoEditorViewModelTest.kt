@@ -1,7 +1,9 @@
 package io.github.sophanitkeo.editingapp.feature.photoeditor
 
 import android.graphics.Bitmap
+import android.graphics.RectF
 import android.net.Uri
+import androidx.core.graphics.createBitmap
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
@@ -17,6 +19,8 @@ import io.github.sophanitkeo.editingapp.core.model.FocusEffect
 import io.github.sophanitkeo.editingapp.core.model.FocusMode
 import io.github.sophanitkeo.editingapp.core.model.GifSettings
 import io.github.sophanitkeo.editingapp.core.model.GifStyle
+import io.github.sophanitkeo.editingapp.core.model.ImageOverlay
+import io.github.sophanitkeo.editingapp.core.model.ImageShape
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
 import io.github.sophanitkeo.editingapp.core.model.MediaKind
@@ -37,6 +41,7 @@ import io.github.sophanitkeo.editingapp.core.model.StatsOverlay
 import io.github.sophanitkeo.editingapp.core.model.TextOverlay
 import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
+import io.github.sophanitkeo.editingapp.core.photo.ImageLayers
 import io.github.sophanitkeo.editingapp.core.photo.PhotoGeometry
 import io.github.sophanitkeo.editingapp.core.photo.PhotoGif
 import io.github.sophanitkeo.editingapp.core.photo.PhotoTemplate
@@ -55,10 +60,13 @@ import io.github.sophanitkeo.editingapp.garmin.GarminException
 import io.github.sophanitkeo.editingapp.garmin.GarminProblem
 import io.github.sophanitkeo.editingapp.garmin.GarminSource
 import io.github.sophanitkeo.editingapp.photo.DecodedPhoto
+import io.github.sophanitkeo.editingapp.photo.LayerMasks
+import io.github.sophanitkeo.editingapp.photo.LayerPictures
 import io.github.sophanitkeo.editingapp.photo.PhotoExportException
 import io.github.sophanitkeo.editingapp.photo.PhotoExportFailure
 import io.github.sophanitkeo.editingapp.photo.SubjectMask
 import io.github.sophanitkeo.editingapp.photo.SubjectMasker
+import io.github.sophanitkeo.editingapp.render.LayerPicture
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -170,6 +178,8 @@ class PhotoEditorViewModelTest {
             gifs += Triple(project, mask, gifUnits)
             savedGif
         },
+        layerMasker: SubjectMasker = SubjectMasker { SubjectMask.Unsupported },
+        makeLayerPicture: (suspend (ImageOverlay, Int) -> LayerPicture?)? = null,
     ): PhotoEditorViewModel {
         if (saved != null) projects.save(saved)
         val factory = viewModelFactory {
@@ -194,6 +204,13 @@ class PhotoEditorViewModelTest {
                     templateWords = { words },
                     masker = masker,
                     workDispatcher = dispatcher,
+                    // Each look at a layer's photo reads it afresh, as the decoder does: it's let go after.
+                    layerMasks = LayerMasks(
+                        layerMasker,
+                        decode = { uri, _ -> if (uri in gone) null else DecodedPhoto(createBitmap(40, 30), NormalizedRect.FULL) },
+                        io = dispatcher,
+                    ),
+                    makeLayerPicture = makeLayerPicture,
                     exportPhoto = exportPhoto,
                     exportGif = exportGif,
                     now = { 5_000L },
@@ -656,6 +673,223 @@ class PhotoEditorViewModelTest {
         vm.transformOverlay(top, Transform(centerX = 0.1f, centerY = 0.1f))
         assertEquals(0.1f, vm.overlays.first { it.id == top }.transform.centerX)
     }
+
+    // ---- Photo layers ---------------------------------------------------------------------------
+
+    /** Adds the photo at [uri], [width]×[height], as a layer, which is selected. */
+    private fun TestScope.addLayer(vm: PhotoEditorViewModel, uri: String, width: Int = 3000, height: Int = 2000): ImageOverlay {
+        probed[uri] = image(uri, width, height)
+        vm.addPhotos(listOf(Uri.parse(uri)))
+        advanceUntilIdle()
+        return vm.overlays.last() as ImageOverlay
+    }
+
+    private val PhotoEditorViewModel.topLayer: ImageOverlay get() = overlays.last() as ImageOverlay
+
+    @Test
+    fun `photos picked are added on top as layers, in one undo step, the top one selected`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.addText("Under")
+        val wide = "content://media/wide"
+        val tall = "content://media/tall"
+        val clip = "content://media/clip"
+        probed[wide] = image(wide, 3000, 2000)
+        probed[tall] = image(tall, 1000, 1500)
+        probed[clip] = ProbedMedia(clip, MediaKind.VIDEO, 5_000_000, MediaInfo(width = 1920, height = 1080), null)
+
+        vm.addPhotos(listOf(wide, clip, tall, "content://media/unknown").map(Uri::parse))
+        assertTrue(vm.uiState.value.addingPhotos)
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.addingPhotos)
+        // Two of the four aren't photos this phone can read: a message says so.
+        assertEquals(PhotoMessage.PhotosSkipped(2), vm.messageFlow.first())
+        val layers = vm.overlays.drop(1).map { it as ImageOverlay }
+        assertEquals(listOf(wide, tall), layers.map { it.sourceUri })
+        assertEquals(listOf(3000 to 2000, 1000 to 1500), layers.map { it.sourceWidth to it.sourceHeight })
+        assertEquals(listOf(wide, tall), kept)
+        // Each is placed on the photo, and the top one is selected, to edit.
+        assertTrue(placed.containsAll(layers.map { it.id }))
+        assertEquals(layers.last().id, vm.uiState.value.selectedOverlayId)
+        // All in one step.
+        vm.undo()
+        assertEquals(listOf("Under"), vm.overlays.map { (it as TextOverlay).text })
+        vm.redo()
+        assertEquals(layers, vm.overlays.drop(1))
+
+        // Nothing readable: nothing added.
+        vm.addPhotos(listOf(Uri.parse(clip)))
+        advanceUntilIdle()
+        assertEquals(PhotoMessage.PhotosSkipped(1), vm.messageFlow.first())
+        assertEquals(3, vm.overlays.size)
+    }
+
+    @Test
+    fun `the person is cut out of a photo layer once found, in one undo step, and it can be whole again`() = runTest(dispatcher) {
+        val runner = SamplePhoto.runnerMask(40, 30)
+        val vm = editor(layerMasker = segmenter(SubjectMask.NotReady, SubjectMask.Found(runner)))
+        val layer = addLayer(vm, "content://media/runner")
+        assertTrue(looked.isEmpty())
+
+        vm.setLayerCutOut(true)
+        runCurrent()
+        // Google Play services is getting ready: the editor looks again in a moment.
+        assertEquals(LayerCutOut(layer.id, SubjectStatus.PREPARING), vm.uiState.value.cutOut)
+        assertEquals(layer, vm.topLayer)
+        advanceUntilIdle()
+
+        assertEquals(LayerCutOut(layer.id, SubjectStatus.FOUND), vm.uiState.value.cutOut)
+        assertEquals(2, looked.size)
+        val bounds = checkNotNull(LayerPictures.personBounds(runner))
+        assertEquals(ImageLayers.setCutOut(layer, bounds), vm.topLayer)
+        vm.undo()
+        assertEquals(layer, vm.topLayer)
+        vm.redo()
+        assertTrue(vm.topLayer.cutOut)
+
+        // The whole photo again, another step; cutting it out again needs no new look: the person is kept.
+        vm.setLayerCutOut(false)
+        assertEquals(layer, vm.topLayer)
+        assertNull(vm.uiState.value.cutOut)
+        vm.setLayerCutOut(true)
+        advanceUntilIdle()
+        assertTrue(vm.topLayer.cutOut)
+        assertEquals(2, looked.size)
+    }
+
+    @Test
+    fun `a photo layer without a person, or that can't be looked at, keeps the whole photo`() = runTest(dispatcher) {
+        val vm = editor(layerMasker = segmenter(SubjectMask.NoSubject, SubjectMask.Failed))
+        val layer = addLayer(vm, "content://media/sunset")
+
+        vm.setLayerCutOut(true)
+        advanceUntilIdle()
+
+        assertEquals(LayerCutOut(layer.id, SubjectStatus.NO_SUBJECT), vm.uiState.value.cutOut)
+        assertEquals(layer, vm.topLayer)
+        // Trying again looks again.
+        vm.setLayerCutOut(true)
+        advanceUntilIdle()
+        assertEquals(LayerCutOut(layer.id, SubjectStatus.FAILED), vm.uiState.value.cutOut)
+        assertEquals(2, looked.size)
+        assertEquals(layer, vm.topLayer)
+        // Adding the photo was the only step.
+        vm.undo()
+        assertTrue(vm.overlays.isEmpty())
+        assertFalse(vm.uiState.value.canUndo)
+    }
+
+    @Test
+    fun `a photo layer is cropped on its whole photo, each change an undo step`() = runTest(dispatcher) {
+        val vm = editor()
+        val uri = "content://media/wide"
+        bitmaps[uri] = copyBitmap
+        val layer = addLayer(vm, uri, 3000, 2000)
+
+        vm.openLayerCrop()
+        assertEquals(PhotoPanel.LAYER_CROP, vm.uiState.value.panel)
+        assertEquals(layer.id, vm.uiState.value.selectedOverlayId)
+        advanceUntilIdle()
+        assertSame(copyBitmap, (vm.layerCropPhoto.value as PhotoPreviewState.Ready).photo.bitmap)
+        assertEquals(uri to PhotoEditorViewModel.LAYER_CROP_LONG_EDGE, decoded.last())
+
+        vm.setLayerCropAspect(CropAspect.RATIO_1_1)
+        val square = ImageLayers.setCropAspect(layer, CropAspect.RATIO_1_1)
+        assertEquals(square, vm.topLayer)
+
+        // Dragging the box is one step.
+        vm.changeLayerCrop(NormalizedRect(0f, 0f, 0.5f, 0.75f))
+        vm.changeLayerCrop(NormalizedRect(0.1f, 0f, 0.6f, 0.75f))
+        vm.finishContinuousEdit()
+        assertEquals(NormalizedRect(0.1f, 0f, 0.6f, 0.75f), vm.topLayer.crop.rect)
+        vm.undo()
+        assertEquals(square, vm.topLayer)
+
+        vm.resetLayerCrop()
+        assertEquals(ImageLayers.resetCrop(square), vm.topLayer)
+
+        // Picking nothing closes the crop, and lets its photo go.
+        vm.selectOverlay(null)
+        assertNull(vm.uiState.value.panel)
+        assertEquals(PhotoPreviewState.Loading, vm.layerCropPhoto.value)
+        // Undoing the layer away closes it too.
+        vm.selectOverlay(layer.id)
+        vm.openLayerCrop()
+        advanceUntilIdle()
+        repeat(3) { vm.undo() }
+        assertTrue(vm.overlays.isEmpty())
+        assertNull(vm.uiState.value.panel)
+        assertEquals(PhotoPreviewState.Loading, vm.layerCropPhoto.value)
+    }
+
+    @Test
+    fun `a layer's photo can be replaced, keeping its place and frame`() = runTest(dispatcher) {
+        val vm = editor()
+        val layer = addLayer(vm, "content://media/first", 3000, 2000)
+        vm.updateOverlay(ImageLayers.setShape(layer.copy(border = 0.05f), ImageShape.ROUNDED))
+        val framed = vm.topLayer
+        val second = "content://media/second"
+        probed[second] = image(second, 2000, 3000)
+
+        vm.replaceLayerPhoto(Uri.parse(second))
+        advanceUntilIdle()
+
+        assertEquals(ImageLayers.replace(framed, second, 2000, 3000), vm.topLayer)
+        assertEquals(framed.transform, vm.topLayer.transform)
+        assertEquals(ImageShape.ROUNDED, vm.topLayer.shape)
+        assertEquals(listOf("content://media/first", second), kept)
+        vm.undo()
+        assertEquals(framed, vm.topLayer)
+
+        // A file that isn't a photo can't take its place.
+        vm.replaceLayerPhoto(Uri.parse("content://media/unknown"))
+        advanceUntilIdle()
+        assertEquals(PhotoMessage.RelinkFailed, vm.messageFlow.first())
+        assertEquals(framed, vm.topLayer)
+    }
+
+    @Test
+    fun `photo layers whose photos can't be read are told of together, once, and tried again as the app comes back`() =
+        runTest(dispatcher) {
+            val uris = listOf("content://media/a", "content://media/b", "content://media/c")
+            val layers = uris.mapIndexed { i, uri -> ImageLayers.create("layer$i", uri, 3000, 2000, i, uris.size) }
+            // Two of the photos were deleted since the project was last open.
+            gone += uris.take(2)
+            val made = mutableListOf<String>()
+            val vm = editor(
+                saved = photo.copy(overlays = layers),
+                makeLayerPicture = { layer, _ ->
+                    made += layer.sourceUri
+                    if (layer.sourceUri in gone) null else LayerPicture(createBitmap(20, 10), RectF(0f, 0f, 20f, 10f))
+                },
+            )
+
+            assertEquals(setOf("layer0", "layer1"), vm.layerPictures.unreadable.value)
+            assertNotNull(vm.layerPictures.picture(vm.topLayer))
+            assertEquals(PhotoMessage.LayersUnreadable(2), vm.messageFlow.first())
+            // Edits don't say it again, nor try the photos again.
+            vm.transformOverlay("layer0", Transform(centerX = 0.3f, centerY = 0.3f))
+            vm.finishContinuousEdit()
+            advanceUntilIdle()
+            assertEquals(3, made.size)
+
+            // Back from the gallery, one of them is there again.
+            gone.remove(uris[0])
+            vm.checkPhoto()
+            advanceUntilIdle()
+            assertEquals(setOf("layer1"), vm.layerPictures.unreadable.value)
+            assertNotNull(vm.layerPictures.picture(vm.overlays[0] as ImageOverlay))
+            assertEquals(5, made.size)
+
+            // Another one was deleted while the app was away: it's told of, and shows only where it goes, as it would
+            // in the saved photo.
+            gone += uris[2]
+            vm.checkPhoto()
+            advanceUntilIdle()
+            assertEquals(setOf("layer1", "layer2"), vm.layerPictures.unreadable.value)
+            assertNull(vm.layerPictures.picture(vm.topLayer))
+            assertEquals(PhotoMessage.LayersUnreadable(1), vm.messageFlow.first())
+        }
 
     @Test
     fun `changes are saved after a pause and when the editor closes`() = runTest(dispatcher) {

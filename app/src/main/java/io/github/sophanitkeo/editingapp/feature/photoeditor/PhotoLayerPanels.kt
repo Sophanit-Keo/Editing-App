@@ -102,10 +102,15 @@ fun ImageLayerPanel(
     }
 }
 
-/** The layer's photo: crop it, pick another, and cut the person out of it or show it whole. */
+/** The layer's photo: cut the person out of it or show it whole, crop it, or pick another. */
 @Composable
 private fun PhotoTab(layer: ImageOverlay, cutOut: SubjectStatus?, unreadable: Boolean, actions: ImageLayerPanelActions) {
     Column {
+        // Each row fits a phone's width: nothing to scroll to find.
+        ToolRow {
+            ChoiceChip(!layer.cutOut, stringResource(R.string.image_whole), { actions.onCutOut(false) }, enabled = !unreadable)
+            ChoiceChip(layer.cutOut, stringResource(R.string.image_cut_out), { actions.onCutOut(true) }, enabled = !unreadable)
+        }
         ToolRow {
             AssistChip(
                 onClick = actions.onCrop,
@@ -118,9 +123,6 @@ private fun PhotoTab(layer: ImageOverlay, cutOut: SubjectStatus?, unreadable: Bo
                 label = { Text(stringResource(R.string.action_replace)) },
                 leadingIcon = { Icon(Icons.Filled.SwapHoriz, contentDescription = null) },
             )
-            ToolDivider()
-            ChoiceChip(!layer.cutOut, stringResource(R.string.image_whole), { actions.onCutOut(false) }, enabled = !unreadable)
-            ChoiceChip(layer.cutOut, stringResource(R.string.image_cut_out), { actions.onCutOut(true) }, enabled = !unreadable)
         }
         when {
             unreadable -> Note(R.string.image_unreadable)

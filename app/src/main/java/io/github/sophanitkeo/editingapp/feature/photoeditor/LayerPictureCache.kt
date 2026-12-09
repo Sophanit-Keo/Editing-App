@@ -76,6 +76,22 @@ class LayerPictureCache(
         layers.forEach { next(it.id) }
     }
 
+    /**
+     * The photos of layers [ids] were found gone, as the app came back: their pictures go too, so the editor shows what
+     * a saved photo would, until [retryUnreadable] finds them back.
+     */
+    fun markUnreadable(ids: Collection<String>) {
+        val gone = ids.filter { it in wanted }
+        if (gone.isEmpty()) return
+        for (id in gone) {
+            making.remove(id)?.cancel()
+            made.remove(id)
+            failed[id] = lookOf(wanted.getValue(id))
+        }
+        _unreadable.update { it + gone }
+        _version.update { it + 1 }
+    }
+
     /** Tries again the layers whose photos couldn't be read: they may be back. */
     fun retryUnreadable() {
         val ids = _unreadable.value

@@ -29,6 +29,7 @@ An Android app for editing videos and photos, built for sports.
 | M11 Smooth preview and transitions | **Done; unit- and screenshot-tested.** The preview no longer stalls where photos and videos meet, and clips can hand over with six transitions. Needs a try on a phone: how smooth the preview is can only be judged there, and the transitions' shader has only run in a browser's WebGL so far. |
 | M12 Watch data from Garmin | **Built; unit- and screenshot-tested.** A Garmin activity, from Garmin Connect or a FIT file, linked to a video or a photo: live stats that follow the footage, a route map with a moving marker, an elevation profile, and the activity's numbers on photos. Needs a try with a real key and on a phone: the client follows what Garmin publishes about its Personal API, but hasn't talked to Garmin yet. |
 | M13 Photo layers, route sticker and route GIF | **Built; unit- and screenshot-tested.** A Layers list in the photo editor to reorder, hide and lock what's on the photo; a route sticker, the activity's route with its stats under it and nothing behind them, as running apps share an activity; and an animated GIF of the route drawing itself, over the photo or as the sticker alone on a see-through background. Needs a try on a phone: how long a GIF takes to make, and how it looks once shared. |
+| M14 Photos as layers | **Built; unit- and screenshot-tested.** Other photos from the gallery, several at once, added on a photo as layers: moved, sized, turned, reordered, hidden and locked like the rest; the person cut out of one, found on the phone; a frame with square, rounded or round corners, a border or an outline, and a soft shadow; see-through; and cropped like the photo itself. Needs a try on a phone: the cut-out depends on Google Play services, as Focus does, and how fast pictures follow a slider can only be judged there. |
 
 ### What exists
 The plain-Kotlin core is its own Gradle module, `:core`, not packages inside `:app` as first sketched below. The
@@ -226,6 +227,16 @@ Photo layers, the route sticker and route GIFs, built in M13:
 | `core.gif` | GIF89a written in plain Kotlin, with no library: a palette by median cut, Bayer dithering where the photo shows, LZW compression, a loop forever, and frames that store only what changed since the one before, or that clear themselves on a see-through background. Tests read every GIF back with Java's own decoder. |
 | `core.photo.PhotoGif`, `photo.RouteGifExporter` | The GIF: 61 frames, half a second at the start, the route drawing itself in three seconds, three more on the finish, then again. Over the photo it's the photo as exported, at most 1080 px on its long edge: the photo is drawn once and its layers over it in each frame, routes marking the athlete and route stickers moving. The sticker alone is the photo's top route sticker (or one made for the GIF) on a see-through background just big enough for it, in a color picked for the GIF. The export sheet offers GIF only when the linked activity has a route, says what to add when nothing would move, and counts the frames as they're drawn. |
 
+Photos added as layers, built in M14:
+
+| Part | What it does |
+|---|---|
+| `core.model.ImageOverlay`, `core.photo.ImageLayers` | A photo added on the photo: the photo picked (its address and upright size, never copied), the part of it shown, whether the person is cut out of it (and where they are, so the frame fits them), its frame's shape, a border or an outline in any overlay color, a soft shadow, and its opacity. Pure edits: photos added together are placed a little apart so each can be seen; crops take the same shapes as the photo's own, and a circle crops square; another photo in its place keeps the frame, and the crop's shape where it can. |
+| `photo.LayerMasks` | The person in a layer's photo, found with ML Kit's subject segmentation, as Focus finds the athlete, then kept with the project as a PNG: found once, and read back when the project opens again or is saved, without Google Play services. |
+| `photo.LayerPictures`, `photo.LayerPictureMaker` | A layer's picture: the part of its photo shown, read with just enough pixels, cut out around the person or clipped to its frame, with its border or outline (traced around the person's shape) and its shadow. |
+| `feature.photoeditor.LayerPictureCache`, `render.ImageLayout` | The editor makes pictures in the background as layers are added or change, keeping the last one on screen until the next is ready, so a slider being dragged is followed as fast as pictures can be made; moving or fading a layer needs no new one. Exports and GIFs make each picture at the size it's saved, and let it go after. Until a picture is ready, the editor shows where the layer goes; saved photos leave it out. |
+| `feature.photoeditor` (`ImageLayerPanel`, `LayerCropPanel`, `LayersPanel`) | Photos, in the tool bar and as Add photos in Layers, opens the photo picker for up to 10: they're added in one undo step, and the top one is selected. Its panel: Whole photo or Cut out person, Crop (on its whole photo, in the preview's place) and Replace; Shape and Shadow; Border, or Outline for a cut-out, and its color; Opacity, down to a tenth. Layers shows each photo's picture. Files that aren't photos are left out with a message; photos that went missing are told of together, once, and are read again when the app comes back to the front. |
+
 **Waiting on a device:** the tests in `app/src/androidTest` (`TimestampProbeTest`, `ExportSmokeTest`,
 `FrameGrabberTest`, `MediaProbeDeviceTest`, `GallerySaverTest`, which saves photos as well as videos) need an emulator
 or a phone. The CI job runs them, but GitHub hasn't started any job for this repository yet: it reports that the
@@ -320,6 +331,9 @@ The probe checks exactly that; if it fails, that function is the one place to ch
 - **Layers (M13):** a list of everything on the photo, top first, to reorder, hide or lock; the photo is the bottom row.
 - **Route sticker and GIF (M13):** with a watch activity linked, its route with distance, pace and time under it and
   no background; and an animated GIF of the route drawing itself, over the photo or as the sticker alone.
+- **Photos as layers (M14):** other photos from the gallery on the photo, several at once, each its own layer: the
+  person cut out of it, or framed with square, rounded or round corners; a border or an outline, and a shadow;
+  see-through; and cropped with the same shapes as the photo.
 
 ### Export and share
 - **Video:**
@@ -437,6 +451,11 @@ After each milestone, `assembleDebug`, the unit tests and lint must pass before 
   - The route sticker, its layout and its panel, added from the Watch panel.
   - Replays of the activity, a GIF encoder in the core, and GIFs over the photo or of the sticker alone from the
     export sheet.
+- **M14 Photos as layers:** built (see Status); a try on a phone comes next.
+  - Photo layers in the core: placing, cropping, framing, cutting out and replacing.
+  - People found in layers' photos and kept with the project; layers' pictures drawn in the editor's background, and
+    at full size for exports and GIFs.
+  - Photos and Add photos to pick them, the photo layer's panel and crop, and pictures in the Layers list.
 
 ## Verification
 - **JVM unit tests:** edge cases of timeline edits (split, trim, speed, replay, freeze), tennis scoring (deuce,
@@ -453,6 +472,8 @@ After each milestone, `assembleDebug`, the unit tests and lint must pass before 
   - Photo: crop to 4:5, apply the Race Result template and background blur, then export.
   - Photo with an activity: reorder, hide and lock layers; add a route sticker; save a GIF over the photo and one of
     the sticker alone, and post them to a story.
+  - Photos as layers: add three photos at once, cut the person out of one, frame another in a circle with a border,
+    make one see-through, crop one, then export.
 
 ## Risks and mitigations
 - **No device or emulator in the build container:** video behavior is checked by the CI emulator tests and on a real
@@ -462,10 +483,13 @@ After each milestone, `assembleDebug`, the unit tests and lint must pass before 
   possible behaviors is a one-line change.
 - **`CompositionPlayer` can't preview something in the pinned version** (for example a speed change): preview that
   clip with ExoPlayer's playback speed instead. Export is unaffected.
-- **ML Kit needs Google Play services:** without them, Focus is turned off with an explanation.
+- **ML Kit needs Google Play services:** without them, Focus is turned off with an explanation, and cutting a person
+  out of a photo layer says why it can't.
 - **Memory:**
   - The preview renders at screen size.
   - Photo export is capped at 4096 px.
+  - Photo layers are read with just the pixels they're drawn with: at most 2048 px in the editor, and the size they
+    take in the saved photo when it's exported.
   - 4K export is offered only when the phone's encoder supports it.
 
 ## Roadmap after the MVP
