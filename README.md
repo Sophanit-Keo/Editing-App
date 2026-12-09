@@ -25,6 +25,7 @@ personal API key, the app fetches your watch activities from Garmin to show thei
 | Watch data (Garmin) | **Built and unit-tested.** Link a watch activity to a video or a photo: from Garmin Connect with your own personal API key (kept encrypted on the phone), or from a FIT file. Videos get live stats that follow the footage (distance, pace, speed, heart rate, power, cadence), a route map with a moving marker, and an elevation profile; photos get the activity's totals, the stats when the photo was taken, and the route. Footage lines up by its recording time, with a one-tap fix for a camera on another time zone, the watch timer typed in on one frame, or nudges of a second. Not yet tried against Garmin Connect itself, nor on a phone. |
 | Route sticker and route GIF | **Built and unit-tested.** On a photo with a watch activity: a route sticker, the route in a thin line with distance, pace and time under it and no background, in white, black or an accent color; and an animated GIF of the route drawing itself with a dot where you were, the distance and time counting up, over the photo or as the sticker alone on a see-through background for stories. Not yet tried on a phone. |
 | Photos as layers | **Built and unit-tested.** Add other photos from the gallery on a photo, several at once, and move, size, turn, reorder, hide and lock them like the rest. Cut the person out of one (found on the phone by ML Kit, as Focus finds the athlete), with an outline that follows their shape; frame one with square, rounded or round corners, a border and a soft shadow; make one see-through; and crop it with the same shapes as the photo. Not yet tried on a phone. |
+| Keyframes and animations | **Built and unit-tested.** Every overlay on a video can move: add keyframes at the playhead with the button by the time, move, size, turn or fade the overlay there, and it goes from one to the next linearly, easing in, easing out, smoothly, or holding until the next. Keyframes show as diamonds on the timeline. An Animate tab on each overlay gives it an animation in and out (fade, slides, pop, zoom, spin, and typewriter for text), a movement that repeats (pulse, float, swing, shake) and its opacity; the preview plays them as you pick them. Exports draw them with the same code. Not yet tried on a phone. |
 | Open-source licenses | **Done.** Settings lists every font, song, library and service the app ships, with its license. |
 | Trying it on a phone | **Next.** The app hasn't run on a real phone yet: [docs/PHONE_TEST.md](docs/PHONE_TEST.md) is the checklist. |
 
@@ -67,6 +68,10 @@ The frames a photo layer can have, on a checkerboard that shows where they're se
 
 Three frames of a route GIF, read back from the saved file: <img src="app/src/test/screenshots/route_gif_over_photo.png" width="720" alt="The route sticker drawing itself over a photo: the start, halfway, and the finish, the distance counting up to 2.05 km">
 
+| Keyframes | Animations |
+|---|---|
+| <img src="app/src/test/screenshots/video_editor_keyframes.png" width="240" alt="MATCH POINT selected on its second keyframe, grown and higher than at its first: diamonds on its timeline bar, and the keyframe buttons by the time"> | <img src="app/src/test/screenshots/video_editor_animate.png" width="240" alt="The Animate tab of the text's panel: In set to Pop, with Out, Loop and Opacity, the animations and their length"> |
+
 Every reference screenshot is in [app/src/test/screenshots](app/src/test/screenshots).
 
 ## What the core does
@@ -108,6 +113,11 @@ Every reference screenshot is in [app/src/test/screenshots](app/src/test/screens
     the photo's place.
   - A route sticker shows the route with up to four totals under it. Replays run through the activity in a few
     seconds, skipping pauses: the route draws itself and its distance, time and climb count up.
+- **Motion:** overlays on a video can have keyframes, each holding where the overlay is, its size, its turn and how
+  solid it is, and how it eases on to the next; in between, it moves along, turning the short way round. Animations in
+  and out (fade, slides, pop, zoom, spin, and typewriter for text) and movements that repeat change that as it's
+  drawn, shrinking to fit a short overlay. Keyframes are added, moved and faded at the playhead; moving an overlay on
+  the timeline takes them along, and dragging one of its ends leaves them where they are in the video.
 - **Photo layers:** a photo's overlays in drawing order, each of which can move to another place, be hidden or be
   locked in place, in one undo step. Other photos added as layers are placed a little apart when several come at once,
   cropped with the photo's own crop shapes (a circle crops square), framed or cut out to the person in them, and keep
@@ -144,7 +154,7 @@ core/                       Plain-Kotlin editing logic (JVM library)
     sports/                 Tennis scoring, score timeline, race clock, stat formatting and parsing
     activity/               Watch activities: FIT files, tracks, routes, syncing footage, live stats
     look/                   Color matrices for filters and adjustments
-    render/                 Render plan, canvas sizes, export bitrates, transitions, overlay scenes and placement
+    render/                 Render plan, canvas sizes, bitrates, transitions, overlay scenes, placement and motion
     photo/                  Photo geometry, crop dragging, overlays, layers, templates and route GIFs
     gif/                    Animated GIFs: palettes, dithering, LZW, frames that store only what changed
     music/                  Built-in songs: tempo, beats and drops

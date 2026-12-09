@@ -9,19 +9,26 @@ import androidx.media3.common.Player
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.sophanitkeo.editingapp.core.activity.TestFit
 import io.github.sophanitkeo.editingapp.core.model.Adjustments
+import io.github.sophanitkeo.editingapp.core.model.Animation
+import io.github.sophanitkeo.editingapp.core.model.AnimationKind
 import io.github.sophanitkeo.editingapp.core.model.AspectRatio
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
 import io.github.sophanitkeo.editingapp.core.model.CanvasSpec
 import io.github.sophanitkeo.editingapp.core.model.Clip
 import io.github.sophanitkeo.editingapp.core.model.ClipTime
+import io.github.sophanitkeo.editingapp.core.model.Easing
 import io.github.sophanitkeo.editingapp.core.model.ExportSettings
 import io.github.sophanitkeo.editingapp.core.model.FilterId
 import io.github.sophanitkeo.editingapp.core.model.FitMode
 import io.github.sophanitkeo.editingapp.core.model.FrameRateCap
+import io.github.sophanitkeo.editingapp.core.model.Keyframe
 import io.github.sophanitkeo.editingapp.core.model.Look
+import io.github.sophanitkeo.editingapp.core.model.LoopAnimation
+import io.github.sophanitkeo.editingapp.core.model.LoopKind
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
 import io.github.sophanitkeo.editingapp.core.model.MediaKind
+import io.github.sophanitkeo.editingapp.core.model.Motion
 import io.github.sophanitkeo.editingapp.core.model.MusicTrack
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.Player as Side
@@ -1479,6 +1486,248 @@ class VideoEditorViewModelTest {
         assertTrue(kept.isEmpty())
         assertNull(vm.uiState.value.work)
         assertFalse(vm.uiState.value.canUndo)
+    }
+
+    // ---- Keyframes and animations ---------------------------------------------------------------
+
+    @Test
+    fun `keyframes are added, eased and taken away at the playhead, one undo step each`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.moveTo(2_000_000)
+        vm.addText("Go")
+        val id = vm.overlays.single().id
+
+        // The first one holds the text where it stands.
+        vm.addKeyframe()
+        assertEquals(listOf(Keyframe(0, Transform())), vm.overlays.single().motion.keyframes)
+        // There's one there already.
+        vm.addKeyframe()
+        assertEquals(1, vm.overlays.single().motion.keyframes.size)
+
+        // With keyframes, a finger moves the text at the playhead: at a new keyframe there, in one step.
+        vm.moveTo(4_000_000)
+        vm.transformOverlay(id, Transform(centerX = 0.8f))
+        vm.transformOverlay(id, Transform(centerX = 0.9f))
+        vm.finishContinuousEdit()
+        val text = vm.overlays.single()
+        assertEquals(Transform(), text.transform)
+        assertEquals(listOf(Transform(), Transform(centerX = 0.9f)), text.motion.keyframes.map { it.transform })
+        assertEquals(listOf(0L, 2_000_000L), text.motion.keyframes.map { it.atUs })
+
+        vm.moveTo(2_000_000)
+        vm.setKeyframeEasing(Easing.EASE_OUT)
+        assertEquals(Easing.EASE_OUT, vm.overlays.single().motion.keyframes[0].easing)
+
+        vm.removeKeyframe()
+        assertEquals(listOf(2_000_000L), vm.overlays.single().motion.keyframes.map { it.atUs })
+        // Without its last keyframe, the text stays where that one held it.
+        vm.moveTo(4_000_000)
+        vm.removeKeyframe()
+        assertEquals(Motion.NONE, vm.overlays.single().motion)
+        assertEquals(Transform(centerX = 0.9f), vm.overlays.single().transform)
+
+        repeat(2) { vm.undo() }
+        assertEquals(Easing.EASE_OUT, vm.overlays.single().motion.keyframes[0].easing)
+        repeat(2) { vm.undo() }
+        assertEquals(listOf(Keyframe(0, Transform())), vm.overlays.single().motion.keyframes)
+        vm.undo()
+        assertEquals(Motion.NONE, vm.overlays.single().motion)
+    }
+
+    @Test
+    fun `the playhead steps from keyframe to keyframe, and clearing them leaves the overlay where it is`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.moveTo(2_000_000)
+        vm.addText("Go")
+        val id = vm.overlays.single().id
+        vm.addKeyframe()
+        vm.moveTo(4_000_000)
+        vm.transformOverlay(id, Transform(centerX = 0.9f))
+        vm.finishContinuousEdit()
+
+        vm.previousKeyframe()
+        assertEquals(2_000_000L, vm.playheadUs.value)
+        assertEquals(2_000_000L, preview.positionUs)
+        // There's none before the first, or after the last.
+        vm.previousKeyframe()
+        assertEquals(2_000_000L, vm.playheadUs.value)
+        vm.nextKeyframe()
+        assertEquals(4_000_000L, vm.playheadUs.value)
+        assertEquals(4_000_000L, preview.positionUs)
+        vm.nextKeyframe()
+        assertEquals(4_000_000L, vm.playheadUs.value)
+
+        // Halfway between them, the text is halfway across.
+        vm.moveTo(3_000_000)
+        vm.clearKeyframes()
+        val text = vm.overlays.single()
+        assertTrue(text.motion.keyframes.isEmpty())
+        assertEquals(0.7f, text.transform.centerX, 0.0001f)
+        vm.undo()
+        assertEquals(2, vm.overlays.single().motion.keyframes.size)
+
+        // Keyframes belong to the selected overlay: with none, there's nothing to change.
+        vm.selectOverlay(null)
+        vm.moveTo(2_500_000)
+        vm.addKeyframe()
+        vm.clearKeyframes()
+        assertEquals(2, vm.overlays.single().motion.keyframes.size)
+    }
+
+    @Test
+    fun `the opacity slider is one undo step, setting it throughout or, with keyframes, at the playhead`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.moveTo(2_000_000)
+        vm.addText("Go")
+
+        vm.setOverlayOpacity(0.8f)
+        vm.setOverlayOpacity(0.4f)
+        vm.finishContinuousEdit()
+        assertEquals(0.4f, vm.overlays.single().motion.opacity)
+
+        // The first keyframe holds it as solid as it is.
+        vm.addKeyframe()
+        vm.moveTo(4_000_000)
+        vm.setOverlayOpacity(-1f)
+        vm.finishContinuousEdit()
+        assertEquals(listOf(0.4f, 0f), vm.overlays.single().motion.keyframes.map { it.opacity })
+
+        vm.undo()
+        assertEquals(listOf(0.4f), vm.overlays.single().motion.keyframes.map { it.opacity })
+        repeat(2) { vm.undo() }
+        assertEquals(Motion.NONE, vm.overlays.single().motion)
+    }
+
+    @Test
+    fun `an animation in plays as it's picked, and the playhead stays where the overlay has come in`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.moveTo(2_000_000)
+        vm.addText("Go")
+        vm.moveTo(4_000_000)
+
+        vm.pickAnimation(entering = true, AnimationKind.FADE)
+        advanceUntilIdle()
+
+        assertEquals(Animation(AnimationKind.FADE), vm.overlays.single().motion.enter)
+        assertEquals(2_000_000L, preview.seeks.last())
+        assertTrue(preview.state.value.isPlaying)
+        preview.positionUs = 2_300_000
+        vm.onPlaybackFrame()
+        assertTrue(preview.state.value.isPlaying)
+        // A frame late, it pauses, back where the fade has ended.
+        preview.positionUs = 2_633_333
+        vm.onPlaybackFrame()
+        advanceUntilIdle()
+        assertFalse(preview.state.value.isPlaying)
+        assertEquals(2_600_000L, vm.playheadUs.value)
+        assertEquals(2_600_000L, preview.positionUs)
+
+        // An animation out plays from a little before it, then the playhead goes back to where it starts.
+        vm.pickAnimation(entering = false, AnimationKind.SLIDE_DOWN)
+        advanceUntilIdle()
+        assertEquals(Animation(AnimationKind.SLIDE_DOWN), vm.overlays.single().motion.exit)
+        assertEquals(4_400_000 - VideoEditorViewModel.ANIMATION_LEAD_US, preview.seeks.last())
+        assertTrue(preview.state.value.isPlaying)
+        preview.positionUs = 5_000_000
+        vm.onPlaybackFrame()
+        advanceUntilIdle()
+        assertFalse(preview.state.value.isPlaying)
+        assertEquals(4_400_000L, vm.playheadUs.value)
+
+        // No animation has nothing to play.
+        val seeks = preview.seeks.size
+        vm.pickAnimation(entering = true, null)
+        assertNull(vm.overlays.single().motion.enter)
+        assertEquals(seeks, preview.seeks.size)
+        assertFalse(preview.state.value.isPlaying)
+    }
+
+    @Test
+    fun `an animation's length changes in one step, plays when let go, and stays with a new kind`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.moveTo(2_000_000)
+        vm.addText("Go")
+        vm.pickAnimation(entering = true, AnimationKind.FADE)
+        vm.pause()
+
+        vm.changeAnimationLength(entering = true, 1_000_000)
+        vm.changeAnimationLength(entering = true, 1_500_000)
+        vm.finishAnimationLength(entering = true)
+        advanceUntilIdle()
+
+        assertEquals(Animation(AnimationKind.FADE, 1_500_000), vm.overlays.single().motion.enter)
+        assertEquals(2_000_000L, preview.seeks.last())
+        assertTrue(preview.state.value.isPlaying)
+        preview.positionUs = 3_500_000
+        vm.onPlaybackFrame()
+        assertFalse(preview.state.value.isPlaying)
+        assertEquals(3_500_000L, vm.playheadUs.value)
+
+        vm.pickAnimation(entering = true, AnimationKind.POP)
+        assertEquals(Animation(AnimationKind.POP, 1_500_000), vm.overlays.single().motion.enter)
+
+        vm.undo()
+        assertEquals(Animation(AnimationKind.FADE, 1_500_000), vm.overlays.single().motion.enter)
+        vm.undo()
+        assertEquals(Animation(AnimationKind.FADE), vm.overlays.single().motion.enter)
+    }
+
+    @Test
+    fun `a movement to repeat plays two rounds from the playhead, then goes back`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.moveTo(2_000_000)
+        vm.addText("Go")
+        vm.moveTo(3_000_000)
+
+        vm.pickLoop(LoopKind.SHAKE)
+        advanceUntilIdle()
+
+        assertEquals(LoopAnimation(LoopKind.SHAKE), vm.overlays.single().motion.loop)
+        assertEquals(3_000_000L, preview.seeks.last())
+        assertTrue(preview.state.value.isPlaying)
+        // A shake takes 0.3 s.
+        preview.positionUs = 3_600_000
+        vm.onPlaybackFrame()
+        advanceUntilIdle()
+        assertFalse(preview.state.value.isPlaying)
+        assertEquals(3_000_000L, vm.playheadUs.value)
+
+        // Twice as fast, two rounds take half as long.
+        vm.changeLoopSpeed(1.5f)
+        vm.changeLoopSpeed(2f)
+        vm.finishLoopSpeed()
+        assertEquals(LoopAnimation(LoopKind.SHAKE, 2f), vm.overlays.single().motion.loop)
+        assertTrue(preview.state.value.isPlaying)
+        preview.positionUs = 3_300_000
+        vm.onPlaybackFrame()
+        assertFalse(preview.state.value.isPlaying)
+
+        // Another kind keeps the speed.
+        vm.pickLoop(LoopKind.PULSE)
+        assertEquals(LoopAnimation(LoopKind.PULSE, 2f), vm.overlays.single().motion.loop)
+        vm.pause()
+        vm.pickLoop(null)
+        assertNull(vm.overlays.single().motion.loop)
+        assertFalse(preview.state.value.isPlaying)
+        repeat(3) { vm.undo() }
+        assertEquals(LoopAnimation(LoopKind.SHAKE), vm.overlays.single().motion.loop)
+    }
+
+    @Test
+    fun `selecting an overlay that comes in with an animation shows it once it's in`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.moveTo(2_000_000)
+        vm.addText("Go")
+        val id = vm.overlays.single().id
+        vm.pickAnimation(entering = true, AnimationKind.ZOOM)
+        vm.pause()
+        vm.selectOverlay(null)
+        vm.moveTo(12_000_000)
+
+        vm.selectOverlay(id)
+
+        assertEquals(2_600_000L, vm.playheadUs.value)
+        assertEquals(2_600_000L, preview.positionUs)
     }
 
     // ---- Watch activity -------------------------------------------------------------------------

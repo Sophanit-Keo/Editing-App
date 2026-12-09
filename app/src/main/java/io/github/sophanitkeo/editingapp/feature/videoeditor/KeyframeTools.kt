@@ -17,6 +17,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +63,8 @@ fun KeyframeTools(overlay: OverlayItem, playheadUs: () -> Long, actions: Keyfram
     val hasNext by remember(overlay) { derivedStateOf { MotionEdits.nextKeyframeUs(overlay, playheadUs()) != null } }
     var menuOpen by remember { mutableStateOf(false) }
     val current = keyframe
+    // The menu is about the keyframe at the playhead: once the playhead leaves it, the menu is done.
+    LaunchedEffect(current == null) { if (current == null) menuOpen = false }
 
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = actions.onPrevious, enabled = hasPrevious) {

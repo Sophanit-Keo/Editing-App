@@ -22,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -30,6 +31,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.sophanitkeo.editingapp.core.model.Adjustments
+import io.github.sophanitkeo.editingapp.core.model.Animation
+import io.github.sophanitkeo.editingapp.core.model.AnimationKind
 import io.github.sophanitkeo.editingapp.core.model.AspectRatio
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
@@ -40,8 +43,10 @@ import io.github.sophanitkeo.editingapp.core.model.Competitor
 import io.github.sophanitkeo.editingapp.core.model.FilterId
 import io.github.sophanitkeo.editingapp.core.model.FitMode
 import io.github.sophanitkeo.editingapp.core.model.FontId
+import io.github.sophanitkeo.editingapp.core.model.Keyframe
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
+import io.github.sophanitkeo.editingapp.core.model.Motion
 import io.github.sophanitkeo.editingapp.core.model.MusicTrack
 import io.github.sophanitkeo.editingapp.core.model.Player
 import io.github.sophanitkeo.editingapp.core.model.Rgba
@@ -224,6 +229,39 @@ class VideoEditorScreenshotTest {
         show(VideoEditorUiState(loading = false, project = withOverlays, selectedOverlayId = "text"), overlayRenderer = renderer)
         compose.onNodeWithText("Font").performClick()
         compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_text_font.png")
+    }
+
+    /** MATCH POINT pops in, then rises and grows into place over its first 1.5 s. */
+    private val keyframed = withOverlays.copy(
+        overlays = withOverlays.overlays.map { overlay ->
+            if (overlay.id != "text") return@map overlay
+            overlay.withMotion(
+                Motion(
+                    keyframes = listOf(
+                        Keyframe(0, Transform(centerY = 0.62f)),
+                        Keyframe(1_500_000, Transform(centerY = 0.45f, scale = 1.3f)),
+                    ),
+                    enter = Animation(AnimationKind.POP),
+                ),
+            )
+        },
+    )
+
+    @Test
+    fun keyframes() {
+        show(VideoEditorUiState(loading = false, project = keyframed, selectedOverlayId = "text"), overlayRenderer = renderer)
+        // At 7.5 s, the playhead is on the text's second keyframe.
+        compose.onNodeWithContentDescription("Keyframe options").assertExists()
+        compose.onNodeWithContentDescription("Next keyframe").assertIsNotEnabled()
+        compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_keyframes.png")
+    }
+
+    @Test
+    fun animatePanel() {
+        show(VideoEditorUiState(loading = false, project = keyframed, selectedOverlayId = "text"), overlayRenderer = renderer)
+        compose.onNodeWithText("Animate").performScrollTo().performClick()
+        compose.onNodeWithText("In: Pop").assertExists()
+        compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_animate.png")
     }
 
     @Test

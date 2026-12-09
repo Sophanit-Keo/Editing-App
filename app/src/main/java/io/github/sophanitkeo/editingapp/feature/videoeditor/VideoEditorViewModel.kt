@@ -834,8 +834,9 @@ class VideoEditorViewModel(
 
     /**
      * Selects an overlay to edit, or none. An overlay is edited where it shows, so the playhead moves to its start
-     * when it doesn't show at the playhead, unless [showAtPlayhead] is false: when its bar on the timeline is about to
-     * be dragged, the timeline must stay put under the finger.
+     * when it doesn't show at the playhead, or to where it has come in when it has an animation in. Unless
+     * [showAtPlayhead] is false: when its bar on the timeline is about to be dragged, the timeline must stay put under
+     * the finger.
      */
     fun selectOverlay(overlayId: String?, showAtPlayhead: Boolean = true) {
         finishContinuousEdit()
@@ -848,8 +849,10 @@ class VideoEditorViewModel(
             }
         }
         if (overlay != null && showAtPlayhead && !overlay.isVisibleAt(_playheadUs.value)) {
-            _playheadUs.value = overlay.startUs
-            preview.seekTo(overlay.startUs)
+            val (enterUs, _) = OverlayMotion.fittedLengths(overlay.motion, overlay.endUs - overlay.startUs)
+            val shownUs = (overlay.startUs + enterUs).coerceAtMost(overlay.endUs - 1).coerceAtLeast(overlay.startUs)
+            _playheadUs.value = shownUs
+            preview.seekTo(shownUs)
         }
     }
 

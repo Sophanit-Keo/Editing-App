@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.sophanitkeo.editingapp.R
@@ -98,10 +99,11 @@ private fun AnimationChoice(overlay: OverlayItem, entering: Boolean, current: An
     }
     if (current != null) {
         val seconds = current.durationUs / 1_000_000f
+        val locale = LocalLocale.current.platformLocale
         LabeledSlider(
             label = stringResource(R.string.motion_length),
             value = seconds,
-            valueText = stringResource(R.string.motion_seconds, String.format(Locale.getDefault(), "%.1f", seconds)),
+            valueText = stringResource(R.string.motion_seconds, String.format(locale, "%.1f", seconds)),
             onValueChange = { actions.onAnimationLength(entering, (it * 10).roundToInt() * 100_000L) },
             onValueChangeFinished = { actions.onAnimationLengthFinished(entering) },
             valueRange = Animation.MIN_DURATION_US / 1_000_000f..Animation.MAX_DURATION_US / 1_000_000f,
@@ -118,10 +120,11 @@ private fun LoopChoice(current: LoopAnimation?, actions: MotionActions) {
         }
     }
     if (current != null) {
+        val locale = LocalLocale.current.platformLocale
         LabeledSlider(
             label = stringResource(R.string.motion_speed),
             value = current.speed,
-            valueText = stringResource(R.string.motion_times, speedText(current.speed)),
+            valueText = stringResource(R.string.motion_times, speedText(current.speed, locale)),
             onValueChange = { actions.onLoopSpeed((it * 4).roundToInt() / 4f) },
             onValueChangeFinished = actions.onLoopSpeedFinished,
             valueRange = LoopAnimation.MIN_SPEED..LoopAnimation.MAX_SPEED,
@@ -150,8 +153,8 @@ private fun OpacitySlider(overlay: OverlayItem, playheadUs: () -> Long, actions:
 }
 
 /** A speed with as many decimals as it needs: 1, 1.5, 0.25. */
-private fun speedText(speed: Float): String =
-    String.format(Locale.getDefault(), "%.2f", speed).trimEnd('0').trimEnd('.', ',')
+private fun speedText(speed: Float, locale: Locale): String =
+    String.format(locale, "%.2f", speed).trimEnd('0').trimEnd('.', ',')
 
 @StringRes
 internal fun animationLabel(kind: AnimationKind): Int = when (kind) {

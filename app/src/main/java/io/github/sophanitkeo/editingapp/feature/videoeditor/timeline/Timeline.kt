@@ -589,6 +589,8 @@ private fun OverlayLanes(
             }
         }
         val pad = 4.dp.toPx()
+        // Half a keyframe diamond's height, and width.
+        val half = barHeight * 0.32f
         val shown = bars.filter { bar ->
             bar.lane < lanes.count &&
                 geometry.xOf(bar.endUs, playhead) >= 0 &&
@@ -604,10 +606,14 @@ private fun OverlayLanes(
             drawRoundRect(bar.color, Offset(left, top), Size(width, barHeight), radius, style = Stroke(1.dp.toPx()))
             val label = labels[bar.id]
             if (label != null && label.size.height <= barHeight) {
-                // The label stays in view while the bar's start scrolls off to the left.
+                // The label stays in view while the bar's start scrolls off to the left. A keyframe at the start
+                // comes first.
                 val visibleLeft = maxOf(left, 0f)
+                val key = bar.keyframes.firstOrNull()?.let { geometry.xOf(it, playhead) }
+                val keyAtStart = key != null && key - half <= visibleLeft + pad && key + half > visibleLeft
+                val labelLeft = if (keyAtStart) key + half + pad / 2 else visibleLeft + pad
                 clipRect(visibleLeft, top, minOf(right, size.width), top + barHeight) {
-                    drawText(label, topLeft = Offset(visibleLeft + pad, top + (barHeight - label.size.height) / 2))
+                    drawText(label, topLeft = Offset(labelLeft, top + (barHeight - label.size.height) / 2))
                 }
             }
         }
@@ -626,7 +632,6 @@ private fun OverlayLanes(
             }
         }
         // Keyframes are diamonds across the middle of their bar; the selected overlay's one at the playhead is lit.
-        val half = barHeight * 0.32f
         val outline = 1.dp.toPx()
         shown.forEach { bar ->
             if (bar.keyframes.isEmpty()) return@forEach

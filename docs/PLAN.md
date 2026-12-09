@@ -30,6 +30,7 @@ An Android app for editing videos and photos, built for sports.
 | M12 Watch data from Garmin | **Built; unit- and screenshot-tested.** A Garmin activity, from Garmin Connect or a FIT file, linked to a video or a photo: live stats that follow the footage, a route map with a moving marker, an elevation profile, and the activity's numbers on photos. Needs a try with a real key and on a phone: the client follows what Garmin publishes about its Personal API, but hasn't talked to Garmin yet. |
 | M13 Photo layers, route sticker and route GIF | **Built; unit- and screenshot-tested.** A Layers list in the photo editor to reorder, hide and lock what's on the photo; a route sticker, the activity's route with its stats under it and nothing behind them, as running apps share an activity; and an animated GIF of the route drawing itself, over the photo or as the sticker alone on a see-through background. Needs a try on a phone: how long a GIF takes to make, and how it looks once shared. |
 | M14 Photos as layers | **Built; unit- and screenshot-tested.** Other photos from the gallery, several at once, added on a photo as layers: moved, sized, turned, reordered, hidden and locked like the rest; the person cut out of one, found on the phone; a frame with square, rounded or round corners, a border or an outline, and a soft shadow; see-through; and cropped like the photo itself. Needs a try on a phone: the cut-out depends on Google Play services, as Focus does, and how fast pictures follow a slider can only be judged there. |
+| M15 Keyframes and animations for video overlays | **Built; unit- and screenshot-tested.** Keyframes on any overlay of a video: where it is, its size, its turn and how solid it is, with five ways to ease from one to the next; diamonds on the timeline, and buttons by the time to add one, open it, or go to the one before or after. Animations in and out (fade, four slides, pop, zoom, spin, and typewriter for text), a movement that repeats (pulse, float, swing, shake), and opacity, in an Animate tab on every overlay's panel. Exports draw them as the preview does. Needs a try on a phone: how smooth they look as the preview plays. |
 
 ### What exists
 The plain-Kotlin core is its own Gradle module, `:core`, not packages inside `:app` as first sketched below. The
@@ -237,6 +238,16 @@ Photos added as layers, built in M14:
 | `feature.photoeditor.LayerPictureCache`, `render.ImageLayout` | The editor makes pictures in the background as layers are added or change, keeping the last one on screen until the next is ready, so a slider being dragged is followed as fast as pictures can be made; moving or fading a layer needs no new one. Exports and GIFs make each picture at the size it's saved, and let it go after. Until a picture is ready, the editor shows where the layer goes; saved photos leave it out. |
 | `feature.photoeditor` (`ImageLayerPanel`, `LayerCropPanel`, `LayersPanel`) | Photos, in the tool bar and as Add photos in Layers, opens the photo picker for up to 10: they're added in one undo step, and the top one is selected. Its panel: Whole photo or Cut out person, Crop (on its whole photo, in the preview's place) and Replace; Shape and Shadow; Border, or Outline for a cut-out, and its color; Opacity, down to a tenth. Layers shows each photo's picture. Files that aren't photos are left out with a message; photos that went missing are told of together, once, and are read again when the app comes back to the front. |
 
+Keyframes and animations on video overlays, built in M15:
+
+| Part | What it does |
+|---|---|
+| `core.model.Motion`, `Keyframe`, `Animation`, `LoopAnimation` | How an overlay moves, saved with it: keyframes (a time from the overlay's start, where it is, its size and turn, how solid it is, and how it eases on to the next: linear, ease in, ease out, smooth or hold), an animation in and one out with their lengths, a movement it repeats and how fast, and how solid it is without keyframes. Overlays that don't move write nothing more to the project file, and older files read as overlays that don't move. Moving an overlay on the timeline takes its keyframes with it; dragging one of its ends keeps them where they are in the video. |
+| `core.render.OverlayMotion` | Where an overlay is drawn at any moment: between keyframes as they ease, turning the short way round, holding the first before it and the last after it; then changed by its animations: a fade, a slide from 15% of the frame away, a pop that grows past its size and settles, a zoom, a half-turn spin, or text typing itself in, letter by letter; and a pulse, float, swing or shake that repeats. Animations in and out shrink together to fit a short overlay. |
+| `core.timeline.MotionEdits` | Keyframes added at the playhead, holding the overlay where it is; moved, sized, turned or faded there (a keyframe is added if there's none); eased, removed one by one or all at once, the overlay staying where the last one held it; and animations and movements set. Each is one undo step, or one per gesture. |
+| `render.OverlayRenderer`, `render.TextLayout` | Draws each overlay where its motion has it, as solid as it is then, and text only as far as it has typed, its box already there. Picking an overlay and its frame on the preview follow where it's drawn. A layout serves every frame of a move, and exports draw a frame again only when something on it has moved. |
+| `feature.videoeditor` (`KeyframeTools`, `overlay.MotionTab`, the timeline) | Buttons by the time when an overlay is selected: the keyframe before, add one (or, on one, a menu to remove it, change how it eases on, or remove them all), and the keyframe after. Diamonds on the overlay bars; the selected overlay's light up at the playhead and catch it as the timeline is dragged past them. An Animate tab on every overlay's panel: In, Out, Loop and Opacity, each with its length or speed; the preview plays an animation as it's picked or let go, then shows the overlay where it has come in. |
+
 **Waiting on a device:** the tests in `app/src/androidTest` (`TimestampProbeTest`, `ExportSmokeTest`,
 `FrameGrabberTest`, `MediaProbeDeviceTest`, `GallerySaverTest`, which saves photos as well as videos) need an emulator
 or a phone. The CI job runs them, but GitHub hasn't started any job for this repository yet: it reports that the
@@ -318,6 +329,8 @@ The probe checks exactly that; if it fails, that function is the one place to ch
   minus the race start ("gun") time, or from a time set by hand.
 - **Badges and stickers:** REPLAY, SLOW-MO, PB, FINISH and WIN, plus sport icons: run, bike, tennis, trophy, timer.
 - **Placement:** drag and pinch overlays on the preview. Set when they start and end with handles on the timeline.
+- **Motion (M15, video):** keyframes for where an overlay is, its size, its turn and how solid it is, with easing;
+  animations in and out, typewriter text, and movements that repeat.
 
 ### Photo
 - **Editing:** crop (free, 1:1, 4:5, 9:16, 16:9), rotate in 90° steps and flip. The same filter presets and sliders
@@ -456,6 +469,15 @@ After each milestone, `assembleDebug`, the unit tests and lint must pass before 
   - People found in layers' photos and kept with the project; layers' pictures drawn in the editor's background, and
     at full size for exports and GIFs.
   - Photos and Add photos to pick them, the photo layer's panel and crop, and pictures in the Layers list.
+- **M15 Keyframes and animations for video overlays:** built (see Status); a try on a phone comes next.
+  - Motion in the core: keyframes, easing, animations in and out, repeating movements, and their edits.
+  - Overlays drawn where their motion has them, in the preview and in exports, typewriter text included.
+  - The keyframe buttons, diamonds on the timeline, and the Animate tab.
+- **Next, as planned with the owner, one milestone at a time:**
+  - M16 Keyframes for clips: zoom and pan, the look, and the volume.
+  - M17 Speed ramps: speed that changes within a clip.
+  - M18 Picture-in-picture: a video over the video.
+  - M19 Voice-over: recorded in the editor, over the video.
 
 ## Verification
 - **JVM unit tests:** edge cases of timeline edits (split, trim, speed, replay, freeze), tennis scoring (deuce,
@@ -474,6 +496,8 @@ After each milestone, `assembleDebug`, the unit tests and lint must pass before 
     the sticker alone, and post them to a story.
   - Photos as layers: add three photos at once, cut the person out of one, frame another in a circle with a border,
     make one see-through, crop one, then export.
+  - Keyframes: move a text across the video with three keyframes, fade a sticker out with opacity, give a title a
+    typewriter animation in and a slide out, make a badge pulse, then export and compare with the preview.
 
 ## Risks and mitigations
 - **No device or emulator in the build container:** video behavior is checked by the CI emulator tests and on a real

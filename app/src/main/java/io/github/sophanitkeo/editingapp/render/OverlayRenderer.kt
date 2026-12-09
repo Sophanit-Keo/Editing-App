@@ -9,6 +9,7 @@ import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
 import io.github.sophanitkeo.editingapp.core.model.FontId
 import io.github.sophanitkeo.editingapp.core.model.ImageOverlay
+import io.github.sophanitkeo.editingapp.core.model.Motion
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
 import io.github.sophanitkeo.editingapp.core.model.Rgba
 import io.github.sophanitkeo.editingapp.core.model.RouteOverlay
@@ -169,8 +170,9 @@ class OverlayRenderer(
     }
 
     private fun layout(item: SceneItem, sport: Sport, target: OverlayTarget): ItemLayout? {
-        // Where an overlay is drawn doesn't change its layout: one serves every frame of a move.
-        val key = LayoutKey(item.copy(overlay = item.overlay.withTransform(UNPLACED), pose = UNPLACED_POSE), sport, target)
+        // Where an overlay is drawn, and how it moves, don't change its layout: one serves every frame of a move.
+        val unplaced = item.overlay.withTransform(UNPLACED).withMotion(Motion.NONE)
+        val key = LayoutKey(item.copy(overlay = unplaced, pose = UNPLACED_POSE), sport, target)
         if (layouts.containsKey(key)) return layouts[key]
         val overlay = item.overlay
         val kit = LayoutKit(target, fonts, locale)

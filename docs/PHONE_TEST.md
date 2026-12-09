@@ -72,6 +72,27 @@ deletes its projects.
 - [ ] Clock: Set time here on a clip. Through a slow-motion clip the clock runs slower; on a freeze frame it stops.
 - [ ] Stickers: add a badge (PB, FINISH, WIN) and a sport icon.
 
+### Keyframes and animations
+- [ ] Select a text on the video. By the time under the preview are three buttons: the keyframe before, a diamond
+      with a plus, and the keyframe after. Tap the diamond with a plus at the text's start: a diamond appears on its
+      bar on the timeline, and the button turns into a solid diamond.
+- [ ] Move the playhead a second or two on, and drag the text to the other side of the preview, bigger and turned.
+      A second diamond appears there. Play: the text moves, grows and turns from one to the other, smoothly.
+- [ ] Drag the timeline past a diamond: the playhead catches on it, with a small buzz. The arrows by the time go
+      from one keyframe to the next.
+- [ ] On a keyframe, tap the solid diamond: try Linear, Ease in, Ease out and Hold, playing each time. Hold makes the
+      text jump at the next keyframe. Remove keyframe, then Remove all keyframes: the text stays where it was.
+- [ ] Drag the text's bar along the timeline: its diamonds move with it. Drag one of its ends: the diamonds stay
+      where they were in the video.
+- [ ] Animate tab: In, Typewriter. The preview plays the letters typing in, then stops where the text is in. Try the
+      other animations in and out, and their Length. Out plays from a little before the text goes.
+- [ ] Loop: Pulse on a badge, then Shake, and Speed. Opacity: fade a sticker to half. With keyframes, Opacity sets
+      the keyframe at the playhead: fade a text out between two keyframes.
+- [ ] Undo and redo each change: one step each, and one for each drag.
+- [ ] **(device only)** Play a video with several moving overlays: they move smoothly, without stutter, and a
+      typewriter text types evenly.
+- [ ] **(device only)** Export it: in the video, the overlays move, fade and type exactly as in the preview.
+
 ### Look, canvas and music
 - [ ] **(device only)** Look: tap filters and drag Strength and the adjustments while the video is paused. The
       paused frame changes within a moment. Then try it while it plays.
