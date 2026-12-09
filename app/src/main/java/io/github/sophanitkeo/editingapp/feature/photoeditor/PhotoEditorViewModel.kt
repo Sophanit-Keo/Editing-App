@@ -14,11 +14,13 @@ import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.CropAspect
 import io.github.sophanitkeo.editingapp.core.model.FocusEffect
 import io.github.sophanitkeo.editingapp.core.model.FocusMode
+import io.github.sophanitkeo.editingapp.core.model.GifStyle
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.MediaKind
 import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.PhotoExportSettings
+import io.github.sophanitkeo.editingapp.core.model.PhotoFormat
 import io.github.sophanitkeo.editingapp.core.model.PhotoProject
 import io.github.sophanitkeo.editingapp.core.model.RouteStyle
 import io.github.sophanitkeo.editingapp.core.model.Sport
@@ -28,6 +30,8 @@ import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.photo.PhotoEdits
 import io.github.sophanitkeo.editingapp.core.photo.PhotoGeometry
+import io.github.sophanitkeo.editingapp.core.photo.PhotoGif
+import io.github.sophanitkeo.editingapp.core.photo.PhotoLayers
 import io.github.sophanitkeo.editingapp.core.photo.PhotoOverlays
 import io.github.sophanitkeo.editingapp.core.photo.PhotoTemplate
 import io.github.sophanitkeo.editingapp.core.photo.PhotoTemplates
@@ -69,7 +73,7 @@ import kotlin.math.abs
 import kotlin.math.roundToLong
 
 /** A panel that takes the tool bar's place while it's open. */
-enum class PhotoPanel { CROP, LOOK, FOCUS, TEMPLATES, ACTIVITY }
+enum class PhotoPanel { CROP, LOOK, FOCUS, TEMPLATES, ACTIVITY, LAYERS }
 
 /** How looking for the athlete in the photo went, for the focus tool. */
 enum class SubjectStatus {
@@ -140,6 +144,9 @@ sealed interface PhotoExportStatus {
 
     data object Saving : PhotoExportStatus
 
+    /** A GIF is being drawn: [frame] of its [frames] are. */
+    data class Drawing(val frame: Int, val frames: Int) : PhotoExportStatus
+
     data class Done(val photo: SavedPhoto) : PhotoExportStatus
 
     data class Failed(val failure: PhotoExportFailure) : PhotoExportStatus
@@ -149,6 +156,9 @@ data class PhotoExportUiState(
     val sheetOpen: Boolean = false,
     val status: PhotoExportStatus = PhotoExportStatus.Idle,
 )
+
+/** Whether a photo or GIF is being made and saved. */
+val PhotoExportStatus.isBusy: Boolean get() = this == PhotoExportStatus.Saving || this is PhotoExportStatus.Drawing
 
 /** Short messages for the snackbar. */
 sealed interface PhotoMessage {
@@ -210,6 +220,13 @@ class PhotoEditorViewModel(
      * a [PhotoExportException] when that fails.
      */
     private val exportPhoto: suspend (PhotoProject, Bitmap?) -> SavedPhoto = { _, _ ->
+        throw PhotoExportException(PhotoExportFailure.UNKNOWN)
+    },
+    /**
+     * Saves the project's GIF of its linked activity in the gallery, a sticker made for it in the units given, telling
+     * how many of its frames are drawn. Throws a [PhotoExportException] when that fails.
+     */
+    private val exportGif: suspend (PhotoProject, Bitmap?, UnitSystem, (drawn: Int, frames: Int) -> Unit) -> SavedPhoto = { _, _, _, _ ->
         throw PhotoExportException(PhotoExportFailure.UNKNOWN)
     },
     private val now: () -> Long = System::currentTimeMillis,
@@ -399,10 +416,14 @@ class PhotoEditorViewModel(
         _uiState.update { it.copy(panel = null) }
     }
 
-    /** Selects an overlay to edit, or none. Overlays can't be picked while the photo is being cropped. */
+    /**
+     * Selects an overlay to edit, or none. Overlays can't be picked while the photo is being cropped, nor while they're
+     * hidden.
+     */
     fun selectOverlay(overlayId: String?) {
         finishContinuousEdit()
         val overlay = overlayId?.let { id -> present?.overlays?.firstOrNull { it.id == id } }
+        if (overlay != null && present?.let { PhotoLayers.isHidden(it, overlay.id) } == true) return
         _uiState.update { state ->
             when {
                 overlay == null -> state.copy(selectedOverlayId = null)
@@ -582,8 +603,9 @@ class PhotoEditorViewModel(
         edit { PhotoOverlays.update(it, overlay) }
     }
 
-    /** Moves, scales or turns an overlay as a finger does: continuous, one undo step per gesture. */
+    /** Moves, scales or turns an overlay as a finger does: continuous, one undo step per gesture. Locked ones stay. */
     fun transformOverlay(overlayId: String, transform: Transform) {
+        if (present?.let { PhotoLayers.isLocked(it, overlayId) } != false) return
         editContinuously { PhotoOverlays.move(it, overlayId, transform) }
     }
 
@@ -591,6 +613,27 @@ class PhotoEditorViewModel(
         val overlayId = _uiState.value.selectedOverlayId ?: return
         edit { PhotoOverlays.remove(it, overlayId) }
         selectOverlay(null)
+    }
+
+    // ---- Layers ---------------------------------------------------------------------------------
+
+    /** The Layers list: everything on the photo, to reorder, hide or lock. */
+    fun openLayers() = openPanel(PhotoPanel.LAYERS)
+
+    /** Moves an overlay to [toIndex] in the drawing order, where 0 is the bottom. One undo step. */
+    fun reorderLayer(overlayId: String, toIndex: Int) {
+        edit { PhotoLayers.reorder(it, overlayId, toIndex) }
+    }
+
+    /** Hides an overlay, or shows it again. One undo step. */
+    fun setLayerHidden(overlayId: String, hidden: Boolean) {
+        if (!edit { PhotoLayers.setHidden(it, overlayId, hidden) }) return
+        if (hidden && _uiState.value.selectedOverlayId == overlayId) selectOverlay(null)
+    }
+
+    /** Locks an overlay in place, so fingers on the photo pass through it, or frees it. One undo step. */
+    fun setLayerLocked(overlayId: String, locked: Boolean) {
+        edit { PhotoLayers.setLocked(it, overlayId, locked) }
     }
 
     // ---- Watch activity -------------------------------------------------------------------------
@@ -656,6 +699,21 @@ class PhotoEditorViewModel(
     fun addActivityRoute(style: RouteStyle) {
         if (present?.activity == null) return
         addOverlay(PhotoOverlays.route(factory.id(), style))
+    }
+
+    /** Adds the activity's route with its totals under it, as running apps share them, with no background. */
+    fun addActivityRouteSticker() {
+        val link = present?.activity ?: return
+        if (!link.hasRoute) return
+        addOverlay(PhotoOverlays.routeSticker(factory.id(), ActivityStats.stickerFields(link.sport, link.summary), units))
+    }
+
+    /** Opens the export sheet ready to save the activity's route as an animated GIF. */
+    fun openGifExport() {
+        val project = present ?: return
+        if (!PhotoGif.canMake(project)) return
+        setExportSettings(project.export.copy(format = PhotoFormat.GIF))
+        openExport()
     }
 
     /** Places the photo where the watch's timer read [timerMs]. One undo step. */
@@ -751,7 +809,7 @@ class PhotoEditorViewModel(
     fun openExport() {
         finishContinuousEdit()
         _exportState.update { state ->
-            val status = if (state.status == PhotoExportStatus.Saving) state.status else PhotoExportStatus.Idle
+            val status = if (state.status.isBusy) state.status else PhotoExportStatus.Idle
             state.copy(sheetOpen = true, status = status)
         }
     }
@@ -771,21 +829,33 @@ class PhotoEditorViewModel(
     }
 
     /**
-     * Draws the photo at full quality from the original and saves it in the gallery. A focus effect needs the
-     * athlete: if they're still being looked for, the export waits rather than leave the effect out.
+     * Draws the photo at full quality from the original and saves it in the gallery, or its GIF. A focus effect needs
+     * the athlete: if they're still being looked for, the export waits rather than leave the effect out.
      */
     fun startExport() {
-        if (exportJob?.isActive == true || present == null) return
+        val start = present ?: return
+        if (exportJob?.isActive == true) return
         finishContinuousEdit()
-        _exportState.update { it.copy(status = PhotoExportStatus.Saving) }
+        val gif = PhotoGif.formatOf(start) == PhotoFormat.GIF
+        _exportState.update { it.copy(status = if (gif) PhotoExportStatus.Drawing(0, PhotoGif.FRAMES) else PhotoExportStatus.Saving) }
         exportJob = viewModelScope.launch {
-            if (present?.focus?.mode.let { it != null && it != FocusMode.NONE }) {
+            val photoShown = !gif || start.export.gif.style == GifStyle.OVER_PHOTO
+            if (photoShown && present?.focus?.mode.let { it != null && it != FocusMode.NONE }) {
                 findSubject()
                 subjectJob?.join()
             }
             val project = present ?: return@launch
             val status = try {
-                PhotoExportStatus.Done(exportPhoto(project, subjectMask))
+                val saved = if (gif) {
+                    exportGif(project, subjectMask, units) { drawn, frames ->
+                        _exportState.update { state ->
+                            if (state.status is PhotoExportStatus.Drawing) state.copy(status = PhotoExportStatus.Drawing(drawn, frames)) else state
+                        }
+                    }
+                } else {
+                    exportPhoto(project, subjectMask)
+                }
+                PhotoExportStatus.Done(saved)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: PhotoExportException) {

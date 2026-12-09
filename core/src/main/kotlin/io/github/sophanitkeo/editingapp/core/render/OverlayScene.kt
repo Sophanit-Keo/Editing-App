@@ -10,6 +10,7 @@ import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.Player
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
 import io.github.sophanitkeo.editingapp.core.model.RouteOverlay
+import io.github.sophanitkeo.editingapp.core.model.RouteStickerOverlay
 import io.github.sophanitkeo.editingapp.core.model.RouteStyle
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardKind
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
@@ -48,7 +49,10 @@ data class SceneItem(
     val clockText: String? = null,
     /** For stats from a watch activity: the fields with the activity's values at that moment. */
     val stats: List<StatField>? = null,
-    /** For routes: the line and where the athlete is on it, or null without an activity to draw. */
+    /**
+     * For routes: the line and where the athlete is on it, or null without an activity to draw. For route stickers:
+     * the line as far as it's drawn, whole unless it's drawing itself in a replay.
+     */
     val route: RouteFrame? = null,
 )
 
@@ -61,6 +65,9 @@ data class RouteFrame(
     val reached: Int = 0,
 ) {
     companion object {
+        /** [shape] whole, with no one on it: a route sticker's line. */
+        fun whole(shape: TrackShape): RouteFrame = RouteFrame(shape, reached = shape.pointCount)
+
         /**
          * [track]'s line for [style], with the athlete's place at [epochMs] (held at the start just before it, at the
          * finish just after it); null when the activity has no such line.
@@ -129,6 +136,7 @@ class OverlayTimeline(private val project: VideoProject, private val track: Acti
             SceneItem(overlay)
         }
         is RouteOverlay -> SceneItem(overlay, route = routeAt(overlay, timelineUs))
+        is RouteStickerOverlay -> SceneItem(overlay, route = track?.route?.let(RouteFrame::whole))
         else -> SceneItem(overlay)
     }
 

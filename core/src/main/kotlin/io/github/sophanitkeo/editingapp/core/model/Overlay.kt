@@ -176,6 +176,31 @@ data class RouteOverlay(
     override fun withTransform(transform: Transform) = copy(transform = transform)
 }
 
+/**
+ * A linked watch activity's route with its stats under it, as running apps share them: thin lines and text in one
+ * color, with nothing behind them. The stats hold the activity's totals, filled in when the sticker is added.
+ */
+@Serializable
+@SerialName("route_sticker")
+data class RouteStickerOverlay(
+    override val id: String,
+    override val startUs: Long,
+    override val endUs: Long,
+    override val transform: Transform = Transform(centerX = 0.5f, centerY = 0.62f),
+    /** At most [MAX_FIELDS], side by side under the route. */
+    val fields: List<StatField>,
+    val units: UnitSystem = UnitSystem.METRIC,
+    val color: Rgba = Rgba.WHITE,
+) : OverlayItem {
+    override fun withTiming(startUs: Long, endUs: Long) = copy(startUs = startUs, endUs = endUs)
+    override fun withTransform(transform: Transform) = copy(transform = transform)
+
+    companion object {
+        /** More would make the sticker wider than it's tall: three or four is what fits under a route. */
+        const val MAX_FIELDS: Int = 4
+    }
+}
+
 @Serializable
 enum class RouteStyle {
     /** The route seen from above, north up. */

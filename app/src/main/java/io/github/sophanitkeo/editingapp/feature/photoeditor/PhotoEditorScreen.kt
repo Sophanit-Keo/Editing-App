@@ -132,6 +132,7 @@ fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
             templateWords = { sport -> TemplateText.words(appContext.resources, sport) },
             masker = container.subjectMasker,
             exportPhoto = container.photoExporter::export,
+            exportGif = container.routeGifExporter::export,
             activities = container.activityServices,
         )
     }
@@ -183,7 +184,7 @@ fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
     val exportedProject = state.project
     if (exportState.sheetOpen && exportedProject != null) {
         // While the photo is being saved, the sheet stays open to show how it went.
-        val saving by rememberUpdatedState(exportState.status == PhotoExportStatus.Saving)
+        val saving by rememberUpdatedState(exportState.status.isBusy)
         ModalBottomSheet(
             onDismissRequest = { if (!saving) viewModel.closeExport() },
             sheetState = rememberBottomSheetState(
@@ -274,6 +275,7 @@ fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
                 onStats = viewModel::addStats,
                 onStickers = { pickingSticker = true },
                 onWatch = viewModel::openActivity,
+                onLayers = viewModel::openLayers,
             ),
             onClosePanel = viewModel::closePanel,
             onCrop = viewModel::changeCrop,
@@ -299,6 +301,13 @@ fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
                 onDone = viewModel::closePanel,
             ),
             templatesPanel = TemplatesPanelActions(onTemplate = viewModel::applyTemplate, onDone = viewModel::closePanel),
+            layersPanel = LayersPanelActions(
+                onSelect = viewModel::selectOverlay,
+                onReorder = viewModel::reorderLayer,
+                onHidden = viewModel::setLayerHidden,
+                onLocked = viewModel::setLayerLocked,
+                onDone = viewModel::closePanel,
+            ),
             onSelectOverlay = viewModel::selectOverlay,
             onTransformOverlay = viewModel::transformOverlay,
             onTransformOverlayEnd = viewModel::finishContinuousEdit,
@@ -311,6 +320,8 @@ fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
                 onAddTotals = viewModel::addActivityTotals,
                 onAddMomentStats = viewModel::addActivityMoment,
                 onAddRoute = viewModel::addActivityRoute,
+                onAddRouteSticker = viewModel::addActivityRouteSticker,
+                onSaveGif = viewModel::openGifExport,
                 onSetTimer = {
                     val reading = viewModel.activityTimerAtPhoto()
                     timerKnown = reading != null
@@ -343,6 +354,7 @@ class PhotoEditorActions(
     val lookPanel: LookPanelActions = LookPanelActions(),
     val focusPanel: FocusPanelActions = FocusPanelActions(),
     val templatesPanel: TemplatesPanelActions = TemplatesPanelActions(),
+    val layersPanel: LayersPanelActions = LayersPanelActions(),
     /** A tap on an overlay on the photo, or on nothing (null). */
     val onSelectOverlay: (String?) -> Unit = {},
     /** An overlay dragged, pinched or turned on the photo. Continuous, until [onTransformOverlayEnd]. */
@@ -493,6 +505,7 @@ private fun PhotoArea(
                     onTransform = actions.onTransformOverlay,
                     onTransformEnd = actions.onTransformOverlayEnd,
                     modifier = Modifier.fillMaxSize(),
+                    locked = project.lockedOverlayIds,
                 )
             }
         }
@@ -603,6 +616,7 @@ private fun BottomTools(
                 renderer = overlayRenderer,
                 actions = actions.templatesPanel,
             )
+            state.panel == PhotoPanel.LAYERS -> LayersPanel(project, actions.layersPanel)
             state.panel == PhotoPanel.ACTIVITY && project.activity != null -> PhotoActivityPanel(
                 project = project,
                 track = state.activityTrack,
@@ -610,7 +624,7 @@ private fun BottomTools(
                 units = state.units,
                 actions = actions.activityPanel,
             )
-            overlay != null -> OverlayPanel(overlay, OverlayContext.Photo(project.sport), actions.overlayPanel)
+            overlay != null -> OverlayPanel(overlay, OverlayContext.Photo(project.sport, project.activity), actions.overlayPanel)
             else -> PhotoToolbar(actions.tools)
         }
     }

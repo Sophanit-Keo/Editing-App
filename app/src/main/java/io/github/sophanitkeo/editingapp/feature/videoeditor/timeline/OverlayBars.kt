@@ -12,6 +12,7 @@ import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.Player
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
 import io.github.sophanitkeo.editingapp.core.model.RouteOverlay
+import io.github.sophanitkeo.editingapp.core.model.RouteStickerOverlay
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
 import io.github.sophanitkeo.editingapp.core.model.StatsOverlay
 import io.github.sophanitkeo.editingapp.core.model.StickerOverlay
@@ -76,14 +77,7 @@ fun overlayBars(project: VideoProject, resources: Resources): List<OverlayBar> {
     }
 }
 
-private fun barLabel(overlay: OverlayItem, resources: Resources): String = when (overlay) {
-    // The first line is enough to tell texts apart.
-    is TextOverlay -> overlay.text.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
-    is ScoreboardOverlay -> "${overlay.config.a.name} · ${overlay.config.b.name}"
-    is StatsOverlay -> overlay.title?.takeIf { it.isNotBlank() } ?: resources.getString(R.string.overlay_stats)
-    is RaceClockOverlay -> overlay.clock.label?.takeIf { it.isNotBlank() } ?: resources.getString(R.string.overlay_race_clock)
-    else -> OverlayNames.title(overlay, resources)
-}
+private fun barLabel(overlay: OverlayItem, resources: Resources): String = OverlayNames.label(overlay, resources)
 
 private fun barColor(overlay: OverlayItem): Color = when (overlay) {
     is TextOverlay -> OverlayBarColors.Text
@@ -91,7 +85,7 @@ private fun barColor(overlay: OverlayItem): Color = when (overlay) {
     is StatsOverlay -> OverlayBarColors.Stats
     is RaceClockOverlay -> OverlayBarColors.Clock
     is BadgeOverlay, is StickerOverlay -> OverlayBarColors.Badge
-    is RouteOverlay -> OverlayBarColors.Route
+    is RouteOverlay, is RouteStickerOverlay -> OverlayBarColors.Route
 }
 
 private fun scoreMarks(project: VideoProject, board: ScoreboardOverlay): List<BarMark> {

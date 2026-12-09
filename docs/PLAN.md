@@ -28,6 +28,7 @@ An Android app for editing videos and photos, built for sports.
 | M10 Video templates and built-in music | **Done; unit- and screenshot-tested.** Year in review, Race day and Personal best, cut on the beat of four built-in songs, and a song chooser in the editor. Needs a try on a phone: how the songs sound, and whether cuts land on the beat in the preview and in exports. |
 | M11 Smooth preview and transitions | **Done; unit- and screenshot-tested.** The preview no longer stalls where photos and videos meet, and clips can hand over with six transitions. Needs a try on a phone: how smooth the preview is can only be judged there, and the transitions' shader has only run in a browser's WebGL so far. |
 | M12 Watch data from Garmin | **Built; unit- and screenshot-tested.** A Garmin activity, from Garmin Connect or a FIT file, linked to a video or a photo: live stats that follow the footage, a route map with a moving marker, an elevation profile, and the activity's numbers on photos. Needs a try with a real key and on a phone: the client follows what Garmin publishes about its Personal API, but hasn't talked to Garmin yet. |
+| M13 Photo layers, route sticker and route GIF | **Built; unit- and screenshot-tested.** A Layers list in the photo editor to reorder, hide and lock what's on the photo; a route sticker, the activity's route with its stats under it and nothing behind them, as running apps share an activity; and an animated GIF of the route drawing itself, over the photo or as the sticker alone on a see-through background. Needs a try on a phone: how long a GIF takes to make, and how it looks once shared. |
 
 ### What exists
 The plain-Kotlin core is its own Gradle module, `:core`, not packages inside `:app` as first sketched below. The
@@ -214,6 +215,17 @@ Watch data from Garmin, built in M12:
 | `data.ActivityStore` | Keeps an activity's original file in its project's folder, so the project never needs the network again, and the tracks of the open projects in memory. Files nothing uses are pruned when a project opens. |
 | `feature.activity` | The Watch tool in both editors: a sheet that lists Garmin activities from the days the footage was filmed, marking those going on at the time, or opens a FIT file; the key dialog; and the panels that add the data and sync it. Settings connects and disconnects Garmin. |
 
+Photo layers, the route sticker and route GIFs, built in M13:
+
+| Part | What it does |
+|---|---|
+| `core.photo.PhotoLayers`, `PhotoProject.hiddenOverlayIds`, `lockedOverlayIds` | A photo's overlays are its layers, bottom to top in drawing order. A layer can move to any place in that order, be hidden (not drawn, not picked, left out of exports) or be locked (it stays where it is, and fingers on the photo pass through it to what's under it). Each change is one undo step; deleting an overlay or unlinking an activity drops its marks. Older project files read with every layer shown and free. |
+| `feature.photoeditor.LayersPanel` | The Layers tool: every layer, top first, with its kind and name, above the photo, which is always the bottom row. A row is dragged by its handle to another place, the others making room; the eye hides it and the lock locks it; a tap opens its own panel. Screen readers move rows with Move up and Move down. A locked layer, picked from the list, has a dashed frame with no corners to pull. |
+| `core.model.RouteStickerOverlay`, `render.RouteStickerLayout` | The route sticker: the route's outline in a thin line, and up to four of the activity's stats in a row under it, each value over its name, all in one color (white, black or an accent) with nothing behind them. It starts with distance, pace and time for a run, and distance, climb (or speed) and time for a ride. A soft shadow keeps light colors readable on bright photos, except in a GIF of the sticker alone, whose see-through background can't keep one. Its panel picks which of the activity's stats show, the units and the color. |
+| `core.activity.ActivityReplay`, `PhotoScene.of(…, replay)` | The activity replayed in a few seconds: frames evenly spaced in the watch's timer time, so pauses are skipped. At each frame a route marking the athlete and a route sticker show the way covered so far and where the athlete is; the sticker's distance, time and climb count up from zero, while averages such as the pace stay as they are. The stats keep the room their totals take, so the row doesn't move. |
+| `core.gif` | GIF89a written in plain Kotlin, with no library: a palette by median cut, Bayer dithering where the photo shows, LZW compression, a loop forever, and frames that store only what changed since the one before, or that clear themselves on a see-through background. Tests read every GIF back with Java's own decoder. |
+| `core.photo.PhotoGif`, `photo.RouteGifExporter` | The GIF: 61 frames, half a second at the start, the route drawing itself in three seconds, three more on the finish, then again. Over the photo it's the photo as exported, at most 1080 px on its long edge: the photo is drawn once and its layers over it in each frame, routes marking the athlete and route stickers moving. The sticker alone is the photo's top route sticker (or one made for the GIF) on a see-through background just big enough for it, in a color picked for the GIF. The export sheet offers GIF only when the linked activity has a route, says what to add when nothing would move, and counts the frames as they're drawn. |
+
 **Waiting on a device:** the tests in `app/src/androidTest` (`TimestampProbeTest`, `ExportSmokeTest`,
 `FrameGrabberTest`, `MediaProbeDeviceTest`, `GallerySaverTest`, which saves photos as well as videos) need an emulator
 or a phone. The CI job runs them, but GitHub hasn't started any job for this repository yet: it reports that the
@@ -255,6 +267,8 @@ The probe checks exactly that; if it fails, that function is the one place to ch
 | SDK levels | minSdk 26 (Android 8.0). Target SDK 36, as Google Play requires from August 2026. Compile SDK 37.2, which the latest AndroidX libraries need. |
 | Identity (placeholders) | App name "Editing App" and application ID `io.github.sophanitkeo.editingapp`. Both can change any time before the first Play Store release. |
 | Watch data | Garmin Connect's Personal API, with a key each user makes for their own account, rather than Garmin's partner programs, which need an approved app and a server. The app reads the original FIT file itself, so it needs no Garmin SDK and works the same for files from other watches. The internet permission is used for nothing else. |
+| Photo layers | The overlays' own order is the drawing order, so layers needed no new structure; hidden and locked layers are sets of overlay IDs next to them. Only overlays move: the photo itself stays at the bottom. |
+| Animated GIFs | A GIF encoder of our own in `:core`, rather than a library: GIF is a small, stable format, and this way the palette, dithering and frame differencing suit route animations, and everything is tested on the JVM. GIFs are at most 1080 px, as stories and chats show them, which keeps them small and quick to make. |
 
 ## MVP features
 
@@ -303,6 +317,9 @@ The probe checks exactly that; if it fails, that function is the one place to ch
 - **Templates:** Race Result (race, distance, time, pace, PB), Activity Stats (a row of key stats), Tennis Match Result
   (players, set scores, WIN) and Athlete Spotlight (name, sport icon, tagline). Templates are defined as data, so new
   ones are cheap to add.
+- **Layers (M13):** a list of everything on the photo, top first, to reorder, hide or lock; the photo is the bottom row.
+- **Route sticker and GIF (M13):** with a watch activity linked, its route with distance, pace and time under it and
+  no background; and an animated GIF of the route drawing itself, over the photo or as the sticker alone.
 
 ### Export and share
 - **Video:**
@@ -312,7 +329,7 @@ The probe checks exactly that; if it fails, that function is the one place to ch
   - A progress notification with a cancel button.
   - The video is saved to `Movies/Editing App`, then the share sheet opens.
 - **Photo:** JPEG (with a quality setting) or PNG, up to 4096 px on the long edge. Saved to `Pictures/Editing App`,
-  then the share sheet opens.
+  then the share sheet opens. Since M13, with an activity's route linked, an animated GIF of up to 1080 px too.
 
 ## Architecture
 
@@ -415,6 +432,11 @@ After each milestone, `assembleDebug`, the unit tests and lint must pass before 
   - A FIT reader and activity tracks in the core, with syncing, live stats, routes and elevation profiles.
   - The Garmin Connect client, the key kept encrypted, and the activity files kept with their projects.
   - The Watch tool in both editors, the route overlays, and Garmin in Settings.
+- **M13 Photo layers, route sticker and route GIF:** built (see Status); a try on a phone comes next.
+  - Layers in the core (order, hidden, locked) and the Layers panel, with dragging and screen-reader moves.
+  - The route sticker, its layout and its panel, added from the Watch panel.
+  - Replays of the activity, a GIF encoder in the core, and GIFs over the photo or of the sticker alone from the
+    export sheet.
 
 ## Verification
 - **JVM unit tests:** edge cases of timeline edits (split, trim, speed, replay, freeze), tennis scoring (deuce,
@@ -429,6 +451,8 @@ After each milestone, `assembleDebug`, the unit tests and lint must pass before 
   - Video: import 4K/HDR and 120/240 fps clips; try replay and freeze frame; score tennis points; add a stats card
     and the race clock; apply a filter and music; export 1080p 9:16 and share it to Instagram.
   - Photo: crop to 4:5, apply the Race Result template and background blur, then export.
+  - Photo with an activity: reorder, hide and lock layers; add a route sticker; save a GIF over the photo and one of
+    the sticker alone, and post them to a story.
 
 ## Risks and mitigations
 - **No device or emulator in the build container:** video behavior is checked by the CI emulator tests and on a real

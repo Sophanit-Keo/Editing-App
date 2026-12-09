@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.Insights
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.PhotoFilter
 import androidx.compose.material.icons.filled.Rotate90DegreesCw
 import androidx.compose.material.icons.filled.Scoreboard
@@ -84,6 +85,8 @@ class PhotoTools(
     val onStickers: () -> Unit = {},
     /** The linked watch activity, or a way to link one. */
     val onWatch: () -> Unit = {},
+    /** Everything on the photo, to reorder, hide or lock. */
+    val onLayers: () -> Unit = {},
 )
 
 @Composable
@@ -104,6 +107,7 @@ fun PhotoToolbar(tools: PhotoTools, modifier: Modifier = Modifier) {
         ToolButton(Icons.Filled.Insights, R.string.tool_stats, tools.onStats, enabled = true)
         ToolButton(Icons.Filled.Watch, R.string.tool_watch, tools.onWatch, enabled = true)
         ToolButton(Icons.Filled.EmojiEvents, R.string.tool_stickers, tools.onStickers, enabled = true)
+        ToolButton(Icons.Filled.Layers, R.string.tool_layers, tools.onLayers, enabled = true)
     }
 }
 

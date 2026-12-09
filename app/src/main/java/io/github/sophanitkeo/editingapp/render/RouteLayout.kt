@@ -167,11 +167,11 @@ internal class RouteLayout private constructor(
         private val EDGE = Rgba.NIGHT.withAlpha(0x73)
 
         /** A made-up loop, for a route with no activity to show yet. */
-        private val PLACEHOLDER_ROUTE = floatArrayOf(
+        internal val PLACEHOLDER_ROUTE = floatArrayOf(
             0.08f, 0.56f, 0.16f, 0.26f, 0.38f, 0.08f, 0.6f, 0.16f, 0.78f, 0.04f, 0.96f, 0.3f,
             0.88f, 0.62f, 0.66f, 0.7f, 0.56f, 0.94f, 0.3f, 0.96f, 0.12f, 0.8f, 0.08f, 0.56f,
         )
-        private const val PLACEHOLDER_ROUTE_ASPECT = 1.25f
+        internal const val PLACEHOLDER_ROUTE_ASPECT = 1.25f
 
         /** A made-up climb, for an elevation profile with no activity to show yet. */
         private val PLACEHOLDER_PROFILE = floatArrayOf(

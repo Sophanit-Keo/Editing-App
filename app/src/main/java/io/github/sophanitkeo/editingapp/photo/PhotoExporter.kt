@@ -28,6 +28,9 @@ enum class PhotoExportFailure {
     /** Before Android 10, saving to the gallery needs storage access, which was refused. */
     STORAGE_PERMISSION,
 
+    /** A GIF of the route needs the linked activity's data, and its file can't be read. */
+    NO_ACTIVITY,
+
     /** Anything else, such as running out of memory even at a smaller size. */
     UNKNOWN,
 }
@@ -39,17 +42,19 @@ val PhotoFormat.extension: String
     get() = when (this) {
         PhotoFormat.JPEG -> "jpg"
         PhotoFormat.PNG -> "png"
+        PhotoFormat.GIF -> RouteGifExporter.EXTENSION
     }
 
 val PhotoFormat.mimeType: String
     get() = when (this) {
         PhotoFormat.JPEG -> "image/jpeg"
         PhotoFormat.PNG -> "image/png"
+        PhotoFormat.GIF -> RouteGifExporter.MIME_TYPE
     }
 
 /**
- * Exports photo projects: draws the edited photo again from the original at its export size, encodes it as its
- * settings say and saves it in the gallery.
+ * Exports photo projects as still pictures: draws the edited photo again from the original at its export size,
+ * encodes it as its settings say and saves it in the gallery. GIFs are made by [RouteGifExporter].
  */
 class PhotoExporter(
     /** Decodes [region] of the upright photo at `uri`, its long edge at most `maxLongEdge` pixels; null if unreadable. */
@@ -109,6 +114,7 @@ class PhotoExporter(
             PhotoFormat.JPEG -> image.compress(Bitmap.CompressFormat.JPEG, settings.jpegQuality.coerceIn(1, 100), out)
             // PNG keeps every pixel as it is: quality means nothing to it.
             PhotoFormat.PNG -> image.compress(Bitmap.CompressFormat.PNG, 100, out)
+            PhotoFormat.GIF -> throw IllegalArgumentException("GIFs are made by RouteGifExporter")
         }
         if (!encoded) throw IOException("Couldn't encode the photo as ${settings.format}")
     }

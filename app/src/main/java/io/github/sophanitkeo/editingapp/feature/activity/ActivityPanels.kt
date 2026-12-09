@@ -10,11 +10,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Gif
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Landscape
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Update
@@ -62,6 +64,10 @@ class ActivityPanelActions(
     /** Photo: the values when the photo was taken. */
     val onAddMomentStats: () -> Unit = {},
     val onAddRoute: (RouteStyle) -> Unit = {},
+    /** Photo: the route with its totals under it, with no background. */
+    val onAddRouteSticker: () -> Unit = {},
+    /** Photo: saves the route drawing itself as an animated GIF. */
+    val onSaveGif: () -> Unit = {},
     /** Asks what the watch's timer read at the playhead, or when the photo was taken. */
     val onSetTimer: () -> Unit = {},
     /** Moves all footage this many milliseconds later in the activity. */
@@ -161,10 +167,13 @@ fun PhotoActivityPanel(
         Details(link, units)
         when (tab) {
             0 -> ToolRow {
+                AddChip(Icons.Filled.Route, R.string.activity_add_route_sticker, actions.onAddRouteSticker, link.hasRoute)
                 AddChip(Icons.Filled.Insights, R.string.activity_add_totals, actions.onAddTotals)
                 AddChip(Icons.Filled.Timer, R.string.activity_add_moment, actions.onAddMomentStats, enabled = during && track != null)
                 AddChip(Icons.Filled.Map, R.string.activity_add_route, { actions.onAddRoute(RouteStyle.MAP) }, link.hasRoute)
                 AddChip(Icons.Filled.Landscape, R.string.activity_add_elevation, { actions.onAddRoute(RouteStyle.ELEVATION) }, link.hasElevation)
+                ToolDivider()
+                AddChip(Icons.Filled.Gif, R.string.activity_save_gif, actions.onSaveGif, link.hasRoute)
             }
             else -> Column {
                 val timer = if (moment != null && during && track != null) track.timerSecondsAt(moment) else null

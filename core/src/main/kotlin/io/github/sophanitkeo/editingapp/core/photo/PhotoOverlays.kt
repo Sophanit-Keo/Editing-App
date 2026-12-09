@@ -7,6 +7,7 @@ import io.github.sophanitkeo.editingapp.core.model.MatchResult
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.PhotoProject
 import io.github.sophanitkeo.editingapp.core.model.RouteOverlay
+import io.github.sophanitkeo.editingapp.core.model.RouteStickerOverlay
 import io.github.sophanitkeo.editingapp.core.model.RouteStyle
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardConfig
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardKind
@@ -66,6 +67,18 @@ object PhotoOverlays {
     fun route(id: String, style: RouteStyle): RouteOverlay =
         RouteOverlay(id = id, startUs = START_US, endUs = END_US, transform = OverlayFactory.routeTransform(style), style = style)
 
+    /**
+     * The linked watch activity's route with [fields] under it, as running apps share them: thin lines and text, with
+     * nothing behind them. The fields hold the activity's totals.
+     */
+    fun routeSticker(id: String, fields: List<StatField>, units: UnitSystem): RouteStickerOverlay = RouteStickerOverlay(
+        id = id,
+        startUs = START_US,
+        endUs = END_US,
+        fields = fields.take(RouteStickerOverlay.MAX_FIELDS),
+        units = units,
+    )
+
     /** A final score: sets for tennis, with a sample result to change; a points total for other sports. */
     fun scoreboard(
         id: String,
@@ -107,7 +120,7 @@ object PhotoOverlays {
     }
 
     fun remove(project: PhotoProject, overlayId: String): PhotoProject =
-        project.copy(overlays = project.overlays.filterNot { it.id == overlayId })
+        PhotoLayers.pruned(project.copy(overlays = project.overlays.filterNot { it.id == overlayId }))
 
     /** Draws the overlay on top of the others. */
     fun bringToFront(project: PhotoProject, overlayId: String): PhotoProject {
@@ -117,5 +130,5 @@ object PhotoOverlays {
 
     /** Adds [overlays] on top, taking away the ones with IDs in [replacing]: the template tried just before. */
     fun applyTemplate(project: PhotoProject, overlays: List<OverlayItem>, replacing: Set<String> = emptySet()): PhotoProject =
-        project.copy(overlays = project.overlays.filterNot { it.id in replacing } + overlays)
+        PhotoLayers.pruned(project.copy(overlays = project.overlays.filterNot { it.id in replacing } + overlays))
 }

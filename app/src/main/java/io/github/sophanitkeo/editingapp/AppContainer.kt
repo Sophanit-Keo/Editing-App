@@ -40,6 +40,7 @@ import io.github.sophanitkeo.editingapp.photo.MlKitSubjectMasker
 import io.github.sophanitkeo.editingapp.photo.PhotoDecoder
 import io.github.sophanitkeo.editingapp.photo.PhotoExporter
 import io.github.sophanitkeo.editingapp.photo.PhotoRenderer
+import io.github.sophanitkeo.editingapp.photo.RouteGifExporter
 import io.github.sophanitkeo.editingapp.photo.SubjectMasker
 import io.github.sophanitkeo.editingapp.render.OverlayFonts
 import io.github.sophanitkeo.editingapp.render.OverlayRenderer
@@ -95,6 +96,20 @@ class AppContainer(context: Context) {
                 val track = activityStore.readTrack(project.id, project.activity)
                 PhotoRenderer(overlayRenderer()).render(project, photo, width, height, mask, track = track)
             },
+            save = gallerySaver::savePhoto,
+        )
+    }
+
+    /** Saves photos' watch activities as animated GIFs of their routes. Each GIF draws with a renderer of its own. */
+    val routeGifExporter: RouteGifExporter by lazy {
+        val decoder = PhotoDecoder(appContext)
+        RouteGifExporter(
+            decode = { uri, maxLongEdge, region -> decoder.decode(uri.toUri(), maxLongEdge, region) },
+            renderPhoto = { project, photo, width, height, mask ->
+                PhotoRenderer(overlayRenderer()).renderPhoto(project, photo, width, height, mask)
+            },
+            overlayRenderer = ::overlayRenderer,
+            readTrack = { project -> project.activity?.let { activityStore.track(project.id, it) } },
             save = gallerySaver::savePhoto,
         )
     }

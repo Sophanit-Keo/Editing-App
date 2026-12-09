@@ -22,18 +22,22 @@ import io.github.sophanitkeo.editingapp.core.model.FocusMode
 import io.github.sophanitkeo.editingapp.core.model.FontId
 import io.github.sophanitkeo.editingapp.core.model.FrameRateCap
 import io.github.sophanitkeo.editingapp.core.model.FrozenFrame
+import io.github.sophanitkeo.editingapp.core.model.GifSettings
+import io.github.sophanitkeo.editingapp.core.model.GifStyle
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
 import io.github.sophanitkeo.editingapp.core.model.MusicTrack
 import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
 import io.github.sophanitkeo.editingapp.core.model.PhotoExportSettings
 import io.github.sophanitkeo.editingapp.core.model.PhotoFormat
+import io.github.sophanitkeo.editingapp.core.model.PhotoProject
 import io.github.sophanitkeo.editingapp.core.model.Player
 import io.github.sophanitkeo.editingapp.core.model.Quality
 import io.github.sophanitkeo.editingapp.core.model.RaceClockConfig
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
 import io.github.sophanitkeo.editingapp.core.model.Resolution
 import io.github.sophanitkeo.editingapp.core.model.Rgba
+import io.github.sophanitkeo.editingapp.core.model.RouteStickerOverlay
 import io.github.sophanitkeo.editingapp.core.model.ScoreEvent
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardConfig
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
@@ -155,10 +159,36 @@ class ProjectJsonTest {
             crop = CropSpec(NormalizedRect(0.1f, 0.1f, 0.9f, 0.8f), CropAspect.RATIO_4_5),
             look = Look(FilterId.GRASS_COURT),
             focus = FocusEffect(FocusMode.BLUR_BACKGROUND, 0.8f),
-            overlays = listOf(TextOverlay(id = "t", startUs = 0, endUs = 0, text = "MATCH WON")),
-            export = PhotoExportSettings(PhotoFormat.PNG, 100, 2048),
+            overlays = listOf(
+                TextOverlay(id = "t", startUs = 0, endUs = 0, text = "MATCH WON"),
+                RouteStickerOverlay(
+                    id = "r",
+                    startUs = 0,
+                    endUs = 0,
+                    fields = listOf(StatField(StatType.DISTANCE, 10_010.0), StatField(StatType.TIME, 2_890.0)),
+                    units = UnitSystem.IMPERIAL,
+                    color = Rgba.VOLT,
+                ),
+            ),
+            hiddenOverlayIds = setOf("t"),
+            lockedOverlayIds = setOf("r"),
+            export = PhotoExportSettings(PhotoFormat.GIF, 100, 2048, GifSettings(GifStyle.SEE_THROUGH, Rgba.BLACK)),
         )
         assertEquals(original, ProjectJson.decode(ProjectJson.encode(original)))
+        val overlays = tree(ProjectJson.encode(original)).getValue("overlays").jsonArray
+        assertEquals("route_sticker", overlays[1].jsonObject.getValue("type").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `a photo saved before layers had settings shows every layer, free to move`() {
+        val current = tree(ProjectJson.encode(photo().copy(overlays = listOf(TextOverlay(id = "t", startUs = 0, endUs = 0, text = "GO")))))
+        val export = JsonObject(current.getValue("export").jsonObject - "gif")
+        val older = JsonObject(current - "hiddenOverlayIds" - "lockedOverlayIds" + ("export" to export))
+        val read = ProjectJson.decode(older.toString()) as PhotoProject
+        assertEquals(emptySet(), read.hiddenOverlayIds)
+        assertEquals(emptySet(), read.lockedOverlayIds)
+        assertEquals(GifSettings(), read.export.gif)
+        assertEquals(listOf("t"), read.overlays.map { it.id })
     }
 
     @Test

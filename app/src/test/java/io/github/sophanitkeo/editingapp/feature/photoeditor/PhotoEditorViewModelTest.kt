@@ -15,6 +15,8 @@ import io.github.sophanitkeo.editingapp.core.model.CropSpec
 import io.github.sophanitkeo.editingapp.core.model.FilterId
 import io.github.sophanitkeo.editingapp.core.model.FocusEffect
 import io.github.sophanitkeo.editingapp.core.model.FocusMode
+import io.github.sophanitkeo.editingapp.core.model.GifSettings
+import io.github.sophanitkeo.editingapp.core.model.GifStyle
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
 import io.github.sophanitkeo.editingapp.core.model.MediaKind
@@ -24,6 +26,7 @@ import io.github.sophanitkeo.editingapp.core.model.PhotoExportSettings
 import io.github.sophanitkeo.editingapp.core.model.PhotoFormat
 import io.github.sophanitkeo.editingapp.core.model.PhotoProject
 import io.github.sophanitkeo.editingapp.core.model.RouteOverlay
+import io.github.sophanitkeo.editingapp.core.model.RouteStickerOverlay
 import io.github.sophanitkeo.editingapp.core.model.RouteStyle
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardKind
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
@@ -35,6 +38,7 @@ import io.github.sophanitkeo.editingapp.core.model.TextOverlay
 import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.photo.PhotoGeometry
+import io.github.sophanitkeo.editingapp.core.photo.PhotoGif
 import io.github.sophanitkeo.editingapp.core.photo.PhotoTemplate
 import io.github.sophanitkeo.editingapp.core.photo.PhotoTemplates
 import io.github.sophanitkeo.editingapp.core.photo.TemplateWords
@@ -162,6 +166,10 @@ class PhotoEditorViewModelTest {
             savedPhoto
         },
         activities: ActivityServices? = null,
+        exportGif: suspend (PhotoProject, Bitmap?, UnitSystem, (Int, Int) -> Unit) -> SavedPhoto = { project, mask, gifUnits, _ ->
+            gifs += Triple(project, mask, gifUnits)
+            savedGif
+        },
     ): PhotoEditorViewModel {
         if (saved != null) projects.save(saved)
         val factory = viewModelFactory {
@@ -187,6 +195,7 @@ class PhotoEditorViewModelTest {
                     masker = masker,
                     workDispatcher = dispatcher,
                     exportPhoto = exportPhoto,
+                    exportGif = exportGif,
                     now = { 5_000L },
                     activities = activities,
                 )
@@ -209,6 +218,10 @@ class PhotoEditorViewModelTest {
     /** What was exported, with the athlete's mask it was given. */
     private val exported = mutableListOf<Pair<PhotoProject, Bitmap?>>()
     private val savedPhoto = SavedPhoto("content://media/external/images/media/7", "Finish line.jpg", "image/jpeg")
+
+    /** The GIFs made, with the athlete's mask and the units they were given. */
+    private val gifs = mutableListOf<Triple<PhotoProject, Bitmap?, UnitSystem>>()
+    private val savedGif = SavedPhoto("content://media/external/images/media/8", "Finish line.gif", "image/gif")
 
     private val PhotoEditorViewModel.exportStatus: PhotoExportStatus get() = exportState.value.status
 
@@ -605,6 +618,46 @@ class PhotoEditorViewModelTest {
     }
 
     @Test
+    fun `layers are drawn in another order, hidden and locked, each an undo step`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.addText("Bottom")
+        vm.addText("Top")
+        val (bottom, top) = vm.overlays.map { it.id }
+
+        vm.openLayers()
+        assertEquals(PhotoPanel.LAYERS, vm.uiState.value.panel)
+        assertNull(vm.uiState.value.selectedOverlayId)
+
+        vm.reorderLayer(bottom, 1)
+        assertEquals(listOf(top, bottom), vm.overlays.map { it.id })
+        vm.undo()
+        assertEquals(listOf(bottom, top), vm.overlays.map { it.id })
+        vm.redo()
+        assertEquals(listOf(top, bottom), vm.overlays.map { it.id })
+
+        // A hidden layer can't be picked, and stops being edited.
+        vm.selectOverlay(top)
+        vm.setLayerHidden(top, true)
+        assertEquals(setOf(top), vm.project.hiddenOverlayIds)
+        assertNull(vm.uiState.value.selectedOverlayId)
+        vm.selectOverlay(top)
+        assertNull(vm.uiState.value.selectedOverlayId)
+        vm.setLayerHidden(top, false)
+        vm.selectOverlay(top)
+        assertEquals(top, vm.uiState.value.selectedOverlayId)
+
+        // A locked layer stays where it is, but can still be changed in its panel.
+        vm.setLayerLocked(top, true)
+        val before = vm.overlays.first { it.id == top }.transform
+        vm.transformOverlay(top, Transform(centerX = 0.1f, centerY = 0.1f))
+        assertEquals(before, vm.overlays.first { it.id == top }.transform)
+        vm.undo()
+        assertTrue(vm.project.lockedOverlayIds.isEmpty())
+        vm.transformOverlay(top, Transform(centerX = 0.1f, centerY = 0.1f))
+        assertEquals(0.1f, vm.overlays.first { it.id == top }.transform.centerX)
+    }
+
+    @Test
     fun `changes are saved after a pause and when the editor closes`() = runTest(dispatcher) {
         val vm = editor()
 
@@ -973,5 +1026,105 @@ class PhotoEditorViewModelTest {
 
         assertEquals(PhotoMessage.ActivityTimeNotFound, vm.messageFlow.first())
         assertEquals(125_000L, vm.activityTimerAtPhoto())
+    }
+
+    @Test
+    fun aRouteStickerShowsTheRunsDistancePaceAndTime() = runTest(dispatcher) {
+        val vm = linked(photo.copy(takenAtEpochMs = TestFit.START_MS + 125_000))
+        assertTrue(vm.project.activity!!.hasRoute)
+
+        vm.addActivityRouteSticker()
+
+        val sticker = vm.overlays.single() as RouteStickerOverlay
+        assertEquals(listOf(StatType.DISTANCE, StatType.PACE, StatType.TIME), sticker.fields.map { it.stat })
+        listOf(1620.0, 1000.0 / 3, 540.0).zip(sticker.fields).forEach { (expected, field) ->
+            assertEquals(expected, field.value!!, 1e-6)
+        }
+        assertEquals(UnitSystem.METRIC, sticker.units)
+        assertEquals(listOf(sticker.id), placed)
+        assertEquals(sticker.id, vm.uiState.value.selectedOverlayId)
+
+        // It goes with the activity.
+        vm.unlinkActivity()
+        assertTrue(vm.overlays.isEmpty())
+    }
+
+    @Test
+    fun savesTheRouteAsAGifAndSaysHowFarItHasGot() = runTest(dispatcher) {
+        val drawing = CompletableDeferred<Unit>()
+        val vm = editor(
+            saved = photo.copy(takenAtEpochMs = TestFit.START_MS + 125_000),
+            units = UnitSystem.IMPERIAL,
+            activities = activityServices(),
+            exportGif = { project, mask, units, onFrame ->
+                onFrame(30, PhotoGif.FRAMES)
+                drawing.await()
+                gifs += Triple(project, mask, units)
+                savedGif
+            },
+        )
+        // Not without an activity.
+        vm.openGifExport()
+        assertFalse(vm.exportState.value.sheetOpen)
+        vm.openActivity()
+        vm.pickActivityFile(Uri.parse("content://files/run"))
+        advanceUntilIdle()
+        vm.addActivityRouteSticker()
+
+        vm.openGifExport()
+        assertTrue(vm.exportState.value.sheetOpen)
+        assertEquals(PhotoFormat.GIF, vm.project.export.format)
+        vm.startExport()
+        assertEquals(PhotoExportStatus.Drawing(0, PhotoGif.FRAMES), vm.exportStatus)
+        assertTrue(vm.exportStatus.isBusy)
+        runCurrent()
+        assertEquals(PhotoExportStatus.Drawing(30, PhotoGif.FRAMES), vm.exportStatus)
+        // Closed and opened again while it's drawn, the sheet still shows how far it has got.
+        vm.closeExport()
+        vm.openExport()
+        assertEquals(PhotoExportStatus.Drawing(30, PhotoGif.FRAMES), vm.exportStatus)
+
+        drawing.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(PhotoExportStatus.Done(savedGif), vm.exportStatus)
+        assertEquals(listOf(Triple(vm.project, null, UnitSystem.IMPERIAL)), gifs)
+        assertTrue(exported.isEmpty())
+    }
+
+    @Test
+    fun aGifOfTheStickerAloneDoesNotWaitForTheAthlete() = runTest(dispatcher) {
+        val vm = editor(
+            saved = photo.copy(focus = FocusEffect(FocusMode.SPOTLIGHT)),
+            masker = SubjectMasker { CompletableDeferred<SubjectMask>().await() },
+            activities = activityServices(),
+        )
+        vm.openActivity()
+        vm.pickActivityFile(Uri.parse("content://files/run"))
+        advanceUntilIdle()
+        vm.setExportSettings(vm.project.export.copy(format = PhotoFormat.GIF, gif = GifSettings(GifStyle.SEE_THROUGH)))
+
+        vm.openExport()
+        vm.startExport()
+        advanceUntilIdle()
+
+        assertEquals(PhotoExportStatus.Done(savedGif), vm.exportStatus)
+        assertNull(gifs.single().second)
+    }
+
+    @Test
+    fun aGifChosenBeforeTheActivityWentIsSavedAsAPhoto() = runTest(dispatcher) {
+        val vm = linked(photo)
+        vm.openGifExport()
+        vm.closeExport()
+        vm.unlinkActivity()
+        assertEquals(PhotoFormat.GIF, vm.project.export.format)
+
+        vm.openExport()
+        vm.startExport()
+        assertEquals(PhotoExportStatus.Saving, vm.exportStatus)
+        advanceUntilIdle()
+
+        assertEquals(PhotoExportStatus.Done(savedPhoto), vm.exportStatus)
+        assertTrue(gifs.isEmpty())
     }
 }

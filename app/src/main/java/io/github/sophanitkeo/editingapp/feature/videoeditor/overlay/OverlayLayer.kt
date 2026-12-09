@@ -80,6 +80,8 @@ fun OverlayLayer(
  * - Tap an overlay to select it; tap elsewhere to deselect.
  * - Drag an overlay to move it; it snaps to the middle lines.
  * - Pinch and turn with two fingers to scale and turn the selected overlay; turns snap to quarter turns.
+ *
+ * Overlays [locked] in place stay where they are: fingers pass through them to what's under them.
  */
 @Composable
 fun OverlayLayer(
@@ -91,11 +93,12 @@ fun OverlayLayer(
     onTransform: (overlayId: String, transform: Transform) -> Unit,
     onTransformEnd: () -> Unit,
     modifier: Modifier = Modifier,
+    locked: Set<String> = emptySet(),
 ) {
     var guides by remember { mutableStateOf(Guides()) }
     val haptics = LocalHapticFeedback.current
     val frameColor = MaterialTheme.colorScheme.primary
-    val latest by rememberUpdatedState(LayerState(scene, selectedOverlayId, onSelect, onTransform, onTransformEnd))
+    val latest by rememberUpdatedState(LayerState(scene, selectedOverlayId, locked, onSelect, onTransform, onTransformEnd))
 
     Canvas(
         modifier
@@ -110,9 +113,11 @@ fun OverlayLayer(
                     val shown = state.scene()
                     val slop = 12.dp.toPx()
                     val hit = shown.items.asReversed().firstOrNull {
-                        renderer.hitTest(it, shown.sport, target, down.position.x, down.position.y, slop)
+                        it.overlay.id !in state.locked && renderer.hitTest(it, shown.sport, target, down.position.x, down.position.y, slop)
                     }?.overlay
-                    val selected = shown.items.firstOrNull { it.overlay.id == state.selectedOverlayId }?.overlay
+                    val selected = shown.items
+                        .firstOrNull { it.overlay.id == state.selectedOverlayId && it.overlay.id !in state.locked }
+                        ?.overlay
                     var moving: OverlayItem? = hit
                     var start: Transform? = hit?.transform
                     var rotation = hit?.transform?.rotationDegrees ?: 0f
@@ -179,7 +184,7 @@ fun OverlayLayer(
         val shown = scene()
         drawIntoCanvas { renderer.draw(it.nativeCanvas, shown, target) }
         val selected = shown.items.firstOrNull { it.overlay.id == selectedOverlayId } ?: return@Canvas
-        renderer.corners(selected, shown.sport, target)?.let { drawSelection(it, frameColor) }
+        renderer.corners(selected, shown.sport, target)?.let { drawSelection(it, frameColor, movable = selected.overlay.id !in locked) }
         drawGuides(guides, frameColor)
     }
 }
@@ -187,6 +192,7 @@ fun OverlayLayer(
 private class LayerState(
     val scene: () -> OverlayScene,
     val selectedOverlayId: String?,
+    val locked: Set<String>,
     val onSelect: (String?) -> Unit,
     val onTransform: (String, Transform) -> Unit,
     val onTransformEnd: () -> Unit,
@@ -196,7 +202,8 @@ private class LayerState(
 private fun shownTimeUs(playheadUs: Long, durationUs: Long): Long =
     if (durationUs > 0) playheadUs.coerceIn(0, durationUs - 1) else 0
 
-private fun DrawScope.drawSelection(corners: FloatArray, color: Color) {
+/** The selected overlay's frame; one locked in place ([movable] false) has a dashed frame and no corners to pull. */
+private fun DrawScope.drawSelection(corners: FloatArray, color: Color, movable: Boolean = true) {
     val path = Path().apply {
         moveTo(corners[0], corners[1])
         lineTo(corners[2], corners[3])
@@ -204,8 +211,10 @@ private fun DrawScope.drawSelection(corners: FloatArray, color: Color) {
         lineTo(corners[6], corners[7])
         close()
     }
-    drawPath(path, Color.Black.copy(alpha = 0.35f), style = Stroke(3.dp.toPx()))
-    drawPath(path, color, style = Stroke(1.5.dp.toPx()))
+    val dash = if (movable) null else PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))
+    drawPath(path, Color.Black.copy(alpha = 0.35f), style = Stroke(3.dp.toPx(), pathEffect = dash))
+    drawPath(path, color, style = Stroke(1.5.dp.toPx(), pathEffect = dash))
+    if (!movable) return
     for (i in 0 until 4) {
         val center = Offset(corners[2 * i], corners[2 * i + 1])
         drawCircle(Color.Black.copy(alpha = 0.35f), radius = 5.dp.toPx(), center = center)

@@ -47,6 +47,13 @@ class PhotoRenderer(private val overlays: OverlayRenderer) {
         placeholders: Boolean = false,
         track: ActivityTrack? = null,
     ): Bitmap {
+        val output = renderPhoto(project, photo, width, height, mask)
+        overlays.draw(Canvas(output), PhotoScene.of(project, track), OverlayTarget(width, height, placeholders))
+        return output
+    }
+
+    /** [project]'s photo with its edits, as [render] draws it, without the overlays. */
+    fun renderPhoto(project: PhotoProject, photo: DecodedPhoto, width: Int, height: Int, mask: Bitmap? = null): Bitmap {
         val output = createBitmap(width, height)
         val canvas = Canvas(output)
         canvas.drawColor(Color.BLACK)
@@ -63,7 +70,6 @@ class PhotoRenderer(private val overlays: OverlayRenderer) {
         }
         PixelEffects.applyColorMatrix(output, LookMatrix.forLook(project.look))
         FramePainter.paint(canvas, width, height, NormalizedRect.FULL, Rgba.BLACK, project.look.adjustments.vignette)
-        overlays.draw(canvas, PhotoScene.of(project, track), OverlayTarget(width, height, placeholders))
         return output
     }
 

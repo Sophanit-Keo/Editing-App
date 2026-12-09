@@ -64,6 +64,47 @@ object ActivityStats {
         return stats.take(MAX_FIELDS).map { StatField(it) }
     }
 
+    /**
+     * A route sticker's stats, as running apps share an activity: distance, pace and time for a run; distance, climb
+     * and time for a ride or anything else. The ones the activity has, filled in with its totals.
+     */
+    fun stickerFields(sport: Sport, summary: ActivitySummary): List<StatField> {
+        val stats = buildList {
+            add(StatType.DISTANCE)
+            when (sport) {
+                Sport.RUNNING -> add(StatType.PACE)
+                Sport.CYCLING -> add(if (total(StatType.ELEVATION_GAIN, summary) != null) StatType.ELEVATION_GAIN else StatType.SPEED)
+                Sport.TENNIS, Sport.OTHER -> add(StatType.ELEVATION_GAIN)
+            }
+            add(StatType.TIME)
+        }
+        return stats.mapNotNull { stat -> total(stat, summary)?.let { StatField(stat, it) } }
+    }
+
+    /**
+     * [fields] as a replay shows them at [epochMs]: the totals in them, such as the distance and the time, counted up
+     * from zero as far as the activity had got by then, and averages such as the pace as they are. At the finish they
+     * read as [fields] do.
+     */
+    fun countedUp(fields: List<StatField>, track: ActivityTrack, epochMs: Long): List<StatField> {
+        val timer = share(track.timerSecondsAt(epochMs), track.timerSecondsAt(track.endEpochMs))
+        val distance = share(track.distanceAt(epochMs), track.distanceAt(track.endEpochMs)) ?: timer
+        val climb = share(track.elevationGainAt(epochMs), track.elevationGainAt(track.endEpochMs)) ?: distance
+        return fields.map { field ->
+            val share = when (field.stat) {
+                StatType.DISTANCE -> distance
+                StatType.TIME -> timer
+                StatType.ELEVATION_GAIN -> climb
+                else -> return@map field
+            } ?: return@map field
+            field.copy(value = field.value?.let { it * share })
+        }
+    }
+
+    /** How much of [whole] [part] is, 0..1; null when that can't be told. */
+    private fun share(part: Double?, whole: Double?): Double? =
+        if (part == null || whole == null || whole <= 0.0) null else (part / whole).coerceIn(0.0, 1.0)
+
     private const val MAX_FIELDS = 4
 
     private fun averageSpeed(summary: ActivitySummary): Double? = summary.avgSpeedMps

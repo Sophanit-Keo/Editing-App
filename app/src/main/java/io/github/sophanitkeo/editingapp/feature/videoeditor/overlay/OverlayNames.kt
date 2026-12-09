@@ -6,6 +6,7 @@ import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
 import io.github.sophanitkeo.editingapp.core.model.RouteOverlay
+import io.github.sophanitkeo.editingapp.core.model.RouteStickerOverlay
 import io.github.sophanitkeo.editingapp.core.model.RouteStyle
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
 import io.github.sophanitkeo.editingapp.core.model.SportIcon
@@ -25,6 +26,22 @@ object OverlayNames {
         is BadgeOverlay -> resources.getString(OverlayStrings.badgeRes(overlay.badge))
         is StickerOverlay -> resources.getString(iconRes(overlay.icon))
         is RouteOverlay -> resources.getString(routeRes(overlay.style))
+        is RouteStickerOverlay -> resources.getString(R.string.overlay_route_sticker)
+    }
+
+    /**
+     * What tells [overlay] apart from others of its kind, as lists and timelines name it: a text's first line, a
+     * scoreboard's players, a title given; its kind otherwise.
+     */
+    fun label(overlay: OverlayItem, resources: Resources): String {
+        val own = when (overlay) {
+            is TextOverlay -> overlay.text.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
+            is ScoreboardOverlay -> "${overlay.config.a.name} · ${overlay.config.b.name}"
+            is StatsOverlay -> overlay.title?.trim()
+            is RaceClockOverlay -> overlay.clock.label?.trim()
+            else -> null
+        }
+        return own?.takeIf { it.isNotEmpty() } ?: title(overlay, resources)
     }
 
     fun routeRes(style: RouteStyle): Int = when (style) {

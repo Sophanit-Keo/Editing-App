@@ -116,6 +116,18 @@ deletes its projects.
 - [ ] Hold the compare button to see the original.
 - [ ] Export a JPEG. It's in the gallery, in `Pictures/Editing App`. Share it.
 
+### Photo layers
+- [ ] On a photo with a template and a sticker or two, tap Layers (at the end of the tools). Everything on the photo
+      is listed, the top one first, with the photo at the bottom.
+- [ ] Drag a row by its handle (⠿) to the top of the list: on the photo, it's now drawn over the others. Undo puts it
+      back.
+- [ ] The eye hides a layer: it goes from the photo, can't be picked there, and isn't in the exported photo. Tap the
+      eye again: it's back.
+- [ ] The lock locks a layer: dragging on the photo where it is moves what's under it instead, or nothing. Tap its row
+      in Layers: its panel opens and its frame is dashed; it can still change color or text, but it doesn't move.
+- [ ] With TalkBack on, the rows read their name and whether they're hidden or locked, and Move up and Move down
+      move them.
+
 ### Watch data (Garmin)
 Your Garmin key works like a password: keep it out of screenshots, screen recordings and problem reports.
 
@@ -137,6 +149,19 @@ Your Garmin key works like a password: keep it out of screenshots, screen record
 - [ ] A photo taken during the activity: Watch, then link the same activity. It says when the photo was taken on the
       watch timer; if that's off, Set watch timer. Add Totals, At photo time and Route map: Totals shows the whole
       activity, the other two show the moment of the photo.
+- [ ] On that photo, Watch, then Route sticker: the route appears with distance, pace and time under it, with no
+      background. Drag, pinch and turn it. In its panel, add Heart rate or Elev gain (four at most), take Pace away,
+      switch to Imperial, and try black and a few colors.
+- [ ] Save GIF, at the end of the Watch panel, opens Export with GIF picked. Over the photo: export it. In the GIF in
+      the gallery, the route sticker draws the route with a dot where you were and its distance and time count up,
+      the route map's marker goes round with it, the finish holds a moment, and it starts again. Everything else
+      stays still.
+- [ ] **(device only)** Note how long the GIF takes to make (the sheet counts the frames) and how big the file is.
+      Send it in a chat and post it to a story: it plays and loops.
+- [ ] Sticker only: pick a color, export it. Put it on an Instagram story over another photo or video: there's no
+      background behind the sticker, and its edges look clean.
+- [ ] In Layers, hide the route sticker and the route map: Over the photo now says to add a route or a route sticker,
+      and Export is off. Show them again.
 - [ ] Open a FIT file, from the Watch sheet of another project: pick the ZIP you copied. It links like an activity
       from Garmin Connect. A file that isn't an activity, like a photo, gets a message that says so.
 - [ ] Turn on airplane mode and open the projects again: their watch data is all still there.

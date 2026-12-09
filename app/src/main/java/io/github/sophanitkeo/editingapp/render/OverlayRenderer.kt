@@ -11,6 +11,7 @@ import io.github.sophanitkeo.editingapp.core.model.FontId
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
 import io.github.sophanitkeo.editingapp.core.model.Rgba
 import io.github.sophanitkeo.editingapp.core.model.RouteOverlay
+import io.github.sophanitkeo.editingapp.core.model.RouteStickerOverlay
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
 import io.github.sophanitkeo.editingapp.core.model.Sport
 import io.github.sophanitkeo.editingapp.core.model.StatsOverlay
@@ -29,9 +30,10 @@ import kotlin.math.sin
 /**
  * The canvas overlays are drawn on: [width]×[height] pixels. With [placeholders], overlays that have nothing to show
  * yet, such as a race clock that hasn't been set or stats without numbers, appear faded so they can be found and
- * edited; videos and saved photos leave them out.
+ * edited; videos and saved photos leave them out. Without [shadows], graphics that can do without soft shadows leave
+ * them out, for pictures whose see-through pixels can't be partly see-through, as in a GIF.
  */
-data class OverlayTarget(val width: Int, val height: Int, val placeholders: Boolean = false) {
+data class OverlayTarget(val width: Int, val height: Int, val placeholders: Boolean = false, val shadows: Boolean = true) {
     /** 1% of the short edge: graphics are measured in it, so they look the same at every size and shape. */
     val unit: Float get() = min(width, height) / 100f
 }
@@ -152,6 +154,7 @@ class OverlayRenderer(
             is StatsOverlay -> StatsLayout.of(overlay, item.stats ?: overlay.fields, sport, strings, kit)
             is RaceClockOverlay -> ClockLayout.of(overlay, item.clockText, kit)
             is RouteOverlay -> RouteLayout.of(overlay, item.route, kit)
+            is RouteStickerOverlay -> RouteStickerLayout.of(overlay, item.route, item.stats, sport, strings, kit)
         }
         layouts[key] = layout
         return layout

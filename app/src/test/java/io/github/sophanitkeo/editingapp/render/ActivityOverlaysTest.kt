@@ -34,10 +34,6 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.util.Locale
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.hypot
-import kotlin.math.sin
 
 /** A watch activity's data over footage: live stats, the route seen from above and the elevation profile. */
 @RunWith(AndroidJUnit4::class)
@@ -47,30 +43,7 @@ class ActivityOverlaysTest {
     private val context = ApplicationProvider.getApplicationContext<android.content.Context>()
     private val renderer = OverlayRenderer(OverlayFonts(context), OverlayStrings.from(context.resources), Locale.US)
 
-    /** A ten-minute loop around a park, over two hills, at about 3.3 m/s. */
-    private val loop: ActivityTrack = run {
-        val points = mutableListOf<TestFit.Point>()
-        var distance = 0.0
-        var last: Pair<Double, Double>? = null
-        for (second in 0..600) {
-            val t = 2 * PI * second / 600
-            // A rounded, lopsided loop of about 2 km.
-            val north = 260 * sin(t) + 60 * sin(2 * t)
-            val east = 380 * cos(t) - 40 * cos(3 * t)
-            last?.let { (n, e) -> distance += hypot(north - n, east - e) }
-            last = north to east
-            points += TestFit.Point(
-                seconds = second,
-                latitude = 11.55 + north / 111_320.0,
-                longitude = 104.92 + east / (111_320.0 * cos(11.55 * PI / 180)),
-                distanceM = distance,
-                altitudeM = 12 + 9 * sin(2 * t + 0.6) + 4 * sin(5 * t),
-                speedMps = 3.3,
-                heartRate = 150 + (second / 60),
-            )
-        }
-        ActivityFiles.read(TestFit.activity(points))
-    }
+    private val loop: ActivityTrack = TestTracks.parkLoop
 
     private val link = ActivityFiles.linkTo(loop, "loop.fit", "Park loop", ActivitySource.FILE)
 

@@ -160,7 +160,30 @@ data class FocusEffect(
 )
 
 @Serializable
-enum class PhotoFormat { JPEG, PNG }
+enum class PhotoFormat {
+    JPEG,
+    PNG,
+
+    /** The linked watch activity's route drawing itself: over the photo, or alone on a see-through background. */
+    GIF,
+}
+
+/** What an animated GIF of the route shows. */
+@Serializable
+enum class GifStyle {
+    /** The photo with its layers, the activity's ones drawing themselves. */
+    OVER_PHOTO,
+
+    /** The route sticker alone, on a see-through background, to put on stories. */
+    SEE_THROUGH,
+}
+
+@Serializable
+data class GifSettings(
+    val style: GifStyle = GifStyle.OVER_PHOTO,
+    /** The see-through sticker's color; null takes the photo's route sticker's, or white. */
+    val color: Rgba? = null,
+)
 
 @Serializable
 data class PhotoExportSettings(
@@ -168,6 +191,7 @@ data class PhotoExportSettings(
     /** 1..100 */
     val jpegQuality: Int = 92,
     val maxLongEdgePx: Int = 4096,
+    val gif: GifSettings = GifSettings(),
 )
 
 /** An edited photo. The original file is never changed; edits are re-applied on export. */
@@ -189,7 +213,12 @@ data class PhotoProject(
     val flipHorizontal: Boolean = false,
     val crop: CropSpec = CropSpec(),
     val look: Look = Look(),
+    /** Bottom to top. */
     val overlays: List<OverlayItem> = emptyList(),
+    /** Overlays left off the photo for now, by ID: they stay in the project, ready to show again. */
+    val hiddenOverlayIds: Set<String> = emptySet(),
+    /** Overlays that stay where they are, by ID: fingers on the photo pass through them. */
+    val lockedOverlayIds: Set<String> = emptySet(),
     val focus: FocusEffect = FocusEffect(),
     val export: PhotoExportSettings = PhotoExportSettings(),
     /** When the photo was taken, from its metadata. Finds the photo's moment in a watch activity. */

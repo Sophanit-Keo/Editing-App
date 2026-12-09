@@ -8,6 +8,9 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
+import io.github.sophanitkeo.editingapp.core.activity.ActivityFiles
+import io.github.sophanitkeo.editingapp.core.activity.ActivityStats
+import io.github.sophanitkeo.editingapp.core.model.ActivitySource
 import io.github.sophanitkeo.editingapp.core.model.CropAspect
 import io.github.sophanitkeo.editingapp.core.model.FilterId
 import io.github.sophanitkeo.editingapp.core.model.FocusEffect
@@ -19,15 +22,19 @@ import io.github.sophanitkeo.editingapp.core.model.Sport
 import io.github.sophanitkeo.editingapp.core.model.StatField
 import io.github.sophanitkeo.editingapp.core.model.StatType
 import io.github.sophanitkeo.editingapp.core.model.StatsOverlay
+import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.photo.PhotoEdits
 import io.github.sophanitkeo.editingapp.core.photo.PhotoGeometry
+import io.github.sophanitkeo.editingapp.core.photo.PhotoLayers
+import io.github.sophanitkeo.editingapp.core.photo.PhotoOverlays
 import io.github.sophanitkeo.editingapp.core.photo.PhotoTemplate
 import io.github.sophanitkeo.editingapp.core.photo.PhotoTemplates
 import io.github.sophanitkeo.editingapp.photo.FocusPainter
 import io.github.sophanitkeo.editingapp.render.OverlayFonts
 import io.github.sophanitkeo.editingapp.render.OverlayRenderer
 import io.github.sophanitkeo.editingapp.render.OverlayStrings
+import io.github.sophanitkeo.editingapp.render.TestTracks
 import io.github.sophanitkeo.editingapp.ui.theme.EditingAppTheme
 import org.junit.Rule
 import org.junit.Test
@@ -161,5 +168,46 @@ class PhotoEditorScreenshotTest {
         )
         show(PhotoEditorUiState(loading = false, project = tennis, selectedOverlayId = "t0", canUndo = true))
         compose.onRoot().captureRoboImage("src/test/screenshots/photo_editor_result.png")
+    }
+
+    /** [project] cropped for a feed, its race result laid out, with the run's route sticker over the sky. */
+    private fun withRouteSticker(): PhotoProject {
+        val portrait = withTemplate(PhotoEdits.setCropAspect(project, CropAspect.RATIO_4_5), PhotoTemplate.RACE_RESULT)
+        val link = ActivityFiles.linkTo(TestTracks.parkLoop, "loop.fit", "Morning run", ActivitySource.FILE)
+        val sticker = PhotoOverlays.routeSticker("s", ActivityStats.stickerFields(Sport.RUNNING, link.summary), UnitSystem.METRIC)
+            .copy(transform = Transform(centerX = 0.5f, centerY = 0.19f, scale = 0.6f))
+        return portrait.copy(activity = link, overlays = portrait.overlays + sticker)
+    }
+
+    @Test
+    fun layers() {
+        val photo = withRouteSticker()
+        // The result's label hidden for now, and the sticker locked in place.
+        val label = PhotoLayers.topFirst(photo)[3].id
+        val layered = PhotoLayers.setLocked(PhotoLayers.setHidden(photo, label, true), "s", true)
+        show(
+            PhotoEditorUiState(
+                loading = false,
+                project = layered,
+                panel = PhotoPanel.LAYERS,
+                activityTrack = TestTracks.parkLoop,
+                canUndo = true,
+            ),
+        )
+        compose.onRoot().captureRoboImage("src/test/screenshots/photo_editor_layers.png")
+    }
+
+    @Test
+    fun routeSticker() {
+        show(
+            PhotoEditorUiState(
+                loading = false,
+                project = withRouteSticker(),
+                selectedOverlayId = "s",
+                activityTrack = TestTracks.parkLoop,
+                canUndo = true,
+            ),
+        )
+        compose.onRoot().captureRoboImage("src/test/screenshots/photo_editor_route_sticker.png")
     }
 }

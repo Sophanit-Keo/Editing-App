@@ -53,6 +53,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.sophanitkeo.editingapp.R
+import io.github.sophanitkeo.editingapp.core.activity.ActivityStats
+import io.github.sophanitkeo.editingapp.core.model.ActivityLink
+import io.github.sophanitkeo.editingapp.core.model.ActivitySummary
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
 import io.github.sophanitkeo.editingapp.core.model.ClockFormat
@@ -64,6 +67,7 @@ import io.github.sophanitkeo.editingapp.core.model.Player
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
 import io.github.sophanitkeo.editingapp.core.model.Rgba
 import io.github.sophanitkeo.editingapp.core.model.RouteOverlay
+import io.github.sophanitkeo.editingapp.core.model.RouteStickerOverlay
 import io.github.sophanitkeo.editingapp.core.model.RouteStyle
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardConfig
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardKind
@@ -130,14 +134,18 @@ sealed interface OverlayContext {
     /** A watch activity is linked, so stats can follow it. */
     val hasActivity: Boolean get() = false
 
+    /** The linked watch activity, when there is one: its totals fill in a route sticker's stats. */
+    val activity: ActivityLink? get() = null
+
     /** On a video, scoreboards count points and race clocks are set at [playheadUs]. */
     class Video(val project: VideoProject, val playheadUs: () -> Long) : OverlayContext {
         override val sport: Sport get() = project.sport
         override val hasActivity: Boolean get() = project.activity != null
+        override val activity: ActivityLink? get() = project.activity
     }
 
     /** On a photo, a scoreboard shows a result typed in. */
-    class Photo(override val sport: Sport) : OverlayContext
+    class Photo(override val sport: Sport, override val activity: ActivityLink? = null) : OverlayContext
 }
 
 /** The tools for the selected overlay, shown instead of the tool bar. */
@@ -167,6 +175,7 @@ fun OverlayPanel(
         is BadgeOverlay -> BadgePanel(overlay, actions, modifier)
         is StickerOverlay -> StickerPanel(overlay, actions, modifier)
         is RouteOverlay -> RoutePanel(overlay, actions, modifier)
+        is RouteStickerOverlay -> RouteStickerPanel(overlay, context.activity?.summary, actions, modifier)
     }
 }
 
@@ -846,6 +855,82 @@ private fun RoutePanel(overlay: RouteOverlay, actions: OverlayPanelActions, modi
                 1 -> ColorSwatches(overlay.color, onPick = { actions.onUpdate(overlay.copy(color = it)) })
                 else -> ColorSwatches(overlay.accent, onPick = { actions.onUpdate(overlay.copy(accent = it)) })
             }
+        }
+    }
+}
+
+/** The stats a route sticker can show, in the order they show. */
+private val STICKER_STATS = listOf(
+    StatType.DISTANCE,
+    StatType.PACE,
+    StatType.SPEED,
+    StatType.ELEVATION_GAIN,
+    StatType.TIME,
+    StatType.HEART_RATE,
+    StatType.POWER,
+    StatType.CADENCE,
+)
+
+/**
+ * A route sticker: which of the activity's totals ([summary]) show under the route, in which units, and its one
+ * color. Up to [RouteStickerOverlay.MAX_FIELDS] stats fit; the activity's values are filled in, nothing to type.
+ */
+@Composable
+private fun RouteStickerPanel(overlay: RouteStickerOverlay, summary: ActivitySummary?, actions: OverlayPanelActions, modifier: Modifier) {
+    var tab by rememberSaveable(overlay.id) { mutableIntStateOf(0) }
+    OverlayPanelFrame(
+        tabs = listOf(R.string.panel_tab_stats, R.string.panel_tab_color),
+        tab = tab,
+        onTab = { tab = it },
+        onDelete = actions.onDelete,
+        onDone = actions.onDone,
+        modifier = modifier,
+    ) {
+        if (tab == 0) {
+            val shown = overlay.fields.map { it.stat }.toSet()
+            val full = overlay.fields.size >= RouteStickerOverlay.MAX_FIELDS
+            Column {
+                ToolRow {
+                    STICKER_STATS.forEach { stat ->
+                        val total = summary?.let { ActivityStats.total(stat, it) }
+                        val selected = stat in shown
+                        if (selected || total != null) {
+                            ChoiceChip(
+                                selected = selected,
+                                label = stringResource(OverlayStrings.statRes(stat)),
+                                onClick = {
+                                    val fields = if (selected) {
+                                        overlay.fields.filter { it.stat != stat }
+                                    } else {
+                                        (overlay.fields + StatField(stat, total)).sortedBy { field ->
+                                            STICKER_STATS.indexOf(field.stat).takeIf { it >= 0 } ?: STICKER_STATS.size
+                                        }
+                                    }
+                                    actions.onUpdate(overlay.copy(fields = fields))
+                                },
+                                enabled = selected || !full,
+                            )
+                        }
+                    }
+                    ToolDivider()
+                    ChoiceChip(overlay.units == UnitSystem.METRIC, R.string.stats_units_metric) {
+                        actions.onUpdate(overlay.copy(units = UnitSystem.METRIC))
+                    }
+                    ChoiceChip(overlay.units == UnitSystem.IMPERIAL, R.string.stats_units_imperial) {
+                        actions.onUpdate(overlay.copy(units = UnitSystem.IMPERIAL))
+                    }
+                }
+                if (full) {
+                    Text(
+                        stringResource(R.string.route_sticker_stats_full),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
+            }
+        } else {
+            ToolRow { ColorSwatches(overlay.color, onPick = { actions.onUpdate(overlay.copy(color = it)) }) }
         }
     }
 }

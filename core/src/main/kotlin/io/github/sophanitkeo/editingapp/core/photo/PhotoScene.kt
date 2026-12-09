@@ -1,13 +1,16 @@
 package io.github.sophanitkeo.editingapp.core.photo
 
+import io.github.sophanitkeo.editingapp.core.activity.ActivityStats
 import io.github.sophanitkeo.editingapp.core.activity.ActivitySync
 import io.github.sophanitkeo.editingapp.core.activity.ActivityTrack
+import io.github.sophanitkeo.editingapp.core.activity.ReplayMoment
 import io.github.sophanitkeo.editingapp.core.model.FinalSetFormat
 import io.github.sophanitkeo.editingapp.core.model.MatchResult
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.PhotoProject
 import io.github.sophanitkeo.editingapp.core.model.Player
 import io.github.sophanitkeo.editingapp.core.model.RouteOverlay
+import io.github.sophanitkeo.editingapp.core.model.RouteStickerOverlay
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardKind
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
 import io.github.sophanitkeo.editingapp.core.model.TennisRules
@@ -21,27 +24,54 @@ import io.github.sophanitkeo.editingapp.core.sports.TiebreakKind
 import kotlin.math.max
 
 /**
- * What's drawn over a photo: every overlay, bottom to top, with scoreboards showing their typed-in results and routes
- * drawn from the linked watch activity ([track], read from its file), marked where the photo was taken.
+ * What's drawn over a photo: every overlay not hidden, bottom to top, with scoreboards showing their typed-in results
+ * and routes drawn from the linked watch activity ([track], read from its file), marked where the photo was taken.
+ *
+ * With a [ReplayMoment], the overlays showing the activity show that moment of a replay instead, as an animated GIF
+ * does: routes mark where the athlete was then, and route stickers draw the way so far and count their totals up.
  */
 object PhotoScene {
 
-    fun of(project: PhotoProject, track: ActivityTrack? = null): OverlayScene =
-        OverlayScene(project.overlays.map { itemOf(it, project, track) }, sport = project.sport)
+    fun of(project: PhotoProject, track: ActivityTrack? = null, replay: ReplayMoment? = null): OverlayScene =
+        OverlayScene(PhotoLayers.visible(project).map { itemOf(it, project, track, replay) }, sport = project.sport)
 
-    fun itemOf(overlay: OverlayItem, project: PhotoProject? = null, track: ActivityTrack? = null): SceneItem = when (overlay) {
+    fun itemOf(
+        overlay: OverlayItem,
+        project: PhotoProject? = null,
+        track: ActivityTrack? = null,
+        replay: ReplayMoment? = null,
+    ): SceneItem = when (overlay) {
         is ScoreboardOverlay -> SceneItem(overlay, score = MatchResults.scoreOf(overlay))
-        is RouteOverlay -> SceneItem(overlay, route = track?.let { routeOf(overlay, project, it) })
+        is RouteOverlay -> SceneItem(overlay, route = track?.let { routeOf(overlay, project, it, replay) })
+        is RouteStickerOverlay -> stickerOf(overlay, track, replay)
         else -> SceneItem(overlay)
     }
 
-    private fun routeOf(overlay: RouteOverlay, project: PhotoProject?, track: ActivityTrack): RouteFrame? {
-        val moment = if (overlay.showProgress && project != null) {
-            project.activity?.let { ActivitySync.photoMoment(project, it) }
-        } else {
-            null
+    /** Whether [overlay] moves in a replay: routes marking where the athlete is, and route stickers. */
+    fun movesInReplay(overlay: OverlayItem): Boolean = when (overlay) {
+        is RouteOverlay -> overlay.showProgress
+        is RouteStickerOverlay -> true
+        else -> false
+    }
+
+    private fun routeOf(overlay: RouteOverlay, project: PhotoProject?, track: ActivityTrack, replay: ReplayMoment?): RouteFrame? {
+        val moment = when {
+            !overlay.showProgress -> null
+            replay != null -> replay.epochMs
+            project != null -> project.activity?.let { ActivitySync.photoMoment(project, it) }
+            else -> null
         }
         return RouteFrame.of(track, overlay.style, moment)
+    }
+
+    private fun stickerOf(sticker: RouteStickerOverlay, track: ActivityTrack?, replay: ReplayMoment?): SceneItem {
+        val shape = track?.route
+        if (track == null || shape == null || replay == null || replay.finished) {
+            return SceneItem(sticker, route = shape?.let(RouteFrame::whole))
+        }
+        val held = track.heldWithin(replay.epochMs) ?: track.endEpochMs
+        val route = RouteFrame(shape, track.routeMarkerAt(held), shape.reachedCount(held))
+        return SceneItem(sticker, stats = ActivityStats.countedUp(sticker.fields, track, held), route = route)
     }
 }
 
