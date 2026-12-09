@@ -11,6 +11,7 @@ import io.github.sophanitkeo.editingapp.core.model.Easing
 import io.github.sophanitkeo.editingapp.core.model.Key
 import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
 import io.github.sophanitkeo.editingapp.core.model.Rgba
+import io.github.sophanitkeo.editingapp.core.render.ClipMotion
 import io.github.sophanitkeo.editingapp.core.render.MusicPlan
 import io.github.sophanitkeo.editingapp.core.render.VolumeTrack
 import io.github.sophanitkeo.editingapp.media.audio.ConstantGain
@@ -43,7 +44,7 @@ class MediaEffectsTest {
     fun `a clip's volume follows its keyframes, at the moments of its source they're at`() {
         // From 2 s of its file at half speed: silent at 2 s of the file, full from 6 s, so full 8 s in.
         val track = VolumeTrack(listOf(Key(2 * sec, 0f, Easing.LINEAR), Key(6 * sec, 1f)))
-        val gain = KeyedGain(track, clipStartUs = 2 * sec, speed = 0.5f)
+        val gain = KeyedGain(track) { ClipMotion.sourceUs(clipStartUs = 2 * sec, speed = 0.5f, offsetUs = it) }
         assertEquals(0f, gain.getGainFactorAtSamplePosition(0, rate))
         // 2 s in shows 3 s of the file: a quarter of the way up.
         assertEquals(0.25f, gain.getGainFactorAtSamplePosition(2L * rate, rate), 1e-4f)
@@ -52,7 +53,7 @@ class MediaEffectsTest {
         // Back to the start, as after a seek.
         assertEquals(0.25f, gain.getGainFactorAtSamplePosition(2L * rate, rate), 1e-4f)
         assertEquals(C.TIME_UNSET, gain.isUnityUntil(0, rate))
-        val full = KeyedGain(VolumeTrack(listOf(Key(0, 1f), Key(sec, 1f))), 0, 1f)
+        val full = KeyedGain(VolumeTrack(listOf(Key(0, 1f), Key(sec, 1f)))) { it }
         assertEquals(C.TIME_END_OF_SOURCE, full.isUnityUntil(0, rate))
     }
 

@@ -27,6 +27,7 @@ personal API key, the app fetches your watch activities from Garmin to show thei
 | Photos as layers | **Built and unit-tested.** Add other photos from the gallery on a photo, several at once, and move, size, turn, reorder, hide and lock them like the rest. Cut the person out of one (found on the phone by ML Kit, as Focus finds the athlete), with an outline that follows their shape; frame one with square, rounded or round corners, a border and a soft shadow; make one see-through; and crop it with the same shapes as the photo. Not yet tried on a phone. |
 | Keyframes and animations | **Built and unit-tested.** Every overlay on a video can move: add keyframes at the playhead with the button by the time, move, size, turn or fade the overlay there, and it goes from one to the next linearly, easing in, easing out, smoothly, or holding until the next. Keyframes show as diamonds on the timeline. An Animate tab on each overlay gives it an animation in and out (fade, slides, pop, zoom, spin, and typewriter for text), a movement that repeats (pulse, float, swing, shake) and its opacity; the preview plays them as you pick them. Exports draw them with the same code. Not yet tried on a phone. |
 | Zoom, pan and clip keyframes | **Built and unit-tested.** Zoom on a selected clip: pinch and drag the picture on the preview, or use the slider, to zoom in up to 5× and choose what's in the middle; or tap Zoom in, Zoom out or a pan for a slow camera move across the whole clip. Keyframes make it move while the clip plays, and the look and the volume get keyframes the same way: a filter that changes partway through, or sound that fades down under a moment and back up. The keyframe buttons and the diamonds on the clip work as they do for overlays. The preview follows a finger on the picture without reloading. Not yet tried on a phone. |
+| Speed ramps | **Built and unit-tested.** A clip's speed can change while it plays. Tap Hero or Bullet time to slow down around the moment at the playhead and speed back up, or Fast start, Fast end, Slow finish or Montage; or add speed keyframes and set a speed at each, from 0.125× to 4×, easing from one to the next. As the speed changes, the frame under the playhead stays put. The preview and exports play the same ramp, the sound slowing down and speeding up with the picture, and the clip's bar shows its range, such as 0.3×–1×. Not yet tried on a phone. |
 | Open-source licenses | **Done.** Settings lists every font, song, library and service the app ships, with its license. |
 | Trying it on a phone | **Next.** The app hasn't run on a real phone yet: [docs/PHONE_TEST.md](docs/PHONE_TEST.md) is the checklist. |
 
@@ -73,12 +74,16 @@ Three frames of a route GIF, read back from the saved file: <img src="app/src/te
 |---|---|---|
 | <img src="app/src/test/screenshots/video_editor_keyframes.png" width="240" alt="MATCH POINT selected on its second keyframe, grown and higher than at its first: diamonds on its timeline bar, and the keyframe buttons by the time"> | <img src="app/src/test/screenshots/video_editor_animate.png" width="240" alt="The Animate tab of the text's panel: In set to Pop, with Out, Loop and Opacity, the animations and their length"> | <img src="app/src/test/screenshots/video_editor_framing.png" width="240" alt="The Zoom and pan panel of a photo that closes in over its three seconds: 1.3 times halfway, two diamonds on its timeline bar, and the camera moves"> |
 
+| Speed | Speed ramp |
+|---|---|
+| <img src="app/src/test/screenshots/video_editor_speed.png" width="240" alt="The Speed panel of a clip at a quarter of its speed: the slider, the speeds, the ramps, and how slow it stays smooth"> | <img src="app/src/test/screenshots/video_editor_speed_ramp.png" width="240" alt="A hero ramp on a rally: 0.3 times at the playhead, four diamonds on the clip's bar, which reads 0.3× to 1×"> |
+
 Every reference screenshot is in [app/src/test/screenshots](app/src/test/screenshots).
 
 ## What the core does
 
 - **Timeline:** clips play back to back on one track. The core converts between timeline time and source time, and
-  handles trims and speed changes from 0.1× to 4×.
+  handles trims, speeds from 0.1× to 4×, and speed ramps within a clip.
 - **Video edits:** add, remove, duplicate, reorder, trim and split clips. Set speed, volume, look and zoom per clip.
   - *Instant replay* re-inserts the last seconds in slow motion with a REPLAY badge.
   - *Freeze frame* holds the current frame as a still.
@@ -125,6 +130,13 @@ Every reference screenshot is in [app/src/test/screenshots](app/src/test/screens
   slide, two filters cross-fade and the volume ramps. Zooming and moving never show more of the background than the
   canvas's fit already does. A freeze frame keeps the framing and look of its moment, and a muted replay drops the
   volume keyframes.
+- **Speed ramps:** a video's speed can have keyframes too, easing from one to the next in doublings, so halfway from
+  0.25× to 4× is 1×. The clip plays in short spans of one speed, a thirtieth of a second of what was filmed each, as
+  Media3 plays a changing speed, so its length on the timeline and every moment of it match what plays, to the
+  microsecond. Keyframes, overlays tied to moments of the footage, the race clock, watch data, splits, trims and
+  freeze frames all follow the ramp. Six ramps come ready-made: hero and bullet time slow down around a moment and
+  speed back up, fast start and fast end, a slow finish, and a montage that goes fast and slow by turns. A ramp can't
+  make a clip shorter than the shortest a clip can be, and a replay plays at its own speed.
 - **Photo layers:** a photo's overlays in drawing order, each of which can move to another place, be hidden or be
   locked in place, in one undo step. Other photos added as layers are placed a little apart when several come at once,
   cropped with the photo's own crop shapes (a circle crops square), framed or cut out to the person in them, and keep

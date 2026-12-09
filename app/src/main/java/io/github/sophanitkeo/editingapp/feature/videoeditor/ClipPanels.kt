@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.AssistChip
@@ -38,8 +39,10 @@ import androidx.compose.ui.unit.dp
 import io.github.sophanitkeo.editingapp.R
 import io.github.sophanitkeo.editingapp.core.model.Clip
 import io.github.sophanitkeo.editingapp.core.model.Framing
+import io.github.sophanitkeo.editingapp.core.render.SpeedRamp
 import io.github.sophanitkeo.editingapp.core.sports.SlowMotion
 import io.github.sophanitkeo.editingapp.core.timeline.FramingPreset
+import io.github.sophanitkeo.editingapp.core.timeline.SpeedRampPreset
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.ValueSlider
 import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.speedLabel
 import java.util.Locale
@@ -106,26 +109,41 @@ private fun PanelHeader(title: String, value: String, onDone: () -> Unit, action
     }
 }
 
+/** What the speed panel can ask for. Defaults do nothing, for previews and tests. */
+class SpeedPanelActions(
+    /** The speed at the playhead as the slider moves: continuous, until [onSpeedFinished]. */
+    val onSpeed: (Float) -> Unit = {},
+    val onSpeedFinished: () -> Unit = {},
+    /** A tapped speed, set as the slider would set it: one undo step. */
+    val onPreset: (Float) -> Unit = {},
+    /** A ramp over the whole clip: one undo step, then the clip plays. */
+    val onRamp: (SpeedRampPreset) -> Unit = {},
+    /** Back to normal speed all the way through, without a ramp. */
+    val onReset: () -> Unit = {},
+    val onDone: () -> Unit = {},
+)
+
 /**
- * Speed of the selected clip: a slider from 0.125× to 4×, one-tap presets, and how slow the footage can go before
- * motion turns choppy, from the frame rate it was filmed at.
+ * How fast the selected clip plays at the playhead: a slider from 0.125× to 4×, one-tap speeds, one-tap ramps that
+ * slow the clip down and speed it up as it plays, and how slow the footage can go before motion turns choppy, from the
+ * frame rate it was filmed at. Without speed keyframes the slider sets the speed of the whole clip; with them, a ramp's
+ * included, it sets the keyframe at the playhead, added if there's none.
+ *
+ * @param speed how fast the clip plays at the playhead.
  */
 @Composable
-fun SpeedPanel(
-    clip: Clip,
-    outputFps: Int,
-    onSpeedChange: (Float) -> Unit,
-    onSpeedChangeFinished: () -> Unit,
-    onPreset: (Float) -> Unit,
-    onDone: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
+fun SpeedPanel(clip: Clip, speed: Float, outputFps: Int, actions: SpeedPanelActions, modifier: Modifier = Modifier) {
+    val ramped = clip.keyframes.speed.isNotEmpty()
     Column(modifier.padding(start = 16.dp, end = 4.dp, bottom = 8.dp)) {
-        PanelHeader(stringResource(R.string.panel_speed), speedLabel(clip.speed), onDone)
+        PanelHeader(stringResource(R.string.panel_speed), speedLabel(speed), actions.onDone) {
+            IconButton(onClick = actions.onReset, enabled = ramped || clip.speed != 1f) {
+                Icon(Icons.Filled.RestartAlt, contentDescription = stringResource(R.string.speed_reset))
+            }
+        }
         ValueSlider(
-            value = SpeedScale.toPosition(clip.speed),
-            onValueChange = { onSpeedChange(SpeedScale.fromPosition(it)) },
-            onValueChangeFinished = onSpeedChangeFinished,
+            value = SpeedScale.toPosition(speed),
+            onValueChange = { actions.onSpeed(SpeedScale.fromPosition(it)) },
+            onValueChangeFinished = actions.onSpeedFinished,
             modifier = Modifier.padding(end = 12.dp),
         )
         Row(
@@ -136,8 +154,8 @@ fun SpeedPanel(
         ) {
             SlowMotion.SPEED_PRESETS.forEach { preset ->
                 FilterChip(
-                    selected = abs(clip.speed - preset) < 0.001f,
-                    onClick = { onPreset(preset) },
+                    selected = abs(speed - preset) < 0.001f,
+                    onClick = { actions.onPreset(preset) },
                     label = { Text(speedLabel(preset)) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MaterialTheme.colorScheme.primary,
@@ -146,10 +164,32 @@ fun SpeedPanel(
                 )
             }
         }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(R.string.speed_ramps),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            SpeedRampPreset.entries.forEach { preset ->
+                AssistChip(
+                    onClick = { actions.onRamp(preset) },
+                    label = { Text(stringResource(rampLabel(preset))) },
+                    leadingIcon = { Icon(Icons.Filled.Speed, contentDescription = null) },
+                    colors = AssistChipDefaults.assistChipColors(leadingIconContentColor = MaterialTheme.colorScheme.primary),
+                )
+            }
+        }
         val fps = clip.media.frameRate
         if (fps > 0f) {
             val slowest = speedLabel(SlowMotion.minSmoothSpeed(fps, outputFps))
-            val smooth = SlowMotion.isSmooth(fps, clip.speed, outputFps)
+            // A ramp is as smooth as its slowest part.
+            val smooth = SlowMotion.isSmooth(fps, SpeedRamp.of(clip)?.slowest ?: clip.speed, outputFps)
             Text(
                 stringResource(
                     if (smooth) R.string.speed_smooth_hint else R.string.speed_choppy_hint,
@@ -162,6 +202,16 @@ fun SpeedPanel(
             )
         }
     }
+}
+
+@StringRes
+private fun rampLabel(preset: SpeedRampPreset): Int = when (preset) {
+    SpeedRampPreset.HERO -> R.string.ramp_hero
+    SpeedRampPreset.BULLET -> R.string.ramp_bullet
+    SpeedRampPreset.FAST_START -> R.string.ramp_fast_start
+    SpeedRampPreset.FAST_END -> R.string.ramp_fast_end
+    SpeedRampPreset.SLOW_FINISH -> R.string.ramp_slow_finish
+    SpeedRampPreset.MONTAGE -> R.string.ramp_montage
 }
 
 /**

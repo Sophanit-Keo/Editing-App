@@ -62,6 +62,8 @@ import io.github.sophanitkeo.editingapp.core.store.ProjectStore
 import io.github.sophanitkeo.editingapp.core.timeline.ClipKeyEdits
 import io.github.sophanitkeo.editingapp.core.timeline.FramingPreset
 import io.github.sophanitkeo.editingapp.core.timeline.MissingMedia
+import io.github.sophanitkeo.editingapp.core.timeline.SpeedRampPreset
+import io.github.sophanitkeo.editingapp.core.timeline.TimelineMath
 import io.github.sophanitkeo.editingapp.data.ActivityStore
 import io.github.sophanitkeo.editingapp.data.ProbedAudio
 import io.github.sophanitkeo.editingapp.data.ProbedMedia
@@ -114,6 +116,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.io.IOException
 import java.time.LocalDate
+import kotlin.math.abs
 
 /** Stands in for the Media3 preview: records what the editor asks of it. */
 private class FakePreview : ProjectPreview {
@@ -432,6 +435,73 @@ class VideoEditorViewModelTest {
         vm.undo()
         assertEquals(1f, vm.clip("b").speed)
         assertFalse(vm.uiState.value.canUndo)
+    }
+
+    @Test
+    fun `speed changes keep the playhead on its frame, and with keyframes change the speed there`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.selectClip("a")
+        vm.openPanel(EditorPanel.SPEED)
+        assertEquals(ClipProperty.SPEED, vm.uiState.value.keyedProperty)
+        // 4 s into "a" shows 4 s of its file; at 2x that's 2 s in, and everything after it comes 5 s sooner.
+        vm.moveTo(4_000_000)
+        vm.setSpeed(2f, final = true)
+        assertEquals(2f, vm.clip("a").speed)
+        assertEquals(2_000_000L, vm.playheadUs.value)
+        assertEquals(12_000_000L, vm.uiState.value.durationUs)
+
+        // A keyframe there, then down to half speed at 6 s of the file as a slider moves: one more keyframe.
+        vm.addKeyframe()
+        vm.moveTo(3_000_000)
+        vm.setSpeed(1f)
+        vm.setSpeed(0.5f)
+        vm.finishContinuousEdit()
+        val keys = vm.clip("a").keyframes.speed
+        assertEquals(listOf(4_000_000L to 2f, 6_000_000L to 0.5f), keys.map { it.atUs to it.value })
+        // The playhead stayed on 6 s of the file, which now plays later.
+        assertEquals(TimelineMath.toTimelineUs(vm.clips, "a", 6_000_000), vm.playheadUs.value)
+        assertTrue(abs(TimelineMath.locate(vm.clips, vm.playheadUs.value)!!.sourceUs - 6_000_000) < 10)
+        assertEquals(TimelineMath.totalDurationUs(vm.clips), vm.uiState.value.durationUs)
+        assertEquals(0.5f, ClipKeyEdits.speedAt(vm.uiState.value.project!!, "a", vm.playheadUs.value))
+
+        // The slider's moves were one step.
+        vm.undo()
+        assertEquals(listOf(2f), vm.clip("a").keyframes.speed.map { it.value })
+    }
+
+    @Test
+    fun `a ramp slows down around the playhead and plays the clip, and reset brings back normal speed`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.selectClip("a")
+        vm.openPanel(EditorPanel.SPEED)
+        vm.moveTo(5_000_000)
+        vm.applySpeedRamp(SpeedRampPreset.HERO)
+        val keys = vm.clip("a").keyframes.speed
+        assertEquals(listOf(1f, 0.3f, 0.3f, 1f), keys.map { it.value })
+        assertEquals(5_000_000L, (keys[1].atUs + keys[2].atUs) / 2)
+        assertTrue(vm.uiState.value.durationUs > 17_000_000L)
+        // It plays "a" from its start.
+        assertEquals(0L, vm.playheadUs.value)
+        assertTrue(preview.state.value.playWhenReady)
+        vm.pause()
+
+        // Reset at 3 s of the file: no ramp, 1x, and the playhead still on that frame.
+        vm.moveTo(TimelineMath.toTimelineUs(vm.clips, "a", 3_000_000)!!)
+        vm.resetSpeed()
+        assertTrue(vm.clip("a").keyframes.speed.isEmpty())
+        assertEquals(1f, vm.clip("a").speed)
+        assertEquals(17_000_000L, vm.uiState.value.durationUs)
+        assertTrue(abs(vm.playheadUs.value - 3_000_000) < 10)
+        vm.undo()
+        assertEquals(keys, vm.clip("a").keyframes.speed)
+
+        // A photo has no speed: the panel doesn't follow the selection to one.
+        vm.selectClip("c")
+        assertNull(vm.uiState.value.panel)
+        vm.selectClip("b")
+        vm.openPanel(EditorPanel.SPEED)
+        vm.selectClip("a")
+        assertEquals(EditorPanel.SPEED, vm.uiState.value.panel)
     }
 
     @Test
@@ -1707,9 +1777,9 @@ class VideoEditorViewModelTest {
         val vm = editor()
         vm.selectClip("a")
         vm.moveTo(2_000_000)
-        // With no panel open, or one whose setting keyframes don't change, there's nothing for them to work on.
+        // With no panel open, or one about the cut rather than the clip, there's nothing for them to work on.
         vm.addKeyframe()
-        vm.openPanel(EditorPanel.SPEED)
+        vm.openPanel(EditorPanel.TRANSITION)
         assertNull(vm.uiState.value.keyedProperty)
         vm.addKeyframe()
         assertEquals(ClipKeyframes.NONE, vm.clip("a").keyframes)

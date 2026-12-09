@@ -104,7 +104,14 @@ object CompositionFactory {
         val builder = EditedMediaItem.Builder(mediaItem)
             // The player needs every item's full length up front, before clipping and speed.
             .setDurationUs(segment.sourceDurationUs.coerceAtLeast(1))
-        if (!isImage && segment.speed != 1f) builder.setSpeed(ConstantSpeed(segment.speed))
+        if (!isImage) {
+            // A ramp plays its speeds span by span; Media3 times the clip's frames and sound by the same spans.
+            val ramp = segment.ramp
+            when {
+                ramp != null -> builder.setSpeed(RampSpeed(ramp))
+                segment.speed != 1f -> builder.setSpeed(ConstantSpeed(segment.speed))
+            }
+        }
         if (segment.removeAudio) builder.setRemoveAudio(true)
         if (isImage) {
             builder.setFrameRate(if (purpose == Purpose.EXPORT) plan.maxFrameRate else PREVIEW_IMAGE_FRAME_RATE)
@@ -139,7 +146,7 @@ object CompositionFactory {
         if (segment.volumeKeys.isNotEmpty()) {
             val track = VolumeTrack(segment.volumeKeys)
             if (track.isUnity) return emptyList()
-            return listOf(GainProcessor(KeyedGain(track, segment.clipStartUs, segment.speed)))
+            return listOf(GainProcessor(KeyedGain(track, segment::sourceUs)))
         }
         return if (segment.volume < 1f) listOf(GainProcessor(ConstantGain(segment.volume))) else emptyList()
     }

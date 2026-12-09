@@ -81,6 +81,7 @@ import coil3.video.videoFrameMicros
 import io.github.sophanitkeo.editingapp.R
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.Clip
+import io.github.sophanitkeo.editingapp.core.render.SpeedRamp
 import io.github.sophanitkeo.editingapp.core.sports.DurationFormat
 import io.github.sophanitkeo.editingapp.core.timeline.MotionEdits
 import io.github.sophanitkeo.editingapp.feature.videoeditor.TrimEdge
@@ -690,9 +691,20 @@ private fun OverlayLanes(
 private fun clipLabel(clip: Clip): String? {
     val parts = buildList {
         clip.badge?.let { add(badgeLabel(it)) }
-        if (!clip.isImage && clip.speed != 1f) add(speedLabel(clip.speed))
+        speedRangeLabel(clip)?.let(::add)
     }
     return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+}
+
+/** `2×` for a clip at one speed but normal, `0.3×–2×` for a ramp, from its slowest to its fastest; else null. */
+internal fun speedRangeLabel(clip: Clip): String? {
+    if (clip.isImage) return null
+    val ramp = SpeedRamp.of(clip) ?: return if (clip.speed != 1f) speedLabel(clip.speed) else null
+    return when {
+        ramp.slowest != ramp.fastest -> "${speedLabel(ramp.slowest)}–${speedLabel(ramp.fastest)}"
+        ramp.slowest != 1f -> speedLabel(ramp.slowest)
+        else -> null
+    }
 }
 
 private fun badgeLabel(badge: Badge): String = when (badge) {
@@ -1006,7 +1018,7 @@ private class TimelineGestures(
             val event = awaitPointerEvent()
             val change = event.changes.firstOrNull { it.id == down.id }
             if (change == null || !change.pressed) break
-            val deltaUs = ((change.position.x - down.position.x) / pxPerUs * clip.speed).roundToLong()
+            val deltaUs = trimDeltaUs(clip, edge, (change.position.x - down.position.x) / pxPerUs)
             if (deltaUs != lastDeltaUs) {
                 lastDeltaUs = deltaUs
                 when (edge) {

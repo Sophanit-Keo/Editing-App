@@ -114,6 +114,24 @@ deletes its projects.
 - [ ] **(device only)** Play a clip that zooms and pans while its look changes: smooth, without stutter. Export it:
       the zoom, look and volume change exactly as in the preview.
 
+### Speed ramps
+- [ ] Select a video clip and tap Speed. Drag the slider or tap 0.5×: the frame under the playhead stays on screen
+      while the clip gets longer or shorter around it. The clip's bar shows its speed.
+- [ ] Put the playhead on a moment worth slowing down and tap Hero: the clip plays from its start, slows to 0.3×
+      around that moment and speeds back up, then stops at its start. Its bar reads 0.3×–1× and has four diamonds. Try
+      Bullet time, Fast start, Fast end, Slow finish and Montage: each replaces the ramp before it.
+- [ ] Make a ramp by hand: add a speed keyframe with the diamond with a plus, move the playhead on, and drag the slider
+      down: a second keyframe appears there. Play: the speed eases from one to the next. Try Hold on the first.
+- [ ] Reset (the round arrow): the clip plays at 1× again without its ramp, and the frame under the playhead stays.
+- [ ] On a ramped clip, drag both trim handles: the edge follows your finger. Split the clip in its slow part: both
+      parts keep their speeds. Make a replay of a ramped moment: the replay plays at its own speed.
+- [ ] With a race clock or live watch stats over a ramped clip, scrub through its slow part: they show the moments
+      filmed, counting slower as the video slows.
+- [ ] Undo and redo: one step for each slider drag and each ramp.
+- [ ] **(device only)** Play a hero ramp: the picture slows down and speeds up smoothly, and the sound with it, deeper
+      when slow. Listen for clicks or crackle as the speed changes. Seek into the slow part and play from there: the
+      picture and sound stay in step. Export it: the video is as long as the timeline says, and plays as the preview.
+
 ### Look, canvas and music
 - [ ] **(device only)** Look: tap filters and drag Strength and the adjustments while the video is paused. The
       paused frame changes within a moment. Then try it while it plays.

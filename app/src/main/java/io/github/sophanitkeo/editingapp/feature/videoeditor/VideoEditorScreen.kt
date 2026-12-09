@@ -420,8 +420,14 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
                 onTransition = { viewModel.openPanel(EditorPanel.TRANSITION) },
             ),
             onCut = viewModel::openTransition,
-            onSpeedChange = { viewModel.setSpeed(it) },
-            onSpeedPreset = { viewModel.setSpeed(it, final = true) },
+            speedPanel = SpeedPanelActions(
+                onSpeed = { viewModel.setSpeed(it) },
+                onSpeedFinished = viewModel::finishContinuousEdit,
+                onPreset = { viewModel.setSpeed(it, final = true) },
+                onRamp = viewModel::applySpeedRamp,
+                onReset = viewModel::resetSpeed,
+                onDone = viewModel::closePanel,
+            ),
             onVolumeChange = { viewModel.setVolume(it) },
             onToggleMute = viewModel::toggleMute,
             onFrame = viewModel::frameClip,
@@ -562,8 +568,7 @@ class VideoEditorActions(
     val tools: EditorTools = EditorTools(),
     /** A tap on the button of the cut after a clip, on the timeline. */
     val onCut: (clipId: String) -> Unit = {},
-    val onSpeedChange: (Float) -> Unit = {},
-    val onSpeedPreset: (Float) -> Unit = {},
+    val speedPanel: SpeedPanelActions = SpeedPanelActions(),
     val onVolumeChange: (Float) -> Unit = {},
     val onToggleMute: () -> Unit = {},
     /** Fingers moving the selected clip's picture on the preview, while the zoom panel is open. Continuous. */
@@ -952,11 +957,9 @@ private fun BottomTools(state: VideoEditorUiState, playheadUs: () -> Long, actio
         when {
             state.panel == EditorPanel.SPEED && clip != null -> SpeedPanel(
                 clip = clip,
+                speed = rememberAtPlayhead(clip, playheadUs) { ClipKeyEdits.speedAt(project, clip.id, it) ?: clip.speed },
                 outputFps = outputFps,
-                onSpeedChange = actions.onSpeedChange,
-                onSpeedChangeFinished = actions.onContinuousChangeFinished,
-                onPreset = actions.onSpeedPreset,
-                onDone = actions.onClosePanel,
+                actions = actions.speedPanel,
             )
             state.panel == EditorPanel.VOLUME && clip != null -> VolumePanel(
                 clip = clip,

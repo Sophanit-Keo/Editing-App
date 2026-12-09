@@ -3,6 +3,7 @@ package io.github.sophanitkeo.editingapp.media
 import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.audio.GainProcessor
+import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.RgbMatrix
 import androidx.media3.transformer.Composition
@@ -29,7 +30,11 @@ import io.github.sophanitkeo.editingapp.core.model.Transition
 import io.github.sophanitkeo.editingapp.core.model.TransitionType
 import io.github.sophanitkeo.editingapp.core.look.LookMatrix
 import io.github.sophanitkeo.editingapp.core.render.RenderPlanner
+import io.github.sophanitkeo.editingapp.core.render.SpeedRamp
+import io.github.sophanitkeo.editingapp.core.render.VolumeTrack
+import io.github.sophanitkeo.editingapp.core.timeline.TimelineMath
 import io.github.sophanitkeo.editingapp.core.timeline.VideoEdits
+import io.github.sophanitkeo.editingapp.media.audio.KeyedGain
 import io.github.sophanitkeo.editingapp.media.effects.ClipFinish
 import io.github.sophanitkeo.editingapp.media.effects.ClipFraming
 import io.github.sophanitkeo.editingapp.media.effects.LiveClips
@@ -101,12 +106,21 @@ class CompositionFactoryTest {
                 Clip.image("c", "content://media/c", 2_345_678),
                 Clip.video("d", "content://media/d", 4 * sec, landscape).copy(speed = 1.7f, volume = 0f),
                 Clip.video("e", "content://media/e", 3 * sec, landscape),
+                // A speed ramp: Media3 adds up its spans as the timeline does.
+                Clip.video("f", "content://media/f", 9 * sec, landscape).copy(
+                    trimStartUs = 1_111_111,
+                    trimEndUs = 7_654_321,
+                    keyframes = ClipKeyframes(speed = listOf(Key(sec, 0.3f, Easing.SMOOTH), Key(5 * sec, 3.7f))),
+                ),
             ),
         )
+        assertEquals(TimelineMath.durationUs(odd.clips[5]), SpeedRamp.of(odd.clips[5])!!.durationUs)
         for (purpose in Purpose.entries) {
-            CompositionFactory.create(RenderPlanner.plan(odd), purpose).sequences[0].editedMediaItems.forEach { item ->
+            val items = CompositionFactory.create(RenderPlanner.plan(odd), purpose).sequences[0].editedMediaItems
+            items.forEach { item ->
                 assertEquals(item.mediaItem.mediaId, item.presentationDurationUs, CompositionFactory.presentationDurationUs(item))
             }
+            assertEquals(TimelineMath.durationUs(odd.clips[5]), items[5].presentationDurationUs)
         }
     }
 
@@ -312,6 +326,52 @@ class CompositionFactoryTest {
     }
 
     @Test
+    fun `a speed ramp plays span by span, and its frames and sound keep to their moments of the source`() {
+        // r plays 0..4 s of its file at 2x, then the rest at half speed: for 2 s, then 8 s. Its volume and zoom go up
+        // from 4 s of the file to its end.
+        val ramped = Clip.video("r", "content://media/r", 8 * sec, landscape).copy(
+            keyframes = ClipKeyframes(
+                speed = listOf(Key(0, 2f, Easing.HOLD), Key(4 * sec, 0.5f)),
+                volume = listOf(Key(4 * sec, 0f, Easing.LINEAR), Key(8 * sec, 1f)),
+                framing = listOf(Key(4 * sec, Framing(), Easing.LINEAR), Key(8 * sec, Framing(3f, 0.75f, 0.5f))),
+            ),
+        )
+        val plan = RenderPlanner.plan(
+            project.copy(canvas = CanvasSpec(fit = FitMode.FILL), clips = listOf(ramped, project.clips[2]), music = null),
+        )
+        for (purpose in Purpose.entries) {
+            val items = CompositionFactory.create(plan, purpose).sequences[0].editedMediaItems
+            val speed = items[0].speedProvider
+            assertTrue(speed is RampSpeed)
+            assertEquals(2f, speed.getSpeed(0))
+            assertEquals(0.5f, speed.getSpeed(5 * sec))
+            // The speed changes on the ramp's grid, just before 4 s of the file, and then no more.
+            val change = speed.getNextSpeedChangeTimeUs(0)
+            assertTrue(change in 4 * sec - SpeedRamp.STEP_US..4 * sec)
+            assertEquals(C.TIME_UNSET, speed.getNextSpeedChangeTimeUs(change))
+            // As long as the timeline makes it, so the photo after it starts where the timeline says.
+            assertEquals(TimelineMath.durationUs(ramped), CompositionFactory.presentationDurationUs(items[0]))
+            assertEquals(items[0].presentationDurationUs, CompositionFactory.presentationDurationUs(items[0]))
+            assertTrue(CompositionFactory.presentationDurationUs(items[0]) in 10 * sec..10 * sec + 100)
+            assertTrue(items[0].effects.audioProcessors.single() is GainProcessor)
+            assertSame(SpeedProvider.DEFAULT, items[1].speedProvider)
+        }
+        // 6 s in is 4 s into the half-speed part, at 6 s of the file: halfway up in volume and zoom.
+        val segment = plan.segments[0]
+        val gain = KeyedGain(VolumeTrack(segment.volumeKeys), segment::sourceUs)
+        assertEquals(0f, gain.getGainFactorAtSamplePosition(48_000, 48_000))
+        assertEquals(0.5f, gain.getGainFactorAtSamplePosition(6L * 48_000, 48_000), 1e-4f)
+        val framing = CompositionFactory.create(plan, Purpose.EXPORT)
+            .sequences[0].editedMediaItems[0].effects.videoEffects.first() as ClipFraming
+        framing.configure(1920, 1080)
+        val wide = (1920f / 1080) * (1920f / 1080)
+        assertEquals(wide, framing.getGlMatrixArray(sec)[0], 1e-4f)
+        val half = framing.getGlMatrixArray(6 * sec)
+        assertEquals(2 * wide, half[0], 1e-3f)
+        assertEquals((1 - 2 * 0.625f) * 2 * wide, half[12], 1e-3f)
+    }
+
+    @Test
     fun `only new looks and transitions show without loading the project again`() {
         val shown = RenderPlanner.plan(project)
         assertEquals(PreviewChange.RELOAD, PreviewChange.between(null, shown))
@@ -343,6 +403,9 @@ class CompositionFactoryTest {
         assertEquals(PreviewChange.RELOAD, PreviewChange.between(shown, RenderPlanner.plan(louder)))
         val fading = project.copy(clips = project.clips.map { it.copy(keyframes = ClipKeyframes(volume = listOf(Key(0, 0.2f)))) })
         assertEquals(PreviewChange.RELOAD, PreviewChange.between(shown, RenderPlanner.plan(fading)))
+        // A speed ramp changes when every frame plays.
+        val ramped = project.copy(clips = project.clips.map { it.copy(keyframes = ClipKeyframes(speed = listOf(Key(0, 2f)))) })
+        assertEquals(PreviewChange.RELOAD, PreviewChange.between(shown, RenderPlanner.plan(ramped)))
         val square = project.copy(canvas = project.canvas.copy(aspect = AspectRatio.RATIO_1_1))
         assertEquals(PreviewChange.RELOAD, PreviewChange.between(shown, RenderPlanner.plan(square)))
     }

@@ -32,6 +32,7 @@ An Android app for editing videos and photos, built for sports.
 | M14 Photos as layers | **Built; unit- and screenshot-tested.** Other photos from the gallery, several at once, added on a photo as layers: moved, sized, turned, reordered, hidden and locked like the rest; the person cut out of one, found on the phone; a frame with square, rounded or round corners, a border or an outline, and a soft shadow; see-through; and cropped like the photo itself. Needs a try on a phone: the cut-out depends on Google Play services, as Focus does, and how fast pictures follow a slider can only be judged there. |
 | M15 Keyframes and animations for video overlays | **Built; unit- and screenshot-tested.** Keyframes on any overlay of a video: where it is, its size, its turn and how solid it is, with five ways to ease from one to the next; diamonds on the timeline, and buttons by the time to add one, open it, or go to the one before or after. Animations in and out (fade, four slides, pop, zoom, spin, and typewriter for text), a movement that repeats (pulse, float, swing, shake), and opacity, in an Animate tab on every overlay's panel. Exports draw them as the preview does. Needs a try on a phone: how smooth they look as the preview plays. |
 | M16 Keyframes for clips: zoom and pan, look, volume | **Built; unit- and screenshot-tested.** A Zoom tool for clips: pinch and drag the picture on the preview, a zoom slider up to 5×, and six one-tap camera moves (zoom in or out, pan left, right, up or down) over the whole clip. Keyframes for a clip's framing, look and volume, with the same buttons, easing and diamonds as overlays; the Zoom, Look and Volume panels show and set the value at the playhead. Exports draw and mix them as the preview does. Needs a try on a phone: how smooth a zoom looks as the preview plays, and how sharp a zoomed photo is. |
+| M17 Speed ramps | **Built; unit- and screenshot-tested.** Speed keyframes on videos: the Speed panel sets the speed at the playhead (at its keyframe when the clip has some, else for the whole clip), with six one-tap ramps (hero, bullet time, fast start, fast end, slow finish, montage) and a way back to normal speed. The frame under the playhead stays put as the speed changes. The preview and exports play a ramp as the same spans of one speed, so timings match to the microsecond; the sound follows the speed, its pitch with it. Needs a try on a phone: how smooth a ramp looks and sounds as it plays, and whether the sound clicks where the speed changes. |
 
 ### What exists
 The plain-Kotlin core is its own Gradle module, `:core`, not packages inside `:app` as first sketched below. The
@@ -259,6 +260,17 @@ Keyframes for clips, built in M16:
 | `media.effects.ClipFraming`, `ClipFrames`, `LiveClips`, `audio.KeyedGain` | Media3's Presentation replaced with one matrix per frame, which also zooms and moves the picture; it merges with the color matrix into one GPU pass. The bars of a fitted picture shrink as it zooms in. Look keyframes give each frame its colors and vignette, and volume keyframes a gain per sample after the clip's speed. In the preview, framing and looks change without a reload; a photo zoomed further than it was read is read again, sharper, when the finger lifts. |
 | `feature.videoeditor` (`FramingPanel`, `FramingLayer`, `KeyframeTools`, the timeline) | Zoom in the clip tools: drag and pinch the picture on the preview, with thirds drawn while a finger is on it, and its panel: the zoom and a slider, Reset, and the camera moves, which play the clip. Zoom, Look and Volume move the playhead into the selected clip, show the keyframe buttons by the time, and set the value there; the clip's bar shows its diamonds for the open panel's property, or for all three. |
 
+Speed ramps, built in M17:
+
+| Part | What it does |
+|---|---|
+| `core.model.ClipKeyframes.speed`, `ClipProperty.SPEED` | A fourth keyframe track for videos: how fast they play, at moments of the source like the others. Photos have none, and older files read as clips without it. |
+| `core.render.SpeedRamp` | How a clip with speed keyframes plays its source: in spans of one speed on a grid of a thirtieth of a second of the source, each at the speed its middle has, to a thousandth, eased in doublings; neighbors at the same speed make one span. Its length, and where each moment of the source plays, are worked out as Media3 works them out, span by span. The last ramps used are kept, as clips are measured often. |
+| `core.timeline.TimelineMath`, `ClipMotion`, `VideoEdits` | Clip lengths and moments follow the ramp, so does everything built on them: keyframes, overlays tied to moments of the footage, the race clock, watch data and splits. Trims allow for the fastest part of a ramp; a replay plays at its own speed. |
+| `core.timeline.ClipKeyEdits`, `SpeedRampPreset` | The speed set at the playhead, at its keyframe when the clip has some, else for the whole clip, never so fast the clip gets too short; six ramps; and back to normal speed. Each keeps overlays within a timeline that may now be shorter. |
+| `media.RampSpeed`, `CompositionFactory`, `audio.KeyedGain` | A ramp handed to Media3 as a speed provider, in the preview and in exports: Media3 times the frames and the sound by its spans. Volume keyframes follow the ramp too. |
+| `feature.videoeditor` (`SpeedPanel`, the timeline) | The Speed panel: the speed at the playhead, its slider and speeds, Ramps, and Reset; keyframe buttons and diamonds as for the other clip panels. Speed changes keep the frame under the playhead. On the timeline a ramped clip shows its range, its thumbnails are spaced by how fast each part plays, and trim handles follow the finger through it. |
+
 **Waiting on a device:** the tests in `app/src/androidTest` (`TimestampProbeTest`, `ExportSmokeTest`,
 `FrameGrabberTest`, `MediaProbeDeviceTest`, `GallerySaverTest`, which saves photos as well as videos) need an emulator
 or a phone. The CI job runs them, but GitHub hasn't started any job for this repository yet: it reports that the
@@ -344,6 +356,7 @@ The probe checks exactly that; if it fails, that function is the one place to ch
   animations in and out, typewriter text, and movements that repeat.
 - **Clip keyframes (M16, video):** zoom and pan on the preview with camera-move presets, and keyframes for a clip's
   framing, look and volume.
+- **Speed ramps (M17, video):** speed keyframes on a clip, set at the playhead, and six one-tap ramps.
 
 ### Photo
 - **Editing:** crop (free, 1:1, 4:5, 9:16, 16:9), rotate in 90° steps and flip. The same filter presets and sliders
@@ -490,8 +503,11 @@ After each milestone, `assembleDebug`, the unit tests and lint must pass before 
   - Clip keyframes in the core: framing, look and volume tracks, framing limits, camera moves and their edits.
   - Framing, keyed looks and keyed volume drawn and mixed in the preview and in exports.
   - The Zoom tool and panel, gestures on the preview, and keyframe buttons and diamonds for clips.
+- **M17 Speed ramps:** built (see Status); a try on a phone comes next.
+  - Speed keyframes in the core: the ramp's spans, timeline math that follows them, presets and edits.
+  - Ramps played by Media3 in the preview and in exports, with volume keyframes in step.
+  - The Speed panel with ramps and reset, and ramped clips on the timeline.
 - **Next, as planned with the owner, one milestone at a time:**
-  - M17 Speed ramps: speed that changes within a clip.
   - M18 Picture-in-picture: a video over the video.
   - M19 Voice-over: recorded in the editor, over the video.
 
@@ -516,6 +532,8 @@ After each milestone, `assembleDebug`, the unit tests and lint must pass before 
     typewriter animation in and a slide out, make a badge pulse, then export and compare with the preview.
   - Clip keyframes: zoom slowly into a video with Zoom in, pan across a photo, change the filter halfway through a
     clip, dip the volume under a moment, then export and compare with the preview.
+  - Speed ramps: a hero ramp on a sprint finish, bullet time on a tennis shot, a ramp made by hand with three
+    keyframes, then export and compare with the preview, sound included.
 
 ## Risks and mitigations
 - **No device or emulator in the build container:** video behavior is checked by the CI emulator tests and on a real

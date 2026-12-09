@@ -227,6 +227,16 @@ object ClipKeyEdits {
     }
 
     /**
+     * Plays [clipId] at normal speed all the way through: its speed keyframes go, and it plays at 1×, or as near as its
+     * length allows (see [VideoEdits.setSpeed]). Overlays stay within a timeline that may now be shorter.
+     */
+    fun resetSpeed(project: VideoProject, clipId: String): VideoProject {
+        val clip = project.clip(clipId)?.takeUnless { it.isImage } ?: return project
+        val plain = project.replaceClip(clip.copy(keyframes = clip.keyframes.copy(speed = emptyList())))
+        return VideoEdits.clampOverlays(VideoEdits.setSpeed(plain, clipId, 1f))
+    }
+
+    /**
      * Ramps [clipId]'s speed as [preset] says: its speed keyframes make way for the preset's. [HERO][SpeedRampPreset.HERO]
      * and [BULLET][SpeedRampPreset.BULLET] slow down around the moment at [timelineUs] when the clip shows it, else
      * around its middle, keeping clear of its ends.

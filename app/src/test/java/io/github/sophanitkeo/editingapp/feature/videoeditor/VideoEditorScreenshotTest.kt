@@ -69,7 +69,10 @@ import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.Transition
 import io.github.sophanitkeo.editingapp.core.model.TransitionType
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import io.github.sophanitkeo.editingapp.core.timeline.ClipKeyEdits
 import io.github.sophanitkeo.editingapp.core.timeline.FramingPreset
+import io.github.sophanitkeo.editingapp.core.timeline.SpeedRampPreset
+import io.github.sophanitkeo.editingapp.core.timeline.TimelineMath
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayPanelActions
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.StickerSheetContent
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.MusicPanelActions
@@ -210,9 +213,33 @@ class VideoEditorScreenshotTest {
     @Test
     fun speedPanel() {
         val slow = project.copy(clips = project.clips.map { if (it.id == "rally") it.copy(speed = 0.25f) else it })
-        show(VideoEditorUiState(loading = false, project = slow, selectedClipId = "rally", panel = EditorPanel.SPEED))
+        val ramps = mutableListOf<SpeedRampPreset>()
+        show(
+            VideoEditorUiState(loading = false, project = slow, selectedClipId = "rally", panel = EditorPanel.SPEED),
+            VideoEditorActions(speedPanel = SpeedPanelActions(onRamp = { ramps += it })),
+        )
         compose.onNodeWithText("Filmed at 120 fps: stays smooth down to 0.25×.").assertExists()
         compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_speed.png")
+        compose.onNodeWithText("Bullet time").performScrollTo().performClick()
+        assertEquals(listOf(SpeedRampPreset.BULLET), ramps)
+    }
+
+    @Test
+    fun speedRamp() {
+        // The rally slows to 0.3x around 3 s of its file and speeds back up: the playhead is in its slow part.
+        val hero = ClipKeyEdits.applySpeedRamp(project, "rally", SpeedRampPreset.HERO, 3_000_000)
+        var reset = false
+        show(
+            VideoEditorUiState(loading = false, project = hero, selectedClipId = "rally", panel = EditorPanel.SPEED),
+            VideoEditorActions(speedPanel = SpeedPanelActions(onReset = { reset = true })),
+            playheadUs = TimelineMath.toTimelineUs(hero.clips, "rally", 3_000_000)!!,
+        )
+        compose.onNodeWithText("0.3×").assertExists()
+        compose.onNodeWithContentDescription("Add keyframe").assertExists()
+        compose.onNodeWithText("Filmed at 120 fps: stays smooth down to 0.25×.").assertExists()
+        compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_speed_ramp.png")
+        compose.onNodeWithContentDescription("Back to normal speed").performClick()
+        assertTrue(reset)
     }
 
     @Test

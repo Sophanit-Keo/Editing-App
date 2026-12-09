@@ -46,6 +46,7 @@ import io.github.sophanitkeo.editingapp.core.timeline.History
 import io.github.sophanitkeo.editingapp.core.timeline.MissingMedia
 import io.github.sophanitkeo.editingapp.core.timeline.MotionEdits
 import io.github.sophanitkeo.editingapp.core.timeline.OverlayFactory
+import io.github.sophanitkeo.editingapp.core.timeline.SpeedRampPreset
 import io.github.sophanitkeo.editingapp.core.timeline.TimelineMath
 import io.github.sophanitkeo.editingapp.core.timeline.VideoEdits
 import io.github.sophanitkeo.editingapp.core.timeline.durationUs
@@ -95,7 +96,8 @@ enum class EditorPanel(
     /** What about the clip the panel sets that keyframes can change: the keyframe buttons work on it while it's open. */
     val keyed: ClipProperty? = null,
 ) {
-    SPEED(forClip = true),
+    /** How fast the clip plays: one speed, or a ramp of speed keyframes. A photo has none. */
+    SPEED(forClip = true, keyed = ClipProperty.SPEED),
     VOLUME(forClip = true, keyed = ClipProperty.VOLUME),
     LOOK(forClip = true, keyed = ClipProperty.LOOK),
 
@@ -456,10 +458,11 @@ class VideoEditorViewModel(
     fun selectClip(clipId: String?) {
         finishContinuousEdit()
         _uiState.update { state ->
-            val id = clipId?.takeIf { id -> state.project?.clips?.any { it.id == id } == true }
-            // A clip's panel follows the selection to another clip; the project's panels and the transition close.
-            val panel = state.panel?.takeIf { it.followsSelection && id != null }
-            state.copy(selectedClipId = id, selectedOverlayId = null, panel = panel)
+            val clip = clipId?.let { id -> state.project?.clips?.firstOrNull { it.id == id } }
+            // A clip's panel follows the selection to another clip, but speed not to a photo; the project's panels
+            // and the transition close.
+            val panel = state.panel?.takeIf { it.followsSelection && clip != null && !(it == EditorPanel.SPEED && clip.isImage) }
+            state.copy(selectedClipId = clip?.id, selectedOverlayId = null, panel = panel)
         }
         val state = _uiState.value
         if (state.keyedProperty != null) state.selectedClipId?.let(::bringPlayheadTo)
@@ -561,11 +564,48 @@ class VideoEditorViewModel(
         }
     }
 
-    /** Sets the selected clip's speed. Continuous unless [final], as for a tap on a preset. */
+    /**
+     * Sets the selected clip's speed: with speed keyframes, at the keyframe at the playhead, added if there's none.
+     * Continuous unless [final], as for a tap on a preset. The playhead stays on the moment of the footage it shows,
+     * so that frame stays on screen as the clip around it gets longer or shorter.
+     */
     fun setSpeed(speed: Float, final: Boolean = false) {
         val clipId = _uiState.value.selectedClipId ?: return
-        editContinuously { VideoEdits.setSpeed(it, clipId, speed) }
+        val at = _playheadUs.value
+        keepingFootageAtPlayhead { editContinuously { ClipKeyEdits.setSpeed(it, clipId, at, speed) } }
         if (final) finishContinuousEdit()
+    }
+
+    /**
+     * Ramps the selected clip's speed as [preset] says, one undo step, and plays the clip to show it. Hero and bullet
+     * time slow down around the moment at the playhead.
+     */
+    fun applySpeedRamp(preset: SpeedRampPreset) {
+        finishContinuousEdit()
+        val clipId = _uiState.value.selectedClipId ?: return
+        val at = _playheadUs.value
+        if (edit { ClipKeyEdits.applySpeedRamp(it, clipId, preset, at) }) playClip(clipId)
+    }
+
+    /** Plays the selected clip at normal speed all the way through, without its ramp: one undo step. */
+    fun resetSpeed() {
+        finishContinuousEdit()
+        val clipId = _uiState.value.selectedClipId ?: return
+        keepingFootageAtPlayhead { edit { ClipKeyEdits.resetSpeed(it, clipId) } }
+    }
+
+    /**
+     * Runs [change], an edit that may make clips longer or shorter, and moves the playhead with the footage it was on,
+     * so the same frame stays under it. Later edits at the playhead then find the same moment of that footage.
+     */
+    private inline fun keepingFootageAtPlayhead(change: () -> Unit) {
+        val before = present
+        val anchor = before?.let { TimelineMath.locate(it.clips, _playheadUs.value) }
+        change()
+        val after = present ?: return
+        if (anchor == null || after === before) return
+        val movedUs = TimelineMath.toTimelineUs(after.clips, anchor.clip.id, anchor.sourceUs) ?: return
+        _playheadUs.value = movedUs.coerceIn(0, _uiState.value.durationUs)
     }
 
     /**

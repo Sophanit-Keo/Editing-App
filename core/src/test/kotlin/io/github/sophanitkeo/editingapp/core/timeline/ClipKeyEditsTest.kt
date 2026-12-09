@@ -323,6 +323,21 @@ class ClipKeyEditsTest {
     }
 
     @Test
+    fun `reset plays a clip at normal speed all the way through`() {
+        val text = TextOverlay(id = "t", startUs = 8 * SEC, endUs = 12 * SEC, text = "GO")
+        val ramped = ClipKeyEdits.applySpeedRamp(p.copy(overlays = listOf(text)), "b", SpeedRampPreset.MONTAGE, 5 * SEC)
+        val reset = ClipKeyEdits.resetSpeed(ramped, "b")
+        assertTrue(reset.b().keyframes.speed.isEmpty())
+        assertEquals(1f, reset.b().speed)
+        // 6 s of its source at 1x, after "a": the timeline is 10 s long, and the text ends with it.
+        assertEquals(10 * SEC, reset.durationUs)
+        assertEquals(10 * SEC, reset.overlays.single().endUs)
+        assertEquals(reset, ClipKeyEdits.resetSpeed(reset, "b"))
+        val photos = project(image("i", 3))
+        assertSame(photos, ClipKeyEdits.resetSpeed(photos, "i"))
+    }
+
+    @Test
     fun `hero and bullet time slow down around the playhead, clear of the clip's ends`() {
         val clip = video("v", 10)
         val one = project(clip)

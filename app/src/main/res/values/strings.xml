@@ -78,6 +78,14 @@
     <string name="panel_volume">Clip sound</string>
     <string name="speed_smooth_hint">Filmed at %1$s fps: stays smooth down to %2$s.</string>
     <string name="speed_choppy_hint">Filmed at %1$s fps: slower than %2$s can look choppy.</string>
+    <string name="speed_reset">Back to normal speed</string>
+    <string name="speed_ramps">Ramps</string>
+    <string name="ramp_hero">Hero</string>
+    <string name="ramp_bullet">Bullet time</string>
+    <string name="ramp_fast_start">Fast start</string>
+    <string name="ramp_fast_end">Fast end</string>
+    <string name="ramp_slow_finish">Slow finish</string>
+    <string name="ramp_montage">Montage</string>
     <string name="volume_percent">%d%%</string>
     <string name="volume_no_audio">This clip has no sound.</string>
     <string name="message_split_not_possible">Move the playhead inside a clip, away from its edges, to split it.</string>
