@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.sophanitkeo.editingapp.core.activity.TestFit
 import io.github.sophanitkeo.editingapp.core.model.Adjustments
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.CropAspect
@@ -22,10 +23,13 @@ import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.PhotoExportSettings
 import io.github.sophanitkeo.editingapp.core.model.PhotoFormat
 import io.github.sophanitkeo.editingapp.core.model.PhotoProject
+import io.github.sophanitkeo.editingapp.core.model.RouteOverlay
+import io.github.sophanitkeo.editingapp.core.model.RouteStyle
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardKind
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
 import io.github.sophanitkeo.editingapp.core.model.Sport
 import io.github.sophanitkeo.editingapp.core.model.SportIcon
+import io.github.sophanitkeo.editingapp.core.model.StatType
 import io.github.sophanitkeo.editingapp.core.model.StatsOverlay
 import io.github.sophanitkeo.editingapp.core.model.TextOverlay
 import io.github.sophanitkeo.editingapp.core.model.Transform
@@ -35,10 +39,17 @@ import io.github.sophanitkeo.editingapp.core.photo.PhotoTemplate
 import io.github.sophanitkeo.editingapp.core.photo.PhotoTemplates
 import io.github.sophanitkeo.editingapp.core.photo.TemplateWords
 import io.github.sophanitkeo.editingapp.core.store.ProjectStore
+import io.github.sophanitkeo.editingapp.data.ActivityStore
 import io.github.sophanitkeo.editingapp.data.ProbedMedia
 import io.github.sophanitkeo.editingapp.data.ProjectFactory
 import io.github.sophanitkeo.editingapp.data.ProjectRepository
 import io.github.sophanitkeo.editingapp.export.SavedPhoto
+import io.github.sophanitkeo.editingapp.feature.activity.ActivityPicker
+import io.github.sophanitkeo.editingapp.feature.activity.ActivityServices
+import io.github.sophanitkeo.editingapp.garmin.GarminActivity
+import io.github.sophanitkeo.editingapp.garmin.GarminException
+import io.github.sophanitkeo.editingapp.garmin.GarminProblem
+import io.github.sophanitkeo.editingapp.garmin.GarminSource
 import io.github.sophanitkeo.editingapp.photo.DecodedPhoto
 import io.github.sophanitkeo.editingapp.photo.PhotoExportException
 import io.github.sophanitkeo.editingapp.photo.PhotoExportFailure
@@ -50,6 +61,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -74,6 +86,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.io.File
+import java.time.LocalDate
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -148,6 +161,7 @@ class PhotoEditorViewModelTest {
             exported += project to mask
             savedPhoto
         },
+        activities: ActivityServices? = null,
     ): PhotoEditorViewModel {
         if (saved != null) projects.save(saved)
         val factory = viewModelFactory {
@@ -174,6 +188,7 @@ class PhotoEditorViewModelTest {
                     workDispatcher = dispatcher,
                     exportPhoto = exportPhoto,
                     now = { 5_000L },
+                    activities = activities,
                 )
             }
         }
@@ -842,5 +857,121 @@ class PhotoEditorViewModelTest {
         assertFalse(vm.uiState.value.canUndo)
         advanceUntilIdle()
         assertEquals(png, (projects.load("p1") as PhotoProject).export)
+    }
+
+    // ---- Watch activity -------------------------------------------------------------------------
+
+    /** Garmin Connect, not connected: activities come from files here. */
+    private class NoGarmin : GarminSource {
+        override val connected = MutableStateFlow(false)
+
+        override suspend fun connect(key: String) = throw GarminException(GarminProblem.KEY_REJECTED)
+
+        override suspend fun disconnect() = Unit
+
+        override suspend fun activities(start: Int, limit: Int, from: LocalDate?, to: LocalDate?): List<GarminActivity> = emptyList()
+
+        override suspend fun download(id: Long): ByteArray = throw GarminException(GarminProblem.NOT_FOUND)
+    }
+
+    /** Links the test run, picked as a file. */
+    private fun activityServices() = ActivityServices(
+        garmin = NoGarmin(),
+        store = ActivityStore({ File(tmp.root, "projects/$it") }, dispatcher),
+        readFile = { ActivityPicker.PickedFile("Morning run.fit", TestFit.run()) },
+    )
+
+    private suspend fun TestScope.linked(saved: PhotoProject): PhotoEditorViewModel {
+        val vm = editor(saved = saved, activities = activityServices())
+        vm.openActivity()
+        assertTrue(vm.activityPicker!!.state.value.open)
+        vm.pickActivityFile(Uri.parse("content://files/run"))
+        advanceUntilIdle()
+        return vm
+    }
+
+    private fun StatsOverlay.values(): List<Double?> = fields.map { it.value }
+
+    @Test
+    fun linksAWatchActivityAndAddsItsTotalsTheMomentAndTheRoute() = runTest(dispatcher) {
+        // Taken 2:05 into the run.
+        val vm = linked(photo.copy(takenAtEpochMs = TestFit.START_MS + 125_000))
+
+        assertEquals("Morning run", vm.project.activity!!.name)
+        assertEquals(PhotoPanel.ACTIVITY, vm.uiState.value.panel)
+        assertNotNull(vm.uiState.value.activityTrack)
+        assertEquals(PhotoMessage.ActivityLinked, vm.messageFlow.first())
+        assertEquals(125_000L, vm.activityTimerAtPhoto())
+
+        vm.addActivityTotals()
+        val totals = vm.overlays.last() as StatsOverlay
+        assertEquals("Morning run", totals.title)
+        assertEquals(listOf(StatType.DISTANCE, StatType.TIME, StatType.PACE, StatType.HEART_RATE), totals.fields.map { it.stat })
+        listOf(1620.0, 540.0, 1000.0 / 3, 144.0).zip(totals.values()).forEach { (expected, value) ->
+            assertEquals(expected, value!!, 1e-6)
+        }
+
+        vm.addActivityMoment()
+        val momentStats = vm.overlays.last() as StatsOverlay
+        val moment = momentStats.values()
+        assertEquals(375.0, moment[0]!!, 0.5)
+        assertEquals(125.0, moment[1]!!, 0.5)
+        assertEquals(1000.0 / 3, moment[2]!!, 1.0)
+        assertEquals(142.0, moment[3]!!, 0.5)
+
+        vm.addActivityRoute(RouteStyle.MAP)
+        assertEquals(RouteStyle.MAP, (vm.overlays.last() as RouteOverlay).style)
+        assertEquals(3, placed.size)
+
+        // The stats were filled in for the photo and stay; the route goes with the activity.
+        vm.unlinkActivity()
+        assertNull(vm.project.activity)
+        assertEquals(listOf(totals.id, momentStats.id), vm.overlays.map { it.id })
+        assertTrue(vm.overlays.none { it is RouteOverlay })
+        assertNull(vm.uiState.value.panel)
+        assertNull(vm.uiState.value.activityTrack)
+    }
+
+    @Test
+    fun placesThePhotoByTheWatchTimer() = runTest(dispatcher) {
+        val vm = linked(photo.copy(takenAtEpochMs = TestFit.START_MS + 125_000))
+
+        vm.syncActivityAt(timerMs = 200_000)
+        assertEquals(200_000L, vm.activityTimerAtPhoto())
+
+        vm.resetActivitySync()
+        assertEquals(125_000L, vm.activityTimerAtPhoto())
+
+        vm.setActivityOffset(-5_000)
+        assertEquals(120_000L, vm.activityTimerAtPhoto())
+
+        vm.undo()
+        vm.undo()
+        assertEquals(200_000L, vm.activityTimerAtPhoto())
+    }
+
+    @Test
+    fun aPhotoWithoutATimeCanBePlacedByTheWatchTimer() = runTest(dispatcher) {
+        val vm = linked(photo)
+        assertNull(vm.activityTimerAtPhoto())
+        vm.addActivityMoment()
+        assertTrue(vm.overlays.isEmpty())
+
+        vm.syncActivityAt(timerMs = 100_000)
+
+        assertEquals(100_000L, vm.activityTimerAtPhoto())
+        vm.addActivityMoment()
+        assertEquals(300.0, (vm.overlays.single() as StatsOverlay).values()[0]!!, 0.5)
+    }
+
+    @Test
+    fun saysWhenTheWatchTimerNeverShowedATime() = runTest(dispatcher) {
+        val vm = linked(photo.copy(takenAtEpochMs = TestFit.START_MS + 125_000))
+        assertEquals(PhotoMessage.ActivityLinked, vm.messageFlow.first())
+
+        vm.syncActivityAt(timerMs = 60 * 60_000)
+
+        assertEquals(PhotoMessage.ActivityTimeNotFound, vm.messageFlow.first())
+        assertEquals(125_000L, vm.activityTimerAtPhoto())
     }
 }

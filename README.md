@@ -2,7 +2,8 @@
 
 An Android app for editing sports videos and photos: highlight reels and photo posts for athletes, parents and fans.
 It focuses on running, cycling and tennis, and works for other sports through general-purpose tools. Everything runs on
-the phone, with no accounts or servers.
+the phone, with no accounts or servers of its own. The one connection is optional: with your own Garmin Connect
+personal API key, the app fetches your watch activities from Garmin to show their data over your footage.
 
 "Editing App" and the application ID `io.github.sophanitkeo.editingapp` are placeholders until the first release.
 
@@ -21,6 +22,7 @@ the phone, with no accounts or servers.
 | Transitions | **Done.** Fade, flash, zoom, whip, spin and blur, 0.2 to 2 s long. Tap the button on a cut in the timeline, or Transition on a selected clip: the preview plays a transition as soon as you pick it, and Apply to all puts it on every cut. Preview and export draw them on the GPU, in the same pass as the bars and vignettes. The templates use them for their big moments. |
 | Photo editor | **Done.** Crop to a fixed shape or freely, turn and flip; the same filters and adjustments as video, plus vignette; Focus, which blurs the background or spotlights the athlete (found on the phone by ML Kit); four templates (race result, activity stats, match result, athlete spotlight); text, scores, stats and stickers; hold to compare; undo, redo and autosave. Exports a JPEG or PNG of up to 4096 px to the gallery (`Pictures/Editing App`), then share or open. |
 | When things go wrong | **Done.** Clips, songs and photos whose files were moved or deleted are marked, the rest still plays, and Relink picks the file again. The preview tells a missing file from a clip this phone can't decode, with Try again. A full phone gets a message instead of a crash, and export checks for room first. Without Google Play services, Focus says why it's off. |
+| Watch data (Garmin) | **Built and unit-tested.** Link a watch activity to a video or a photo: from Garmin Connect with your own personal API key (kept encrypted on the phone), or from a FIT file. Videos get live stats that follow the footage (distance, pace, speed, heart rate, power, cadence), a route map with a moving marker, and an elevation profile; photos get the activity's totals, the stats when the photo was taken, and the route. Footage lines up by its recording time, with a one-tap fix for a camera on another time zone, the watch timer typed in on one frame, or nudges of a second. Not yet tried against Garmin Connect itself, nor on a phone. |
 | Open-source licenses | **Done.** Settings lists every font, song, library and service the app ships, with its license. |
 | Trying it on a phone | **Next.** The app hasn't run on a real phone yet: [docs/PHONE_TEST.md](docs/PHONE_TEST.md) is the checklist. |
 
@@ -46,6 +48,10 @@ which the tests can't play.
 | Transitions | Music | Stats card |
 |---|---|---|
 | <img src="app/src/test/screenshots/video_editor_transition.png" width="240" alt="Video editor with the transition panel open on a cut, and a fade marked on the timeline"> | <img src="app/src/test/screenshots/video_editor_music.png" width="240" alt="Video editor with the music panel and the song on its lane"> | <img src="app/src/test/screenshots/video_editor_stats.png" width="240" alt="Video editor with a stats card over the video"> |
+
+| Watch data over video | Linking an activity | Syncing to the watch |
+|---|---|---|
+| <img src="app/src/test/screenshots/overlays_activity.png" width="240" alt="Live pace, distance and heart rate, a route map with the runner's place, and an elevation profile over footage"> | <img src="app/src/test/screenshots/activity_sheet.png" width="240" alt="Garmin Connect activities on the days the footage was filmed, one marked as going on at the same time"> | <img src="app/src/test/screenshots/activity_panel_video.png" width="240" alt="The activity panel: how much footage the activity covers, and the watch timer at the playhead"> |
 
 Every reference screenshot is in [app/src/test/screenshots](app/src/test/screenshots).
 
@@ -77,6 +83,15 @@ Every reference screenshot is in [app/src/test/screenshots](app/src/test/screens
   moment did.
 - **Stats:** distance, time, pace, speed, elevation, heart rate, power and cadence, in metric or imperial units, with
   a parser for typed-in values.
+- **Watch activities:** reads FIT files, and the ZIP archives Garmin Connect hands them out in, into a track: the GPS
+  route, distance, speed, heart rate, power, cadence and altitude second by second, with the timer's pauses.
+  - Footage finds its moment in the activity from its recording time, corrected for a camera clock that's off (a
+    whole time-zone shift is suggested when that's what it takes), or exactly from the watch's timer read on one
+    frame. Like the race clock, the data follows slow motion, freeze frames and replays.
+  - Live stats show the values at each moment of the video. The route map and elevation profile mark where the athlete
+    is, and color the part already done.
+  - On photos, the activity's totals, or its values when the photo was taken, fill a stats card, and the route marks
+    the photo's place.
 - **Looks:** ten sports filter presets and adjustment sliders, each built as one color matrix. Photos (Android color
   filters) and video (Media3 `RgbMatrix`) share the same matrix.
 - **Render plan:** everything preview and export need is worked out in plain Kotlin before playback or export starts:
@@ -105,6 +120,7 @@ core/                       Plain-Kotlin editing logic (JVM library)
     model/                  Projects, clips, looks, overlays, scoreboard, stats, race clock
     timeline/               Timeline math, video edits, undo history, overlay defaults
     sports/                 Tennis scoring, score timeline, race clock, stat formatting and parsing
+    activity/               Watch activities: FIT files, tracks, routes, syncing footage, live stats
     look/                   Color matrices for filters and adjustments
     render/                 Render plan, canvas sizes, export bitrates, transitions, overlay scenes and placement
     photo/                  Photo geometry, crop dragging, overlays and templates
@@ -112,14 +128,17 @@ core/                       Plain-Kotlin editing logic (JVM library)
     template/               Video templates: shots cut on the beat, titles, overlays and settings
     store/                  Project files: JSON, migrations, atomic saves
   src/test/kotlin/...       JVM unit tests
+  src/testFixtures/kotlin/  Activity files written like a watch writes them, for the tests of both modules
 app/                        The Android app (Jetpack Compose)
   src/main/java/io/github/sophanitkeo/editingapp/
     data/                   Project and settings storage, media probing, file access
     media/                  Media3 preview and export: compositions, effects, audio, frame grabs
     export/                 Background exports: the worker, the gallery, notifications, encoder choices
+    garmin/                 Garmin Connect: the Personal API client, and the user's key, encrypted on the phone
     render/                 Drawing shared by preview, export and photos: overlays, fonts, icons
     photo/                  Photos: decoding, drawing, focus on the athlete (ML Kit) and export
-    feature/                Screens: home, video templates, video editor, song chooser, photo editor, settings, licenses
+    feature/                Screens: home, video templates, video editor, song chooser, photo editor, watch activities,
+                            settings, licenses
     navigation/             Routes between screens
     ui/                     Theme and shared components
   src/main/assets/          Built-in songs and license texts

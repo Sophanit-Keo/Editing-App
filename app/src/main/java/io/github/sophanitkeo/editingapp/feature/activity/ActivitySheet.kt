@@ -30,7 +30,6 @@ import androidx.compose.material.icons.filled.Watch
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -40,11 +39,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -63,8 +58,10 @@ import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.sports.DurationFormat
 import io.github.sophanitkeo.editingapp.core.sports.StatParser
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.TextInputDialog
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.ChoiceChip
 import io.github.sophanitkeo.editingapp.garmin.GarminActivity
 import io.github.sophanitkeo.editingapp.garmin.GarminClient
+import io.github.sophanitkeo.editingapp.garmin.GarminProblem
 import io.github.sophanitkeo.editingapp.ui.icon
 import io.github.sophanitkeo.editingapp.ui.label
 import kotlin.math.roundToLong
@@ -113,16 +110,16 @@ fun ActivitySheetContent(
             if (state.footageDays != null) {
                 item {
                     Row(Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
+                        ChoiceChip(
                             selected = state.onFootageDays,
+                            label = stringResource(R.string.activity_sheet_footage_days),
                             onClick = { actions.onFootageDaysOnly(true) },
-                            label = { Text(stringResource(R.string.activity_sheet_footage_days)) },
                             enabled = !state.busy,
                         )
-                        FilterChip(
+                        ChoiceChip(
                             selected = !state.onFootageDays,
+                            label = stringResource(R.string.activity_sheet_all),
                             onClick = { actions.onFootageDaysOnly(false) },
-                            label = { Text(stringResource(R.string.activity_sheet_all)) },
                             enabled = !state.busy,
                         )
                     }
@@ -239,11 +236,11 @@ private fun ActivityRow(
 /** Marks an activity that was going on while the footage was filmed. */
 @Composable
 private fun MatchLabel() {
-    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(8.dp)) {
+    Surface(color = MaterialTheme.colorScheme.primary, shape = RoundedCornerShape(8.dp)) {
         Text(
             stringResource(R.string.activity_sheet_matches),
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            color = MaterialTheme.colorScheme.onPrimary,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
         )
     }
@@ -263,7 +260,12 @@ private fun ListFooter(state: ActivitySheetState, actions: ActivitySheetActions)
             list.loading -> CircularProgressIndicator(Modifier.size(32.dp), strokeWidth = 3.dp)
             list.problem != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 ProblemNote(stringResource(ActivityTexts.garminProblemRes(list.problem)))
-                TextButton(onClick = actions.onRetry) { Text(stringResource(R.string.action_try_again)) }
+                if (list.problem == GarminProblem.KEY_REJECTED) {
+                    // The saved key was revoked or has expired: trying again won't help, a new one will.
+                    TextButton(onClick = actions.onConnect) { Text(stringResource(R.string.activity_sheet_new_key)) }
+                } else {
+                    TextButton(onClick = actions.onRetry) { Text(stringResource(R.string.action_try_again)) }
+                }
             }
             list.activities.isEmpty() && list.complete -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
@@ -320,21 +322,18 @@ fun ActivitySheetHost(
 ) {
     if (picker == null) return
     val state by picker.state.collectAsStateWithLifecycle()
-    var enteringKey by rememberSaveable { mutableStateOf(false) }
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
     val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(onPickFile)
     }
-    // Once the key is in, the dialog has done its job.
-    LaunchedEffect(state.connected) { if (state.connected) enteringKey = false }
     if (state.open) {
         ModalBottomSheet(onDismissRequest = picker::close) {
             ActivitySheetContent(
                 state = state,
                 units = units,
                 actions = ActivitySheetActions(
-                    onConnect = { enteringKey = true },
+                    onConnect = picker::enterKey,
                     onFootageDaysOnly = picker::showFootageDaysOnly,
                     onPick = onPickGarmin,
                     onLoadMore = picker::loadMore,
@@ -344,15 +343,12 @@ fun ActivitySheetHost(
             )
         }
     }
-    if (enteringKey) {
+    if (state.key.open) {
         GarminKeyDialog(
             state = state.key,
             onConnect = picker::connect,
             onOpenKeyPage = { openKeyPage(uriHandler, context) },
-            onDismiss = {
-                enteringKey = false
-                picker.clearKeyProblem()
-            },
+            onDismiss = picker::closeKeyEntry,
         )
     }
 }

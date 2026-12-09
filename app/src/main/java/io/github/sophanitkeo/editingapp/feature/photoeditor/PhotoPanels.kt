@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.PhotoFilter
 import androidx.compose.material.icons.filled.Rotate90DegreesCw
 import androidx.compose.material.icons.filled.Scoreboard
 import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.Watch
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -38,16 +39,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -81,6 +82,8 @@ class PhotoTools(
     val onScore: () -> Unit = {},
     val onStats: () -> Unit = {},
     val onStickers: () -> Unit = {},
+    /** The linked watch activity, or a way to link one. */
+    val onWatch: () -> Unit = {},
 )
 
 @Composable
@@ -99,6 +102,7 @@ fun PhotoToolbar(tools: PhotoTools, modifier: Modifier = Modifier) {
         ToolButton(Icons.Filled.TextFields, R.string.tool_text, tools.onText, enabled = true)
         ToolButton(Icons.Filled.Scoreboard, R.string.tool_score, tools.onScore, enabled = true)
         ToolButton(Icons.Filled.Insights, R.string.tool_stats, tools.onStats, enabled = true)
+        ToolButton(Icons.Filled.Watch, R.string.tool_watch, tools.onWatch, enabled = true)
         ToolButton(Icons.Filled.EmojiEvents, R.string.tool_stickers, tools.onStickers, enabled = true)
     }
 }

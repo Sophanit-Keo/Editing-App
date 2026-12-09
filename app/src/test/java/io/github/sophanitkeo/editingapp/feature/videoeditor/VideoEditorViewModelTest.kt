@@ -7,6 +7,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.media3.common.Player
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.sophanitkeo.editingapp.core.activity.TestFit
 import io.github.sophanitkeo.editingapp.core.model.Adjustments
 import io.github.sophanitkeo.editingapp.core.model.AspectRatio
 import io.github.sophanitkeo.editingapp.core.model.Badge
@@ -27,10 +28,14 @@ import io.github.sophanitkeo.editingapp.core.model.Player as Side
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
 import io.github.sophanitkeo.editingapp.core.model.Resolution
 import io.github.sophanitkeo.editingapp.core.model.Rgba
+import io.github.sophanitkeo.editingapp.core.model.RouteOverlay
+import io.github.sophanitkeo.editingapp.core.model.RouteStyle
 import io.github.sophanitkeo.editingapp.core.model.ScoreEvent
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
 import io.github.sophanitkeo.editingapp.core.model.SportIcon
+import io.github.sophanitkeo.editingapp.core.model.StatType
 import io.github.sophanitkeo.editingapp.core.model.StatsOverlay
+import io.github.sophanitkeo.editingapp.core.model.StatsSource
 import io.github.sophanitkeo.editingapp.core.model.StickerOverlay
 import io.github.sophanitkeo.editingapp.core.model.TextOverlay
 import io.github.sophanitkeo.editingapp.core.model.Transform
@@ -45,6 +50,7 @@ import io.github.sophanitkeo.editingapp.core.render.RenderPlan
 import io.github.sophanitkeo.editingapp.core.render.RenderPlanner
 import io.github.sophanitkeo.editingapp.core.store.ProjectStore
 import io.github.sophanitkeo.editingapp.core.timeline.MissingMedia
+import io.github.sophanitkeo.editingapp.data.ActivityStore
 import io.github.sophanitkeo.editingapp.data.ProbedAudio
 import io.github.sophanitkeo.editingapp.data.ProbedMedia
 import io.github.sophanitkeo.editingapp.data.ProjectFactory
@@ -55,6 +61,12 @@ import io.github.sophanitkeo.editingapp.export.ExportQueue
 import io.github.sophanitkeo.editingapp.export.ExportRun
 import io.github.sophanitkeo.editingapp.export.ExportStatus
 import io.github.sophanitkeo.editingapp.export.SavedVideo
+import io.github.sophanitkeo.editingapp.feature.activity.ActivityPicker
+import io.github.sophanitkeo.editingapp.feature.activity.ActivityServices
+import io.github.sophanitkeo.editingapp.garmin.GarminActivity
+import io.github.sophanitkeo.editingapp.garmin.GarminException
+import io.github.sophanitkeo.editingapp.garmin.GarminProblem
+import io.github.sophanitkeo.editingapp.garmin.GarminSource
 import io.github.sophanitkeo.editingapp.media.PreviewChange
 import io.github.sophanitkeo.editingapp.media.PreviewProblem
 import io.github.sophanitkeo.editingapp.media.PreviewState
@@ -79,6 +91,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -88,6 +101,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.io.File
 import java.io.IOException
+import java.time.LocalDate
 
 /** Stands in for the Media3 preview: records what the editor asks of it. */
 private class FakePreview : ProjectPreview {
@@ -240,6 +254,7 @@ class VideoEditorViewModelTest {
         saved: VideoProject? = project,
         placeNew: (VideoProject, OverlayItem) -> OverlayItem = { _, overlay -> overlay },
         statsUnits: UnitSystem = UnitSystem.METRIC,
+        activities: ActivityServices? = null,
     ): VideoEditorViewModel {
         if (saved != null) projects.save(saved)
         val factory = viewModelFactory {
@@ -265,6 +280,7 @@ class VideoEditorViewModelTest {
                     probeAudio = { songs[it] },
                     canRead = { it !in gone },
                     now = { 5_000L },
+                    activities = activities,
                 )
             }
         }
@@ -1463,5 +1479,128 @@ class VideoEditorViewModelTest {
         assertTrue(kept.isEmpty())
         assertNull(vm.uiState.value.work)
         assertFalse(vm.uiState.value.canUndo)
+    }
+
+    // ---- Watch activity -------------------------------------------------------------------------
+
+    /** Garmin Connect, not connected: activities come from files here. */
+    private class NoGarmin : GarminSource {
+        override val connected = MutableStateFlow(false)
+
+        override suspend fun connect(key: String) = throw GarminException(GarminProblem.KEY_REJECTED)
+
+        override suspend fun disconnect() = Unit
+
+        override suspend fun activities(start: Int, limit: Int, from: LocalDate?, to: LocalDate?): List<GarminActivity> = emptyList()
+
+        override suspend fun download(id: Long): ByteArray = throw GarminException(GarminProblem.NOT_FOUND)
+    }
+
+    /** Links the test run, picked as a file. */
+    private fun activityServices() = ActivityServices(
+        garmin = NoGarmin(),
+        store = ActivityStore({ File(tmp.root, "projects/$it") }, dispatcher),
+        readFile = { ActivityPicker.PickedFile("Morning run.fit", TestFit.run()) },
+    )
+
+    /** Clip a filmed from the run's second minute on. */
+    private val filmed = project.copy(clips = listOf(clipA.copy(recordedAtEpochMs = TestFit.START_MS + 60_000), clipB, clipC))
+
+    private suspend fun TestScope.linked(): VideoEditorViewModel {
+        val vm = editor(saved = filmed, activities = activityServices())
+        vm.openActivity()
+        vm.pickActivityFile(Uri.parse("content://files/run"))
+        advanceUntilIdle()
+        return vm
+    }
+
+    @Test
+    fun `links a watch activity and adds its live stats and route`() = runTest(dispatcher) {
+        val vm = editor(saved = filmed, activities = activityServices())
+
+        vm.openActivity()
+        assertTrue(vm.activityPicker!!.state.value.open)
+        vm.pickActivityFile(Uri.parse("content://files/run"))
+        advanceUntilIdle()
+
+        val state = vm.uiState.value
+        val link = state.project!!.activity!!
+        assertEquals("Morning run", link.name)
+        assertEquals(EditorPanel.ACTIVITY, state.panel)
+        assertNotNull(state.activityTrack)
+        assertFalse(state.activityUnreadable)
+        assertFalse(vm.activityPicker.state.value.open)
+        assertEquals(EditorMessage.ActivityLinked, vm.messageFlow.first())
+
+        vm.addLiveStats()
+        advanceUntilIdle()
+        vm.addRoute(RouteStyle.ELEVATION)
+        val stats = vm.overlays.filterIsInstance<StatsOverlay>().single()
+        assertEquals(StatsSource.ACTIVITY, stats.source)
+        assertEquals(listOf(StatType.DISTANCE, StatType.TIME, StatType.PACE, StatType.HEART_RATE), stats.fields.map { it.stat })
+        assertEquals(RouteStyle.ELEVATION, vm.overlays.filterIsInstance<RouteOverlay>().single().style)
+
+        // Unlinking takes the overlays that showed the activity with it, in one step.
+        vm.unlinkActivity()
+        assertNull(vm.uiState.value.project!!.activity)
+        assertTrue(vm.overlays.isEmpty())
+        assertNull(vm.uiState.value.activityTrack)
+        vm.undo()
+        advanceUntilIdle()
+        assertEquals(link, vm.uiState.value.project!!.activity)
+        assertEquals(2, vm.overlays.size)
+        assertNotNull(vm.uiState.value.activityTrack)
+    }
+
+    @Test
+    fun `the watch tool opens the linked activity`() = runTest(dispatcher) {
+        val vm = linked()
+        vm.closePanel()
+
+        vm.openActivity()
+
+        assertEquals(EditorPanel.ACTIVITY, vm.uiState.value.panel)
+        assertFalse(vm.activityPicker!!.state.value.open)
+    }
+
+    @Test
+    fun `lines the footage up with the watch timer`() = runTest(dispatcher) {
+        val vm = linked()
+        vm.moveTo(5_000_000)
+        assertEquals(65_000L, vm.activityTimerAtPlayhead())
+
+        vm.syncActivityAt(timerMs = 70_000)
+        assertEquals(70_000L, vm.activityTimerAtPlayhead())
+
+        vm.nudgeActivity(-1_000)
+        assertEquals(69_000L, vm.activityTimerAtPlayhead())
+
+        vm.resetActivitySync()
+        assertEquals(65_000L, vm.activityTimerAtPlayhead())
+
+        vm.setActivityOffset(10_000)
+        assertEquals(75_000L, vm.activityTimerAtPlayhead())
+    }
+
+    @Test
+    fun `says when the watch timer never showed a time`() = runTest(dispatcher) {
+        val vm = linked()
+        assertEquals(EditorMessage.ActivityLinked, vm.messageFlow.first())
+        vm.moveTo(5_000_000)
+
+        vm.syncActivityAt(timerMs = 60 * 60_000)
+
+        assertEquals(EditorMessage.ActivityTimeNotFound, vm.messageFlow.first())
+        assertEquals(65_000L, vm.activityTimerAtPlayhead())
+    }
+
+    @Test
+    fun `footage outside the activity shows no watch data`() = runTest(dispatcher) {
+        val vm = linked()
+
+        // Clip b has no recording time.
+        vm.moveTo(12_000_000)
+
+        assertNull(vm.activityTimerAtPlayhead())
     }
 }

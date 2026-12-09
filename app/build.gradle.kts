@@ -110,6 +110,7 @@ dependencies {
     implementation(libs.mlkit.subject.segmentation)
 
     testImplementation(libs.junit4)
+    testImplementation(testFixtures(project(":core")))
     testImplementation(libs.robolectric)
     testImplementation(libs.roborazzi)
     testImplementation(libs.roborazzi.compose)

@@ -5,6 +5,11 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.sophanitkeo.editingapp.core.activity.ActivityEdits
+import io.github.sophanitkeo.editingapp.core.activity.ActivityStats
+import io.github.sophanitkeo.editingapp.core.activity.ActivitySync
+import io.github.sophanitkeo.editingapp.core.activity.ActivityTrack
+import io.github.sophanitkeo.editingapp.core.model.ActivityLink
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.CropAspect
 import io.github.sophanitkeo.editingapp.core.model.FocusEffect
@@ -15,8 +20,10 @@ import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.PhotoExportSettings
 import io.github.sophanitkeo.editingapp.core.model.PhotoProject
+import io.github.sophanitkeo.editingapp.core.model.RouteStyle
 import io.github.sophanitkeo.editingapp.core.model.Sport
 import io.github.sophanitkeo.editingapp.core.model.SportIcon
+import io.github.sophanitkeo.editingapp.core.model.StatField
 import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.photo.PhotoEdits
@@ -25,11 +32,15 @@ import io.github.sophanitkeo.editingapp.core.photo.PhotoOverlays
 import io.github.sophanitkeo.editingapp.core.photo.PhotoTemplate
 import io.github.sophanitkeo.editingapp.core.photo.PhotoTemplates
 import io.github.sophanitkeo.editingapp.core.photo.TemplateWords
+import io.github.sophanitkeo.editingapp.core.sports.SportDefaults
 import io.github.sophanitkeo.editingapp.core.timeline.History
 import io.github.sophanitkeo.editingapp.data.ProbedMedia
 import io.github.sophanitkeo.editingapp.data.ProjectFactory
 import io.github.sophanitkeo.editingapp.data.ProjectRepository
 import io.github.sophanitkeo.editingapp.export.SavedPhoto
+import io.github.sophanitkeo.editingapp.feature.activity.ActivityPicker
+import io.github.sophanitkeo.editingapp.feature.activity.ActivityServices
+import io.github.sophanitkeo.editingapp.garmin.GarminActivity
 import io.github.sophanitkeo.editingapp.photo.DecodedPhoto
 import io.github.sophanitkeo.editingapp.photo.FocusPainter
 import io.github.sophanitkeo.editingapp.photo.PhotoExportException
@@ -55,9 +66,10 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import kotlin.math.abs
+import kotlin.math.roundToLong
 
 /** A panel that takes the tool bar's place while it's open. */
-enum class PhotoPanel { CROP, LOOK, FOCUS, TEMPLATES }
+enum class PhotoPanel { CROP, LOOK, FOCUS, TEMPLATES, ACTIVITY }
 
 /** How looking for the athlete in the photo went, for the focus tool. */
 enum class SubjectStatus {
@@ -95,6 +107,10 @@ data class PhotoEditorUiState(
     val subject: SubjectStatus = SubjectStatus.NOT_LOOKED,
     /** A photo picked to take the place of one that can't be read is being read. */
     val relinking: Boolean = false,
+    /** The linked watch activity's data, read from its file; null without one, or until it's read. */
+    val activityTrack: ActivityTrack? = null,
+    /** The linked activity's file can't be read: its data shows nowhere until it's linked again. */
+    val activityUnreadable: Boolean = false,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
 ) {
@@ -140,6 +156,12 @@ sealed interface PhotoMessage {
 
     /** The file picked to relink the photo isn't a photo this phone can read. */
     data object RelinkFailed : PhotoMessage
+
+    /** A watch activity is linked: its stats and route can be added now. */
+    data object ActivityLinked : PhotoMessage
+
+    /** The watch's timer never read the time typed in: the activity is shorter. */
+    data object ActivityTimeNotFound : PhotoMessage
 }
 
 /**
@@ -191,6 +213,8 @@ class PhotoEditorViewModel(
         throw PhotoExportException(PhotoExportFailure.UNKNOWN)
     },
     private val now: () -> Long = System::currentTimeMillis,
+    /** For linking watch activities. Without it the editor offers none, as in tests that don't need them. */
+    private val activities: ActivityServices? = null,
 ) : ViewModel() {
 
     private var history: History<PhotoProject>? = null
@@ -240,6 +264,14 @@ class PhotoEditorViewModel(
     /** The athlete's mask: the export draws the focus effect with it. Null until the athlete has been found. */
     val mask: Bitmap? get() = subjectMask
 
+    /** Picks the watch activity to link; null without [activities]. */
+    val activityPicker: ActivityPicker? =
+        activities?.let { ActivityPicker(viewModelScope, it.garmin, it.store, it.readFile) }
+
+    /** The activity file whose track is in the state, or being read. */
+    private var trackFile: String? = null
+    private var trackJob: Job? = null
+
     private val _exportState = MutableStateFlow(PhotoExportUiState())
 
     /** The export sheet, and how exporting is going. */
@@ -268,6 +300,8 @@ class PhotoEditorViewModel(
         units = statsUnits()
         history = History.of(project)
         lastSaved = project
+        // Files of activities linked before are kept for undo while the project is open; a fresh history needs none.
+        activities?.let { services -> viewModelScope.launch { services.store.prune(projectId, project.activity?.file) } }
         publish()
         showPhoto(project.sourceUri)
     }
@@ -559,6 +593,124 @@ class PhotoEditorViewModel(
         selectOverlay(null)
     }
 
+    // ---- Watch activity -------------------------------------------------------------------------
+
+    /** The Watch tool: the linked activity's panel, or the sheet to link one. */
+    fun openActivity() {
+        if (present?.activity != null) openPanel(PhotoPanel.ACTIVITY) else openActivitySheet()
+    }
+
+    /** Opens the sheet to link an activity, or another one in place of the linked one. */
+    fun openActivitySheet() {
+        val project = present ?: return
+        val picker = activityPicker ?: return
+        finishContinuousEdit()
+        picker.open(ActivitySync.filmedSpans(project, project.activity))
+    }
+
+    /** Downloads [activity] from Garmin Connect and links it to the photo. */
+    fun pickGarminActivity(activity: GarminActivity) {
+        activityPicker?.pickGarmin(projectId, activity, ::onActivityLinked)
+    }
+
+    /** Links the activity in the file picked at [uri]. */
+    fun pickActivityFile(uri: Uri) {
+        activityPicker?.pickFile(projectId, uri.toString(), ::onActivityLinked)
+    }
+
+    private fun onActivityLinked(linked: ActivityPicker.Linked) {
+        trackJob?.cancel()
+        trackFile = linked.link.file
+        _uiState.update { it.copy(activityTrack = linked.track, activityUnreadable = linked.track == null) }
+        if (edit { ActivityEdits.link(it, linked.link) }) {
+            openPanel(PhotoPanel.ACTIVITY)
+            messages.trySend(PhotoMessage.ActivityLinked)
+        }
+    }
+
+    /** Unlinks the activity, with the overlays that showed it. One undo step. */
+    fun unlinkActivity() {
+        if (edit { ActivityEdits.unlink(it) }) closePanel()
+    }
+
+    /** Adds a card of the activity's totals, such as its distance, time and average pace, under its name. */
+    fun addActivityTotals() {
+        val project = present ?: return
+        val link = project.activity ?: return
+        val fields = statFields(link)
+        val title = link.name.trim().takeIf { it.isNotEmpty() }
+        addOverlay(PhotoOverlays.activityStats(factory.id(), ActivityStats.withTotals(fields, link.summary), units, title))
+    }
+
+    /** Adds stats as they were when the photo was taken: the distance so far, the pace then, and so on. */
+    fun addActivityMoment() {
+        val project = present ?: return
+        val link = project.activity ?: return
+        val track = _uiState.value.activityTrack ?: return
+        val moment = ActivitySync.photoMoment(project, link)?.takeIf(track::covers) ?: return
+        val fields = ActivityStats.liveFields(ActivityStats.defaultFields(link.sport, track), track, moment)
+        addOverlay(PhotoOverlays.activityStats(factory.id(), fields, units))
+    }
+
+    /** Adds the activity's route seen from above, or its elevation profile, marked where the photo was taken. */
+    fun addActivityRoute(style: RouteStyle) {
+        if (present?.activity == null) return
+        addOverlay(PhotoOverlays.route(factory.id(), style))
+    }
+
+    /** Places the photo where the watch's timer read [timerMs]. One undo step. */
+    fun syncActivityAt(timerMs: Long) {
+        val project = present ?: return
+        val link = project.activity ?: return
+        val track = _uiState.value.activityTrack ?: return
+        val moment = track.momentAtTimer(timerMs)
+        if (moment == null) {
+            messages.trySend(PhotoMessage.ActivityTimeNotFound)
+            return
+        }
+        edit { ActivityEdits.update(it, ActivitySync.calibratePhoto(it, link, moment)) }
+    }
+
+    /** What the watch's timer read when the photo was taken, in milliseconds, or null when that isn't known. */
+    fun activityTimerAtPhoto(): Long? {
+        val project = present ?: return null
+        val link = project.activity ?: return null
+        val track = _uiState.value.activityTrack ?: return null
+        val moment = ActivitySync.photoMoment(project, link)?.takeIf(track::covers) ?: return null
+        return track.timerSecondsAt(moment)?.let { (it * 1000).roundToLong() }
+    }
+
+    /** Takes [offsetMs] as how far off the camera's clock is, such as a suggested time zone. */
+    fun setActivityOffset(offsetMs: Long) {
+        val link = present?.activity ?: return
+        edit { ActivityEdits.update(it, link.copy(offsetMs = offsetMs)) }
+    }
+
+    /** Places the photo by the time the camera wrote in it alone again. */
+    fun resetActivitySync() {
+        val link = present?.activity ?: return
+        edit { ActivityEdits.update(it, ActivitySync.reset(link)) }
+    }
+
+    /** The stats a new card of the activity shows: the usual ones for its sport, as far as it has them. */
+    private fun statFields(link: ActivityLink): List<StatField> =
+        _uiState.value.activityTrack?.let { ActivityStats.defaultFields(link.sport, it) } ?: SportDefaults.statFields(link.sport)
+
+    /** Reads the linked activity's track when the activity changed, such as after an undo. */
+    private fun refreshTrack() {
+        val link = present?.activity
+        if (link?.file == trackFile) return
+        trackFile = link?.file
+        trackJob?.cancel()
+        _uiState.update { it.copy(activityTrack = null, activityUnreadable = false) }
+        val store = activities?.store
+        if (link == null || store == null) return
+        trackJob = viewModelScope.launch {
+            val track = store.track(projectId, link)
+            _uiState.update { it.copy(activityTrack = track, activityUnreadable = track == null) }
+        }
+    }
+
     // ---- Templates ------------------------------------------------------------------------------
 
     /**
@@ -783,6 +935,8 @@ class PhotoEditorViewModel(
                 missing = false,
                 project = project,
                 selectedOverlayId = selected,
+                // The activity's panel goes with the activity, as after an undo.
+                panel = state.panel.takeUnless { it == PhotoPanel.ACTIVITY && project.activity == null },
                 template = activeTemplate(project)?.template,
                 units = units,
                 // Mid-gesture the history is provisional: undo waits until the gesture ends.
@@ -790,6 +944,7 @@ class PhotoEditorViewModel(
                 canRedo = current.canRedo && continuousBase == null,
             )
         }
+        refreshTrack()
     }
 
     /** What the preview's focus effect is drawn from. Photos and masks are compared by identity. */

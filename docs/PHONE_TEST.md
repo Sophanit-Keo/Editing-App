@@ -15,7 +15,10 @@ GitHub Actions doesn't start jobs for this repository. So this checklist is the 
   - a few photos with a person in them;
   - photos and videos from different months of this year, straight from the camera so they keep their dates, and a
     few videos of one race;
-  - a song file, such as an MP3 or M4A.
+  - a song file, such as an MP3 or M4A;
+  - for watch data: a run or a ride recorded with GPS on a Garmin watch while you filmed a few clips and took a
+    photo, the Garmin Connect account it synced to, and the activity's file: on a computer, Export Original on the
+    activity's page in Garmin Connect saves a ZIP; copy it to the phone.
 
 ## Installing
 
@@ -112,6 +115,33 @@ deletes its projects.
       tool ready, which can take a minute. Then the athlete stays sharp and the background blurs. Try Spotlight.
 - [ ] Hold the compare button to see the original.
 - [ ] Export a JPEG. It's in the gallery, in `Pictures/Editing App`. Share it.
+
+### Watch data (Garmin)
+Your Garmin key works like a password: keep it out of screenshots, screen recordings and problem reports.
+
+- [ ] Settings, Garmin Connect. "Get a key in Garmin Connect" opens Garmin's page in the browser: create a personal
+      API key there and copy it. First paste it with one letter changed and Connect: the app says Garmin didn't
+      accept it. Then paste it as it is: Settings says it's connected.
+- [ ] **(device only)** A video with clips filmed during the activity: Watch. The sheet lists the activities from the
+      days the footage was filmed, and marks the one recorded while you filmed as Same time. Link it.
+- [ ] Sync says how much of the footage was filmed during the activity. Find a frame where the watch is on camera,
+      or one whose watch time you know, such as the start, then Set watch timer here and type the time the watch
+      shows. Watch timer here now says the same. Try −1 s, +1 s and Reset.
+- [ ] If the camera was set to another time zone than the watch, Sync offers a Shift button (like "Shift +1:00 h").
+      Tap it, and the footage falls into the activity.
+- [ ] Add Live stats, Route map and Elevation. Play: the numbers follow the footage, and the marker moves along the
+      route and the elevation profile. Through the slow-motion clip they go slower; on a freeze frame they stop. Try
+      the Route, Line and Progress tabs, and Metric and Imperial in Settings.
+- [ ] **(device only)** Export: the stats, the route and the elevation profile in the video match the preview.
+- [ ] Unlink activity: its stats and route go with it. Undo brings them back.
+- [ ] A photo taken during the activity: Watch, then link the same activity. It says when the photo was taken on the
+      watch timer; if that's off, Set watch timer. Add Totals, At photo time and Route map: Totals shows the whole
+      activity, the other two show the moment of the photo.
+- [ ] Open a FIT file, from the Watch sheet of another project: pick the ZIP you copied. It links like an activity
+      from Garmin Connect. A file that isn't an activity, like a photo, gets a message that says so.
+- [ ] Turn on airplane mode and open the projects again: their watch data is all still there.
+- [ ] Settings, Garmin Connect, Disconnect, and confirm. The Watch sheet now asks to connect again, and the linked
+      projects keep their data.
 
 ### When something goes wrong
 - [ ] Missing clip: with the gallery or a file manager, delete or move a clip a video project uses, then come back to

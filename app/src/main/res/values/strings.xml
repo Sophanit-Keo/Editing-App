@@ -522,6 +522,7 @@
     <string name="activity_sheet_none">No activities in your Garmin account yet.</string>
     <string name="activity_sheet_show_all">Show all activities</string>
     <string name="activity_sheet_more">Show more</string>
+    <string name="activity_sheet_new_key">Enter a new key</string>
     <string name="activity_sheet_open_file">Open a FIT file</string>
     <string name="activity_sheet_file_explain">A .fit file from any watch or app, or the ZIP that Garmin Connect\'s Export Original saves.</string>
     <string name="activity_problem_not_activity">That file doesn\'t hold an activity. Pick a .fit file, or a ZIP with one inside.</string>

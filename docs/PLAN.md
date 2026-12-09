@@ -8,7 +8,9 @@ An Android app for editing videos and photos, built for sports.
   Coaching analysis is out of scope.
 - **Sports:** running, cycling and tennis. Other sports are covered by general-purpose tools such as a points
   scoreboard and custom stats.
-- **Scope of the first version (MVP):** everything runs on the phone, with no accounts or servers.
+- **Scope of the first version (MVP):** everything runs on the phone, with no accounts or servers. Since M12 the app
+  can also fetch the user's own watch activities from Garmin Connect, with a personal API key of theirs, when they ask
+  it to.
 
 ## Status (December 2026)
 
@@ -25,6 +27,7 @@ An Android app for editing videos and photos, built for sports.
 | M9 Polish and handoff | **Done; unit- and screenshot-tested.** Missing files with Relink, clearer errors, the licenses screen, and a checklist for the first run on a phone: [PHONE_TEST.md](PHONE_TEST.md). That run is what's next. |
 | M10 Video templates and built-in music | **Done; unit- and screenshot-tested.** Year in review, Race day and Personal best, cut on the beat of four built-in songs, and a song chooser in the editor. Needs a try on a phone: how the songs sound, and whether cuts land on the beat in the preview and in exports. |
 | M11 Smooth preview and transitions | **Done; unit- and screenshot-tested.** The preview no longer stalls where photos and videos meet, and clips can hand over with six transitions. Needs a try on a phone: how smooth the preview is can only be judged there, and the transitions' shader has only run in a browser's WebGL so far. |
+| M12 Watch data from Garmin | **Built; unit- and screenshot-tested.** A Garmin activity, from Garmin Connect or a FIT file, linked to a video or a photo: live stats that follow the footage, a route map with a moving marker, an elevation profile, and the activity's numbers on photos. Needs a try with a real key and on a phone: the client follows what Garmin publishes about its Personal API, but hasn't talked to Garmin yet. |
 
 ### What exists
 The plain-Kotlin core is its own Gradle module, `:core`, not packages inside `:app` as first sketched below. The
@@ -196,6 +199,21 @@ A smooth preview with photos and videos mixed, and transitions, built in M11:
 The shader was checked by rendering it with WebGL in a headless browser, which showed every transition along its way,
 and tests check that the program sets exactly the uniforms the shader has. Only a phone can show it on Media3.
 
+Watch data from Garmin, built in M12:
+
+| Part | What it does |
+|---|---|
+| `core.activity.FitReader`, `FitActivity` | Reads FIT files as Garmin watches write them, without Garmin's SDK: definitions and data messages, developer fields (skipped), compressed timestamps, and the scaled fields of records, sessions, events, the sport and the activity (its time-zone offset). A damaged file reads up to the damage, or fails with `ActivityFileException`; nothing in it can make the reader allocate more than the file's size. |
+| `core.activity.ActivityFiles` | Opens what a user picks or Garmin hands out: a FIT file, or the ZIP archive holding one, read in memory only and within a size limit. Names the copy kept with the project, and makes the project's `ActivityLink`. |
+| `core.activity.ActivityTrack` | The activity second by second: distance, speed, heart rate, power, cadence and altitude, interpolated between records, with the timer's pauses. The route and the elevation profile as shapes (`TrackShape`), simplified for drawing, and where the athlete is on them at any moment. |
+| `core.activity.ActivitySync` | Where footage falls in the activity: a clip's recording time plus the link's offset, or a time set by hand for its file, as the race clock does; so the data follows slow motion, freeze frames and replays. Suggests a whole time-zone shift when the footage misses the activity by that much, and lines everything up from the watch's timer read on one frame. |
+| `core.activity.ActivityStats`, `ActivityEdits` | Fields filled from the activity: live, as of a moment, or its totals. Linking keeps the sync of the activity linked before; unlinking takes the overlays that show the activity with it, in one undo step. |
+| `core.model.RouteOverlay`, `StatsOverlay.source` | A route map or an elevation profile, in two colors, the part already done in the accent color; stats typed in or live from the activity. `OverlayTimeline` and `PhotoScene` work out what they show at each moment, and `render.RouteLayout` draws them. |
+| `garmin.GarminClient` | Garmin Connect's Personal API with the user's own key: the key is exchanged for a short-lived token, kept in memory only; activities are listed a page at a time, for the footage's days or all; an activity's original file is downloaded, following redirects without the token, and only over HTTPS. Problems become messages people can act on, and never carry the key. |
+| `garmin.AndroidGarminKeyStore` | The key, encrypted with AES-GCM under a key that never leaves the Android Keystore, in the app's no-backup folder. A key that can't be read any more counts as not saved. |
+| `data.ActivityStore` | Keeps an activity's original file in its project's folder, so the project never needs the network again, and the tracks of the open projects in memory. Files nothing uses are pruned when a project opens. |
+| `feature.activity` | The Watch tool in both editors: a sheet that lists Garmin activities from the days the footage was filmed, marking those going on at the time, or opens a FIT file; the key dialog; and the panels that add the data and sync it. Settings connects and disconnects Garmin. |
+
 **Waiting on a device:** the tests in `app/src/androidTest` (`TimestampProbeTest`, `ExportSmokeTest`,
 `FrameGrabberTest`, `MediaProbeDeviceTest`, `GallerySaverTest`, which saves photos as well as videos) need an emulator
 or a phone. The CI job runs them, but GitHub hasn't started any job for this repository yet: it reports that the
@@ -236,6 +254,7 @@ The probe checks exactly that; if it fails, that function is the one place to ch
 | Dependency injection and background work | A hand-written `AppContainer` instead of Hilt. Export runs in a WorkManager foreground worker with a progress notification. |
 | SDK levels | minSdk 26 (Android 8.0). Target SDK 36, as Google Play requires from August 2026. Compile SDK 37.2, which the latest AndroidX libraries need. |
 | Identity (placeholders) | App name "Editing App" and application ID `io.github.sophanitkeo.editingapp`. Both can change any time before the first Play Store release. |
+| Watch data | Garmin Connect's Personal API, with a key each user makes for their own account, rather than Garmin's partner programs, which need an approved app and a server. The app reads the original FIT file itself, so it needs no Garmin SDK and works the same for files from other watches. The internet permission is used for nothing else. |
 
 ## MVP features
 
@@ -392,6 +411,10 @@ After each milestone, `assembleDebug`, the unit tests and lint must pass before 
   - Photos decoded for the preview at the size it shows them, ahead of time; effects shared by all clips.
   - Six transitions in the core, drawn on the GPU in preview and export, with a panel and buttons on the timeline's
     cuts. The templates use them.
+- **M12 Watch data from Garmin:** built (see Status); a try with a real Garmin key comes next.
+  - A FIT reader and activity tracks in the core, with syncing, live stats, routes and elevation profiles.
+  - The Garmin Connect client, the key kept encrypted, and the activity files kept with their projects.
+  - The Watch tool in both editors, the route overlays, and Garmin in Settings.
 
 ## Verification
 - **JVM unit tests:** edge cases of timeline edits (split, trim, speed, replay, freeze), tennis scoring (deuce,
@@ -423,9 +446,8 @@ After each milestone, `assembleDebug`, the unit tests and lint must pass before 
 
 ## Roadmap after the MVP
 - **Phase 2, power features:**
-  - Import GPX, TCX and FIT activity files (from Garmin or Strava, for example) to drive live data overlays synced
-    to the video: pace, speed, heart rate, power, an elevation profile, and a route trace with a moving dot. Also a
-    route sticker for photos.
+  - GPX and TCX activity files (from Strava, for example), next to the FIT files and Garmin Connect of M12, for the
+    same live data overlays.
   - Automatic highlight suggestions from audio peaks such as ball strikes or crowd noise.
   - Drawing or spotlights on freeze frames. Templates already cut on the beat (M10); beat marks on the timeline would
     bring that to editing by hand. Transitions came in M11.

@@ -70,7 +70,7 @@ data class ActivitySheetState(
     val linking: Long? = null,
     /** Why the latest link failed; shown until the next try. */
     val problem: LinkProblem? = null,
-    /** Typing in a Garmin key: it's being checked, or why it was turned down. */
+    /** The dialog for typing in a Garmin key: whether it's open, the key being checked, or why it was turned down. */
     val key: KeyEntryState = KeyEntryState(),
 ) {
     val busy: Boolean get() = linking != null
@@ -84,8 +84,11 @@ data class ActivitySheetState(
     }
 }
 
-/** A Garmin key typed in: being checked with Garmin, or why that failed. */
-data class KeyEntryState(val checking: Boolean = false, val problem: GarminProblem? = null)
+/** Typing in a Garmin key: whether the dialog for it is [open], the key being checked with Garmin, or why that failed. */
+data class KeyEntryState(val open: Boolean = false, val checking: Boolean = false, val problem: GarminProblem? = null) {
+    /** The dialog as the check of a key ends with [problem], or closed if it was closed meanwhile. */
+    fun checked(problem: GarminProblem?): KeyEntryState = if (open && problem != null) KeyEntryState(open = true, problem = problem) else KeyEntryState()
+}
 
 /**
  * Picks the watch activity to link to a project: one from Garmin Connect, downloaded with the user's key, or a file
@@ -115,9 +118,7 @@ class ActivityPicker(
     init {
         scope.launch {
             garmin.connected.collect { connected ->
-                val was = _state.value.connected
                 _state.update { it.copy(connected = connected) }
-                if (connected && !was && _state.value.open) reload()
                 if (!connected) {
                     listJob?.cancel()
                     _state.update { it.copy(list = GarminList()) }
@@ -193,24 +194,31 @@ class ActivityPicker(
         }
     }
 
-    /** Checks the Garmin key typed in and saves it; the list loads once it's in. */
+    /** Opens the dialog for typing in a Garmin key: the first one, or a new one when Garmin turns the saved one down. */
+    fun enterKey() {
+        // A key still being checked from before goes on being checked.
+        _state.update { it.copy(key = it.key.copy(open = true, problem = null)) }
+    }
+
+    /** Closes the key dialog. A key being checked is still saved if Garmin takes it. */
+    fun closeKeyEntry() {
+        _state.update { it.copy(key = it.key.copy(open = false, problem = null)) }
+    }
+
+    /** Checks the Garmin key typed in and saves it in place of any other; the list loads again once it's in. */
     fun connect(key: String) {
         if (_state.value.key.checking) return
-        _state.update { it.copy(key = KeyEntryState(checking = true)) }
+        _state.update { it.copy(key = it.key.copy(checking = true, problem = null)) }
         scope.launch {
             try {
                 garmin.connect(key)
-                _state.update { it.copy(key = KeyEntryState()) }
+                _state.update { it.copy(connected = true, key = it.key.checked(problem = null)) }
+                if (_state.value.open) reload()
             } catch (e: GarminException) {
                 Log.w(TAG, "Couldn't connect to Garmin", e)
-                _state.update { it.copy(key = KeyEntryState(problem = e.problem)) }
+                _state.update { it.copy(key = it.key.checked(e.problem)) }
             }
         }
-    }
-
-    /** Forgets why the key was turned down, as the dialog closes. */
-    fun clearKeyProblem() {
-        _state.update { it.copy(key = it.key.copy(problem = null)) }
     }
 
     /** Downloads [activity] from Garmin Connect and links it to project [projectId]. */

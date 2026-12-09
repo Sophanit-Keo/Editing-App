@@ -85,6 +85,10 @@ import io.github.sophanitkeo.editingapp.core.photo.PhotoGeometry
 import io.github.sophanitkeo.editingapp.core.photo.PhotoScene
 import io.github.sophanitkeo.editingapp.export.MediaIntents
 import io.github.sophanitkeo.editingapp.export.SavedPhoto
+import io.github.sophanitkeo.editingapp.feature.activity.ActivityPanelActions
+import io.github.sophanitkeo.editingapp.feature.activity.ActivitySheetHost
+import io.github.sophanitkeo.editingapp.feature.activity.ActivityTimerDialog
+import io.github.sophanitkeo.editingapp.feature.activity.PhotoActivityPanel
 import io.github.sophanitkeo.editingapp.feature.videoeditor.CompactButtonPadding
 import io.github.sophanitkeo.editingapp.feature.videoeditor.MissingProject
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayContext
@@ -121,11 +125,14 @@ fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
             keepAccess = { container.mediaAccess.keep(it) },
             canRead = { uri -> withContext(Dispatchers.IO) { container.mediaAccess.canRead(uri.toUri()) } },
             saveScope = container.appScope,
-            placeNew = placer::place,
+            placeNew = { project, overlay ->
+                placer.place(project, overlay, container.activityStore.cachedTrack(projectId, project.activity))
+            },
             statsUnits = { container.settingsRepository.settings.first().units },
             templateWords = { sport -> TemplateText.words(appContext.resources, sport) },
             masker = container.subjectMasker,
             exportPhoto = container.photoExporter::export,
+            activities = container.activityServices,
         )
     }
     val overlayRenderer = remember(container) { container.overlayRenderer() }
@@ -136,12 +143,16 @@ fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
     val resources = LocalResources.current
     var addingText by rememberSaveable { mutableStateOf(false) }
     var pickingSticker by rememberSaveable { mutableStateOf(false) }
+    var settingTimer by rememberSaveable { mutableStateOf<Long?>(null) }
+    var timerKnown by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(viewModel) {
         viewModel.messageFlow.collect { message ->
             val text = when (message) {
                 PhotoMessage.SaveFailed -> resources.getString(R.string.message_save_failed)
                 PhotoMessage.RelinkFailed -> resources.getString(R.string.message_relink_failed)
+                PhotoMessage.ActivityLinked -> resources.getString(R.string.message_activity_linked)
+                PhotoMessage.ActivityTimeNotFound -> resources.getString(R.string.message_activity_time_not_found)
             }
             snackbarHostState.showSnackbar(text)
         }
@@ -224,6 +235,24 @@ fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
         }
     }
 
+    ActivitySheetHost(
+        picker = viewModel.activityPicker,
+        units = state.units,
+        onPickGarmin = viewModel::pickGarminActivity,
+        onPickFile = viewModel::pickActivityFile,
+    )
+    settingTimer?.let { initial ->
+        ActivityTimerDialog(
+            title = R.string.activity_photo_timer_title,
+            initialMs = initial.takeIf { timerKnown },
+            onConfirm = {
+                viewModel.syncActivityAt(it)
+                settingTimer = null
+            },
+            onDismiss = { settingTimer = null },
+        )
+    }
+
     PhotoEditorContent(
         state = state,
         preview = preview,
@@ -244,6 +273,7 @@ fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
                 onScore = viewModel::addScoreboard,
                 onStats = viewModel::addStats,
                 onStickers = { pickingSticker = true },
+                onWatch = viewModel::openActivity,
             ),
             onClosePanel = viewModel::closePanel,
             onCrop = viewModel::changeCrop,
@@ -277,6 +307,21 @@ fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
                 onDelete = viewModel::deleteSelectedOverlay,
                 onDone = { viewModel.selectOverlay(null) },
             ),
+            activityPanel = ActivityPanelActions(
+                onAddTotals = viewModel::addActivityTotals,
+                onAddMomentStats = viewModel::addActivityMoment,
+                onAddRoute = viewModel::addActivityRoute,
+                onSetTimer = {
+                    val reading = viewModel.activityTimerAtPhoto()
+                    timerKnown = reading != null
+                    settingTimer = reading ?: 0L
+                },
+                onApplyOffset = viewModel::setActivityOffset,
+                onResetSync = viewModel::resetActivitySync,
+                onChange = viewModel::openActivitySheet,
+                onRemove = viewModel::unlinkActivity,
+                onDone = viewModel::closePanel,
+            ),
         ),
     )
 }
@@ -304,6 +349,8 @@ class PhotoEditorActions(
     val onTransformOverlay: (overlayId: String, transform: Transform) -> Unit = { _, _ -> },
     val onTransformOverlayEnd: () -> Unit = {},
     val overlayPanel: OverlayPanelActions = OverlayPanelActions(),
+    /** The linked watch activity's panel. */
+    val activityPanel: ActivityPanelActions = ActivityPanelActions(),
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -438,7 +485,7 @@ private fun PhotoArea(
             }
             if (overlayRenderer != null && !cropping && !comparing) {
                 OverlayLayer(
-                    scene = { PhotoScene.of(project) },
+                    scene = { PhotoScene.of(project, state.activityTrack) },
                     selectedOverlayId = state.selectedOverlayId,
                     renderer = overlayRenderer,
                     enabled = true,
@@ -555,6 +602,13 @@ private fun BottomTools(
                 units = state.units,
                 renderer = overlayRenderer,
                 actions = actions.templatesPanel,
+            )
+            state.panel == PhotoPanel.ACTIVITY && project.activity != null -> PhotoActivityPanel(
+                project = project,
+                track = state.activityTrack,
+                unreadable = state.activityUnreadable,
+                units = state.units,
+                actions = actions.activityPanel,
             )
             overlay != null -> OverlayPanel(overlay, OverlayContext.Photo(project.sport), actions.overlayPanel)
             else -> PhotoToolbar(actions.tools)
