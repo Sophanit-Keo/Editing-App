@@ -82,6 +82,7 @@ import io.github.sophanitkeo.editingapp.R
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.Clip
 import io.github.sophanitkeo.editingapp.core.sports.DurationFormat
+import io.github.sophanitkeo.editingapp.core.timeline.MotionEdits
 import io.github.sophanitkeo.editingapp.feature.videoeditor.TrimEdge
 import io.github.sophanitkeo.editingapp.ui.theme.BrandColors
 import kotlinx.coroutines.CoroutineScope
@@ -555,6 +556,9 @@ private fun transitionMark(center: Offset, halfWidth: Float, halfHeight: Float, 
 
 private val CutInk = Color(0xFF121212)
 
+/** The outline of keyframe diamonds, so they read on any bar color. */
+private val KeyframeInk = Color(0xCC000000)
+
 /** The overlay bars: faint lanes along the video, a bar per overlay, and the selected one's frame and handles. */
 @Composable
 private fun OverlayLanes(
@@ -619,6 +623,28 @@ private fun OverlayLanes(
             val grip = barHeight / 2
             listOf(left - handle / 2, right + handle / 2).forEach { x ->
                 drawLine(onAccent, Offset(x, top + (barHeight - grip) / 2), Offset(x, top + (barHeight + grip) / 2), 1.5.dp.toPx())
+            }
+        }
+        // Keyframes are diamonds across the middle of their bar; the selected overlay's one at the playhead is lit.
+        val half = barHeight * 0.32f
+        val outline = 1.dp.toPx()
+        shown.forEach { bar ->
+            if (bar.keyframes.isEmpty()) return@forEach
+            val middle = lanes.top(bar.lane) + barHeight / 2
+            val lit = bar.id == selectedOverlayId
+            bar.keyframes.forEach { atUs ->
+                val x = geometry.xOf(atUs, playhead)
+                if (x < -half || x > size.width + half) return@forEach
+                val here = lit && abs(atUs - playhead) <= MotionEdits.KEYFRAME_REACH_US
+                val diamond = Path().apply {
+                    moveTo(x, middle - half)
+                    lineTo(x + half, middle)
+                    lineTo(x, middle + half)
+                    lineTo(x - half, middle)
+                    close()
+                }
+                drawPath(diamond, if (here) accent else Color.White)
+                drawPath(diamond, KeyframeInk, style = Stroke(outline))
             }
         }
         // Points sit on the bottom edge of their bar, under its label and into the gap below, on top of everything:
@@ -805,7 +831,10 @@ private class TimelineGestureState(
     val musicTopPx: Float,
     val hasMusic: Boolean,
     val music: MusicLaneActions,
-)
+) {
+    /** When the selected overlay's keyframes are, if an overlay is selected. */
+    fun selectedKeyframes(): List<Long> = bars.firstOrNull { it.id == selectedOverlayId }?.keyframes.orEmpty()
+}
 
 /**
  * One gesture handler for the whole timeline, so a touch is exactly one of: trim, tap, reorder, move an overlay or
@@ -1060,6 +1089,8 @@ private class TimelineGestures(
         var pointerId = down.id
         // The gesture keeps its own playhead: the screen's copy may lag behind fast events.
         var target = current().playheadUs()
+        // The selected overlay's keyframes catch the playhead as it passes, so it lands right on them.
+        var caught: Long? = null
         while (true) {
             val event = awaitPointerEvent()
             val pressed = event.changes.filter { it.pressed }
@@ -1070,7 +1101,11 @@ private class TimelineGestures(
             val panX = event.calculatePan().x
             if (panX != 0f) {
                 target = (target - (panX / geometry.pxPerUs).roundToLong()).coerceIn(0, geometry.totalUs)
-                current().onScrub(target)
+                val reachUs = (SnapDistance.px() / geometry.pxPerUs).roundToLong()
+                val keyframe = current().selectedKeyframes().minByOrNull { abs(it - target) }?.takeIf { abs(it - target) <= reachUs }
+                if (keyframe != null && keyframe != caught) current().onSnap()
+                caught = keyframe
+                current().onScrub(keyframe ?: target)
             }
             val primary = pressed.firstOrNull { it.id == pointerId } ?: pressed.first().also {
                 pointerId = it.id

@@ -20,6 +20,7 @@ import io.github.sophanitkeo.editingapp.core.model.StickerOverlay
 import io.github.sophanitkeo.editingapp.core.model.TextOverlay
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.sports.ScoreTimeline
+import io.github.sophanitkeo.editingapp.core.timeline.MotionEdits
 import io.github.sophanitkeo.editingapp.core.timeline.OverlayLanes
 import io.github.sophanitkeo.editingapp.feature.videoeditor.TrimEdge
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayNames
@@ -39,6 +40,8 @@ data class OverlayBar(
     val color: Color,
     /** For scoreboards: each point, in the color of the side that won it. */
     val marks: List<BarMark> = emptyList(),
+    /** When its keyframes are, in order: diamonds on the bar. */
+    val keyframes: List<Long> = emptyList(),
 )
 
 @Immutable
@@ -74,6 +77,7 @@ fun overlayBars(project: VideoProject, resources: Resources): List<OverlayBar> {
             label = barLabel(overlay, resources),
             color = barColor(overlay),
             marks = if (overlay is ScoreboardOverlay) scoreMarks(project, overlay) else emptyList(),
+            keyframes = MotionEdits.keyframeTimes(overlay),
         )
     }
 }

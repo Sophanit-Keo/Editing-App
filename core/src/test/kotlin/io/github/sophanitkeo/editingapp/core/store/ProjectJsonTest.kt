@@ -2,6 +2,8 @@ package io.github.sophanitkeo.editingapp.core.store
 
 import io.github.sophanitkeo.editingapp.core.SEC
 import io.github.sophanitkeo.editingapp.core.model.Adjustments
+import io.github.sophanitkeo.editingapp.core.model.Animation
+import io.github.sophanitkeo.editingapp.core.model.AnimationKind
 import io.github.sophanitkeo.editingapp.core.model.AspectRatio
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
@@ -13,6 +15,7 @@ import io.github.sophanitkeo.editingapp.core.model.ClockFormat
 import io.github.sophanitkeo.editingapp.core.model.Competitor
 import io.github.sophanitkeo.editingapp.core.model.CropAspect
 import io.github.sophanitkeo.editingapp.core.model.CropSpec
+import io.github.sophanitkeo.editingapp.core.model.Easing
 import io.github.sophanitkeo.editingapp.core.model.ExportSettings
 import io.github.sophanitkeo.editingapp.core.model.FilterId
 import io.github.sophanitkeo.editingapp.core.model.FinalSetFormat
@@ -26,8 +29,12 @@ import io.github.sophanitkeo.editingapp.core.model.GifSettings
 import io.github.sophanitkeo.editingapp.core.model.GifStyle
 import io.github.sophanitkeo.editingapp.core.model.ImageOverlay
 import io.github.sophanitkeo.editingapp.core.model.ImageShape
+import io.github.sophanitkeo.editingapp.core.model.Keyframe
 import io.github.sophanitkeo.editingapp.core.model.Look
+import io.github.sophanitkeo.editingapp.core.model.LoopAnimation
+import io.github.sophanitkeo.editingapp.core.model.LoopKind
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
+import io.github.sophanitkeo.editingapp.core.model.Motion
 import io.github.sophanitkeo.editingapp.core.model.MusicTrack
 import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
 import io.github.sophanitkeo.editingapp.core.model.PhotoExportSettings
@@ -98,6 +105,15 @@ internal fun fullVideoProject(): VideoProject {
             transform = Transform(0.5f, 0.2f, 1.2f, -5f),
             text = "NEW PB ⚡ ថ្មី",
             style = TextStyle(font = FontId.ANTON, outline = TextOutline(), box = TextBox(), allCaps = true),
+            motion = Motion(
+                keyframes = listOf(
+                    Keyframe(0, Transform(0.5f, 0.2f, 1.2f, -5f), opacity = 0.5f, easing = Easing.EASE_OUT),
+                    Keyframe(SEC, Transform(0.4f, 0.3f, 1f, 0f)),
+                ),
+                enter = Animation(AnimationKind.TYPEWRITER, 800_000),
+                exit = Animation(AnimationKind.SLIDE_LEFT),
+                loop = LoopAnimation(LoopKind.PULSE, speed = 1.5f),
+            ),
         ),
         BadgeOverlay(id = "b", startUs = 0, endUs = SEC, badge = Badge.PB),
         StickerOverlay(id = "s", startUs = 0, endUs = SEC, icon = SportIcon.FIRE, color = Rgba.SIGNAL_ORANGE),
@@ -253,6 +269,17 @@ class ProjectJsonTest {
         assertEquals(700_000, transition.getValue("durationUs").jsonPrimitive.int)
         // Files from before transitions read the same way: as plain cuts.
         assertEquals(null, clips[1]["transition"])
+    }
+
+    @Test
+    fun `an overlay's motion is saved with it, and a still overlay's isn't written at all`() {
+        val overlays = tree(ProjectJson.encode(fullVideoProject())).getValue("overlays").jsonArray.map { it.jsonObject }
+        val motion = overlays[0].getValue("motion").jsonObject
+        assertEquals(2, motion.getValue("keyframes").jsonArray.size)
+        assertEquals("TYPEWRITER", motion.getValue("enter").jsonObject.getValue("kind").jsonPrimitive.content)
+        assertEquals("PULSE", motion.getValue("loop").jsonObject.getValue("kind").jsonPrimitive.content)
+        // Files from before keyframes read the same way: still overlays.
+        assertEquals(null, overlays[1]["motion"])
     }
 
     @Test

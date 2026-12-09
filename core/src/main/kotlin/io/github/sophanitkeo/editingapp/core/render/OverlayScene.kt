@@ -6,6 +6,7 @@ import io.github.sophanitkeo.editingapp.core.activity.ActivityTrack
 import io.github.sophanitkeo.editingapp.core.activity.TrackPoint
 import io.github.sophanitkeo.editingapp.core.activity.TrackShape
 import io.github.sophanitkeo.editingapp.core.model.Badge
+import io.github.sophanitkeo.editingapp.core.model.Motion
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.Player
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
@@ -40,7 +41,10 @@ sealed interface ScoreState {
     }
 }
 
-/** One overlay as it looks at one moment: the overlay, and the values in it that change over time. */
+/**
+ * One overlay as it looks at one moment: the overlay, and the values in it that change over time. On a video, the
+ * overlay's transform is where its keyframes put it then, the place to move it from; [pose] adds its animations.
+ */
 data class SceneItem(
     val overlay: OverlayItem,
     /** For scoreboards: the score at that moment. */
@@ -54,6 +58,8 @@ data class SceneItem(
      * the line as far as it's drawn, whole unless it's drawing itself in a replay.
      */
     val route: RouteFrame? = null,
+    /** Where and how it's drawn at that moment, animations and all. */
+    val pose: OverlayPose = OverlayPose(overlay.transform),
 )
 
 /** A route or elevation profile as it looks at one moment: the line, and where the athlete is on it. */
@@ -126,8 +132,18 @@ class OverlayTimeline(private val project: VideoProject, private val track: Acti
         return OverlayScene(items, clipBadgeAt(timelineUs), project.sport)
     }
 
-    /** [overlay] as it looks at [timelineUs], whether or not it shows then. */
-    fun itemAt(overlay: OverlayItem, timelineUs: Long): SceneItem = when (overlay) {
+    /** [overlay] as it looks at [timelineUs], whether or not it shows then, where its motion puts it then. */
+    fun itemAt(overlay: OverlayItem, timelineUs: Long): SceneItem {
+        val item = contentAt(overlay, timelineUs)
+        if (overlay.motion == Motion.NONE) return item
+        val keyed = OverlayMotion.keyedAt(overlay, timelineUs)
+        return item.copy(
+            overlay = overlay.withTransform(keyed.transform),
+            pose = OverlayMotion.animate(overlay, timelineUs, keyed),
+        )
+    }
+
+    private fun contentAt(overlay: OverlayItem, timelineUs: Long): SceneItem = when (overlay) {
         is ScoreboardOverlay -> SceneItem(overlay, score = scoreAt(overlay, timelineUs))
         is RaceClockOverlay -> SceneItem(overlay, clockText = clockTextAt(overlay, timelineUs))
         is StatsOverlay -> if (overlay.source == StatsSource.ACTIVITY) {

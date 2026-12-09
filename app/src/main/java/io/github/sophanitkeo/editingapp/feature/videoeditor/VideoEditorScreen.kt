@@ -101,6 +101,7 @@ import io.github.sophanitkeo.editingapp.feature.music.SongChooserContent
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayContext
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayLayer
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayPanel
+import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.MotionActions
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayPanelActions
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayPlacer
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.StickerSheetContent
@@ -436,6 +437,24 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
                 onScorePoint = { viewModel.scorePoint(it) },
                 onUndoPoint = viewModel::undoPoint,
                 onSetClock = viewModel::setRaceClock,
+                motion = MotionActions(
+                    onPickAnimation = viewModel::pickAnimation,
+                    onAnimationLength = viewModel::changeAnimationLength,
+                    onAnimationLengthFinished = viewModel::finishAnimationLength,
+                    onPickLoop = viewModel::pickLoop,
+                    onLoopSpeed = viewModel::changeLoopSpeed,
+                    onLoopSpeedFinished = viewModel::finishLoopSpeed,
+                    onOpacity = viewModel::setOverlayOpacity,
+                    onOpacityFinished = viewModel::finishContinuousEdit,
+                ),
+            ),
+            keyframes = KeyframeActions(
+                onAdd = viewModel::addKeyframe,
+                onRemove = viewModel::removeKeyframe,
+                onClear = viewModel::clearKeyframes,
+                onEasing = viewModel::setKeyframeEasing,
+                onPrevious = viewModel::previousKeyframe,
+                onNext = viewModel::nextKeyframe,
             ),
             lookPanel = LookPanelActions(
                 onChange = viewModel::changeLook,
@@ -543,6 +562,8 @@ class VideoEditorActions(
     val onTransformOverlayEnd: () -> Unit = {},
     val overlayBars: OverlayBarActions = OverlayBarActions(),
     val overlayPanel: OverlayPanelActions = OverlayPanelActions(),
+    /** The selected overlay's keyframe buttons, beside the play button. */
+    val keyframes: KeyframeActions = KeyframeActions(),
     val lookPanel: LookPanelActions = LookPanelActions(),
     val canvasPanel: CanvasPanelActions = CanvasPanelActions(),
     val transitionPanel: TransitionPanelActions = TransitionPanelActions(),
@@ -647,6 +668,9 @@ fun VideoEditorContent(
                     durationUs = state.durationUs,
                     playing = previewState.playWhenReady,
                     onTogglePlayback = actions.onTogglePlayback,
+                    keyframes = state.selectedOverlay?.let { overlay ->
+                        { KeyframeTools(overlay, playheadUs, actions.keyframes) }
+                    },
                 )
                 Timeline(
                     clips = project.clips,
@@ -772,22 +796,29 @@ private fun MissingClipNote(clip: Clip, onRelink: (Clip) -> Unit, enabled: Boole
     }
 }
 
+/** The time, the play button in the middle, and on the right the selected overlay's [keyframes] buttons, if any. */
 @Composable
-private fun TransportBar(playheadUs: () -> Long, durationUs: Long, playing: Boolean, onTogglePlayback: () -> Unit) {
+private fun TransportBar(
+    playheadUs: () -> Long,
+    durationUs: Long,
+    playing: Boolean,
+    onTogglePlayback: () -> Unit,
+    keyframes: (@Composable () -> Unit)? = null,
+) {
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
+            .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PlayheadTime(playheadUs, durationUs, Modifier.weight(1f))
+        PlayheadTime(playheadUs, durationUs, Modifier.weight(1f).padding(start = 8.dp))
         FilledIconButton(onClick = onTogglePlayback) {
             Icon(
                 if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                 contentDescription = stringResource(if (playing) R.string.action_pause else R.string.action_play),
             )
         }
-        Spacer(Modifier.weight(1f))
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { keyframes?.invoke() }
     }
 }
 

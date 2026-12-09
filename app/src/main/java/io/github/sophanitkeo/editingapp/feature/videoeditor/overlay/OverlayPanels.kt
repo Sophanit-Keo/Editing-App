@@ -32,6 +32,7 @@ import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -98,7 +99,9 @@ import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.ChoiceChip
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.ColorDot
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.ColorSwatches
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.GroupLabel
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.LocalSharedTab
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.OverlayPanelFrame
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.SharedTab
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.ToolDivider
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.ToolRow
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.isLightColor
@@ -117,6 +120,8 @@ class OverlayPanelActions(
     val onUndoPoint: () -> Unit = {},
     /** Sets the selected race clock to read this time at the playhead. */
     val onSetClock: (raceTimeUs: Long) -> Unit = {},
+    /** On a video, the Animate tab's. */
+    val motion: MotionActions = MotionActions(),
 )
 
 /** Most stats an overlay holds: more would not fit a phone screen. */
@@ -149,7 +154,7 @@ sealed interface OverlayContext {
     class Photo(override val sport: Sport, override val activity: ActivityLink? = null) : OverlayContext
 }
 
-/** The tools for the selected overlay, shown instead of the tool bar. */
+/** The tools for the selected overlay, shown instead of the tool bar. On a video, every overlay can also be animated. */
 @Composable
 fun OverlayPanel(
     overlay: OverlayItem,
@@ -157,6 +162,14 @@ fun OverlayPanel(
     actions: OverlayPanelActions,
     modifier: Modifier = Modifier,
 ) {
+    val animate = (context as? OverlayContext.Video)?.let { video ->
+        SharedTab(R.string.panel_tab_animate, key = overlay.id) { MotionTab(overlay, video.playheadUs, actions.motion) }
+    }
+    CompositionLocalProvider(LocalSharedTab provides animate) { PanelFor(overlay, context, actions, modifier) }
+}
+
+@Composable
+private fun PanelFor(overlay: OverlayItem, context: OverlayContext, actions: OverlayPanelActions, modifier: Modifier) {
     when (overlay) {
         is TextOverlay -> TextPanel(overlay, actions, modifier)
         is ScoreboardOverlay -> ScoreboardPanel(overlay, context, actions, modifier)

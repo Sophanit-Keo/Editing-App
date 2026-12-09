@@ -5,6 +5,7 @@ import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.PhotoProject
 import io.github.sophanitkeo.editingapp.core.model.Size
 import io.github.sophanitkeo.editingapp.core.model.Sport
+import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.photo.PhotoGeometry
 import io.github.sophanitkeo.editingapp.core.photo.PhotoScene
@@ -40,16 +41,22 @@ class OverlayPlacer(private val renderer: OverlayRenderer) {
         return place(overlay, PhotoScene.itemOf(overlay, project, track), project.sport, size)
     }
 
+    /** [overlay] where all of it shows, and so is every place its keyframes take it to. */
     private fun place(overlay: OverlayItem, item: SceneItem, sport: Sport, size: Size): OverlayItem {
         val target = OverlayTarget(size.width, size.height, placeholders = true)
         val measured = renderer.measure(item, sport, target) ?: return overlay
-        val placed = OverlayPlacement.keepInside(
-            overlay.transform,
-            width = measured.width / target.width,
-            height = measured.height / target.height,
-            aspect = size.width.toFloat() / size.height,
-        )
-        return overlay.withTransform(placed)
+        val inside = { transform: Transform ->
+            OverlayPlacement.keepInside(
+                transform,
+                width = measured.width / target.width,
+                height = measured.height / target.height,
+                aspect = size.width.toFloat() / size.height,
+            )
+        }
+        val placed = overlay.withTransform(inside(overlay.transform))
+        val motion = overlay.motion
+        if (!motion.hasKeyframes) return placed
+        return placed.withMotion(motion.copy(keyframes = motion.keyframes.map { it.copy(transform = inside(it.transform)) }))
     }
 
     private companion object {

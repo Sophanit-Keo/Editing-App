@@ -1,5 +1,9 @@
+@file:OptIn(ExperimentalSerializationApi::class)
+
 package io.github.sophanitkeo.editingapp.core.model
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -68,11 +72,20 @@ sealed interface OverlayItem {
     val endUs: Long
     val transform: Transform
 
+    /**
+     * How it moves and fades while it shows on a video. Its keyframes, if any, place it instead of [transform].
+     * Photos don't use it.
+     */
+    val motion: Motion
+
     fun isVisibleAt(timelineUs: Long): Boolean = timelineUs in startUs until endUs
 
+    /** The same overlay showing from [startUs] to [endUs]; its keyframes follow as [Motion.retimed] says. */
     fun withTiming(startUs: Long, endUs: Long): OverlayItem
 
     fun withTransform(transform: Transform): OverlayItem
+
+    fun withMotion(motion: Motion): OverlayItem
 }
 
 @Serializable
@@ -84,9 +97,12 @@ data class TextOverlay(
     override val transform: Transform = Transform(),
     val text: String,
     val style: TextStyle = TextStyle(),
+    @EncodeDefault(EncodeDefault.Mode.NEVER) override val motion: Motion = Motion.NONE,
 ) : OverlayItem {
-    override fun withTiming(startUs: Long, endUs: Long) = copy(startUs = startUs, endUs = endUs)
+    override fun withTiming(startUs: Long, endUs: Long) =
+        copy(startUs = startUs, endUs = endUs, motion = motion.retimed(this.startUs, this.endUs, startUs, endUs))
     override fun withTransform(transform: Transform) = copy(transform = transform)
+    override fun withMotion(motion: Motion) = copy(motion = motion)
 }
 
 @Serializable
@@ -98,9 +114,12 @@ data class BadgeOverlay(
     override val transform: Transform = Transform(centerX = 0.82f, centerY = 0.12f),
     val badge: Badge,
     val color: Rgba = Rgba.VOLT,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) override val motion: Motion = Motion.NONE,
 ) : OverlayItem {
-    override fun withTiming(startUs: Long, endUs: Long) = copy(startUs = startUs, endUs = endUs)
+    override fun withTiming(startUs: Long, endUs: Long) =
+        copy(startUs = startUs, endUs = endUs, motion = motion.retimed(this.startUs, this.endUs, startUs, endUs))
     override fun withTransform(transform: Transform) = copy(transform = transform)
+    override fun withMotion(motion: Motion) = copy(motion = motion)
 }
 
 @Serializable
@@ -112,9 +131,12 @@ data class StickerOverlay(
     override val transform: Transform = Transform(),
     val icon: SportIcon,
     val color: Rgba = Rgba.WHITE,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) override val motion: Motion = Motion.NONE,
 ) : OverlayItem {
-    override fun withTiming(startUs: Long, endUs: Long) = copy(startUs = startUs, endUs = endUs)
+    override fun withTiming(startUs: Long, endUs: Long) =
+        copy(startUs = startUs, endUs = endUs, motion = motion.retimed(this.startUs, this.endUs, startUs, endUs))
     override fun withTransform(transform: Transform) = copy(transform = transform)
+    override fun withMotion(motion: Motion) = copy(motion = motion)
 }
 
 /**
@@ -131,9 +153,12 @@ data class ScoreboardOverlay(
     val config: ScoreboardConfig = ScoreboardConfig(),
     /** The final score, typed in by hand: photos have no footage to record points on. Unused on videos. */
     val result: MatchResult? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) override val motion: Motion = Motion.NONE,
 ) : OverlayItem {
-    override fun withTiming(startUs: Long, endUs: Long) = copy(startUs = startUs, endUs = endUs)
+    override fun withTiming(startUs: Long, endUs: Long) =
+        copy(startUs = startUs, endUs = endUs, motion = motion.retimed(this.startUs, this.endUs, startUs, endUs))
     override fun withTransform(transform: Transform) = copy(transform = transform)
+    override fun withMotion(motion: Motion) = copy(motion = motion)
 }
 
 /**
@@ -153,9 +178,12 @@ data class StatsOverlay(
     val accent: Rgba = Rgba.VOLT,
     val title: String? = null,
     val source: StatsSource = StatsSource.TYPED,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) override val motion: Motion = Motion.NONE,
 ) : OverlayItem {
-    override fun withTiming(startUs: Long, endUs: Long) = copy(startUs = startUs, endUs = endUs)
+    override fun withTiming(startUs: Long, endUs: Long) =
+        copy(startUs = startUs, endUs = endUs, motion = motion.retimed(this.startUs, this.endUs, startUs, endUs))
     override fun withTransform(transform: Transform) = copy(transform = transform)
+    override fun withMotion(motion: Motion) = copy(motion = motion)
 }
 
 /** A linked watch activity's route or elevation profile, with a dot where the athlete is at the moment shown. */
@@ -171,9 +199,12 @@ data class RouteOverlay(
     val accent: Rgba = Rgba.VOLT,
     /** Marks where the athlete is and draws the way behind them in [accent]. */
     val showProgress: Boolean = true,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) override val motion: Motion = Motion.NONE,
 ) : OverlayItem {
-    override fun withTiming(startUs: Long, endUs: Long) = copy(startUs = startUs, endUs = endUs)
+    override fun withTiming(startUs: Long, endUs: Long) =
+        copy(startUs = startUs, endUs = endUs, motion = motion.retimed(this.startUs, this.endUs, startUs, endUs))
     override fun withTransform(transform: Transform) = copy(transform = transform)
+    override fun withMotion(motion: Motion) = copy(motion = motion)
 }
 
 /**
@@ -191,9 +222,12 @@ data class RouteStickerOverlay(
     val fields: List<StatField>,
     val units: UnitSystem = UnitSystem.METRIC,
     val color: Rgba = Rgba.WHITE,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) override val motion: Motion = Motion.NONE,
 ) : OverlayItem {
-    override fun withTiming(startUs: Long, endUs: Long) = copy(startUs = startUs, endUs = endUs)
+    override fun withTiming(startUs: Long, endUs: Long) =
+        copy(startUs = startUs, endUs = endUs, motion = motion.retimed(this.startUs, this.endUs, startUs, endUs))
     override fun withTransform(transform: Transform) = copy(transform = transform)
+    override fun withMotion(motion: Motion) = copy(motion = motion)
 
     companion object {
         /** More would make the sticker wider than it's tall: three or four is what fits under a route. */
@@ -238,9 +272,12 @@ data class ImageOverlay(
     val shadow: Boolean = false,
     /** From 0, invisible, to 1, solid. */
     val opacity: Float = 1f,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) override val motion: Motion = Motion.NONE,
 ) : OverlayItem {
-    override fun withTiming(startUs: Long, endUs: Long) = copy(startUs = startUs, endUs = endUs)
+    override fun withTiming(startUs: Long, endUs: Long) =
+        copy(startUs = startUs, endUs = endUs, motion = motion.retimed(this.startUs, this.endUs, startUs, endUs))
     override fun withTransform(transform: Transform) = copy(transform = transform)
+    override fun withMotion(motion: Motion) = copy(motion = motion)
 
     companion object {
         /** The widest border: about a twelfth of the photo's short edge, like a print's white margin. */
@@ -279,9 +316,12 @@ data class RaceClockOverlay(
     override val endUs: Long,
     override val transform: Transform = Transform(centerX = 0.8f, centerY = 0.08f),
     val clock: RaceClockConfig = RaceClockConfig(),
+    @EncodeDefault(EncodeDefault.Mode.NEVER) override val motion: Motion = Motion.NONE,
 ) : OverlayItem {
-    override fun withTiming(startUs: Long, endUs: Long) = copy(startUs = startUs, endUs = endUs)
+    override fun withTiming(startUs: Long, endUs: Long) =
+        copy(startUs = startUs, endUs = endUs, motion = motion.retimed(this.startUs, this.endUs, startUs, endUs))
     override fun withTransform(transform: Transform) = copy(transform = transform)
+    override fun withMotion(motion: Motion) = copy(motion = motion)
 }
 
 // ---- Scoreboard ---------------------------------------------------------------------------------

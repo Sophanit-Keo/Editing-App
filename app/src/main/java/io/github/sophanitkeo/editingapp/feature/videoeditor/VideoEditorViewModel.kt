@@ -9,11 +9,15 @@ import io.github.sophanitkeo.editingapp.core.activity.ActivityEdits
 import io.github.sophanitkeo.editingapp.core.activity.ActivityStats
 import io.github.sophanitkeo.editingapp.core.activity.ActivitySync
 import io.github.sophanitkeo.editingapp.core.activity.ActivityTrack
+import io.github.sophanitkeo.editingapp.core.model.AnimationKind
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.CanvasSpec
 import io.github.sophanitkeo.editingapp.core.model.Clip
+import io.github.sophanitkeo.editingapp.core.model.Easing
 import io.github.sophanitkeo.editingapp.core.model.ExportSettings
 import io.github.sophanitkeo.editingapp.core.model.Look
+import io.github.sophanitkeo.editingapp.core.model.LoopAnimation
+import io.github.sophanitkeo.editingapp.core.model.LoopKind
 import io.github.sophanitkeo.editingapp.core.model.MusicTrack
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.Player
@@ -27,6 +31,7 @@ import io.github.sophanitkeo.editingapp.core.model.TransitionType
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.music.LibrarySong
+import io.github.sophanitkeo.editingapp.core.render.OverlayMotion
 import io.github.sophanitkeo.editingapp.core.render.OverlayPlacement
 import io.github.sophanitkeo.editingapp.core.render.TransitionMath
 import io.github.sophanitkeo.editingapp.core.sports.RaceClock
@@ -34,6 +39,7 @@ import io.github.sophanitkeo.editingapp.core.sports.ScoreTimeline
 import io.github.sophanitkeo.editingapp.core.sports.SportDefaults
 import io.github.sophanitkeo.editingapp.core.timeline.History
 import io.github.sophanitkeo.editingapp.core.timeline.MissingMedia
+import io.github.sophanitkeo.editingapp.core.timeline.MotionEdits
 import io.github.sophanitkeo.editingapp.core.timeline.OverlayFactory
 import io.github.sophanitkeo.editingapp.core.timeline.TimelineMath
 import io.github.sophanitkeo.editingapp.core.timeline.VideoEdits
@@ -292,8 +298,11 @@ class VideoEditorViewModel(
 
     private var scrubbing = false
 
-    /** Where playback pauses by itself: the end of a transition played after a change. */
+    /** Where playback pauses by itself: the end of a transition or an animation played after a change. */
     private var playUntilUs: Long? = null
+
+    /** Where the playhead goes back to once playback pauses there by itself, or null to stay. */
+    private var returnToUs: Long? = null
 
     /** What was selected when the transition panel opened, selected again when it closes. */
     private var selectionBeforeTransition: String? = null
@@ -366,6 +375,7 @@ class VideoEditorViewModel(
         val durationUs = _uiState.value.durationUs
         if (present == null || durationUs <= 0) return
         playUntilUs = null
+        returnToUs = null
         finishContinuousEdit()
         if (_playheadUs.value >= durationUs - END_TOLERANCE_US) {
             // At the end, play starts over.
@@ -378,6 +388,7 @@ class VideoEditorViewModel(
 
     fun pause() {
         playUntilUs = null
+        returnToUs = null
         val wasPlaying = preview.state.value.isPlaying
         preview.pause()
         // Only a playing preview has moved on from the playhead.
@@ -392,12 +403,16 @@ class VideoEditorViewModel(
         if (scrubbing) return
         syncPlayheadWithPlayback()
         val stopUs = playUntilUs ?: return
-        if (_playheadUs.value >= stopUs) pause()
+        if (_playheadUs.value < stopUs) return
+        val backUs = returnToUs
+        pause()
+        if (backUs != null) seekPlayhead(backUs)
     }
 
     fun startScrubbing() {
         if (scrubbing) return
         playUntilUs = null
+        returnToUs = null
         if (preview.state.value.playWhenReady) preview.pause()
         scrubbing = true
         preview.setScrubbing(true)
@@ -888,9 +903,12 @@ class VideoEditorViewModel(
         edit { VideoEdits.updateOverlay(it, overlay) }
     }
 
-    /** Moves, scales or turns an overlay as a finger does: continuous, one undo step per gesture. */
+    /**
+     * Moves, scales or turns an overlay as a finger does: continuous, one undo step per gesture. An overlay with
+     * keyframes moves at the playhead, where the keyframe there takes the new place: added if there's none.
+     */
     fun transformOverlay(overlayId: String, transform: Transform) {
-        editContinuously { VideoEdits.moveOverlay(it, overlayId, OverlayPlacement.clamp(transform)) }
+        editContinuously { MotionEdits.transformAt(it, overlayId, _playheadUs.value, OverlayPlacement.clamp(transform)) }
     }
 
     /** Changes when an overlay shows, as a finger drags its ends on the timeline. Continuous. */
@@ -902,6 +920,154 @@ class VideoEditorViewModel(
         val overlayId = _uiState.value.selectedOverlayId ?: return
         edit { VideoEdits.removeOverlay(it, overlayId) }
         selectOverlay(null)
+    }
+
+    // ---- Keyframes and animations ---------------------------------------------------------------
+
+    /** Adds a keyframe to the selected overlay at the playhead, holding it where it is then. One undo step. */
+    fun addKeyframe() {
+        val overlayId = _uiState.value.selectedOverlayId ?: return
+        edit { MotionEdits.addKeyframe(it, overlayId, _playheadUs.value) }
+    }
+
+    /** Removes the selected overlay's keyframe at the playhead. One undo step. */
+    fun removeKeyframe() {
+        val overlayId = _uiState.value.selectedOverlayId ?: return
+        edit { MotionEdits.removeKeyframe(it, overlayId, _playheadUs.value) }
+    }
+
+    /** Removes all the selected overlay's keyframes: it stays where it is at the playhead. One undo step. */
+    fun clearKeyframes() {
+        val overlayId = _uiState.value.selectedOverlayId ?: return
+        edit { MotionEdits.clearKeyframes(it, overlayId, _playheadUs.value) }
+    }
+
+    /** How the selected overlay goes from its keyframe at the playhead to the next one. One undo step. */
+    fun setKeyframeEasing(easing: Easing) {
+        val overlayId = _uiState.value.selectedOverlayId ?: return
+        edit { MotionEdits.setEasing(it, overlayId, _playheadUs.value, easing) }
+    }
+
+    /** Moves the playhead to the selected overlay's keyframe before it. */
+    fun previousKeyframe() {
+        val overlay = _uiState.value.selectedOverlay ?: return
+        MotionEdits.previousKeyframeUs(overlay, _playheadUs.value)?.let(::goTo)
+    }
+
+    /** Moves the playhead to the selected overlay's keyframe after it. */
+    fun nextKeyframe() {
+        val overlay = _uiState.value.selectedOverlay ?: return
+        MotionEdits.nextKeyframeUs(overlay, _playheadUs.value)?.let(::goTo)
+    }
+
+    /**
+     * Makes the selected overlay [opacity] solid at the playhead, as a slider moves: everywhere, or with keyframes at
+     * the keyframe there. Continuous, until [finishContinuousEdit].
+     */
+    fun setOverlayOpacity(opacity: Float) {
+        val overlayId = _uiState.value.selectedOverlayId ?: return
+        editContinuously { MotionEdits.setOpacityAt(it, overlayId, _playheadUs.value, opacity) }
+    }
+
+    /**
+     * Gives the selected overlay a [kind] of animation in or out ([entering]), or none (null): one undo step. A new
+     * animation keeps the length of the one before, and the preview plays it.
+     */
+    fun pickAnimation(entering: Boolean, kind: AnimationKind?) {
+        val overlay = _uiState.value.selectedOverlay ?: return
+        val previous = if (entering) overlay.motion.enter else overlay.motion.exit
+        val animation = kind?.let { OverlayMotion.animationOf(it, previous) }
+        edit {
+            if (entering) MotionEdits.setEnter(it, overlay.id, animation) else MotionEdits.setExit(it, overlay.id, animation)
+        }
+        if (animation != null) playAnimation(entering)
+    }
+
+    /** The length of the selected overlay's animation in or out, as a slider moves. Continuous. */
+    fun changeAnimationLength(entering: Boolean, durationUs: Long) {
+        val overlay = _uiState.value.selectedOverlay ?: return
+        val animation = (if (entering) overlay.motion.enter else overlay.motion.exit) ?: return
+        val changed = animation.copy(durationUs = durationUs)
+        editContinuously {
+            if (entering) MotionEdits.setEnter(it, overlay.id, changed) else MotionEdits.setExit(it, overlay.id, changed)
+        }
+    }
+
+    /** Ends a change of length, and plays the animation as it is now. */
+    fun finishAnimationLength(entering: Boolean) {
+        finishContinuousEdit()
+        playAnimation(entering)
+    }
+
+    /** Gives the selected overlay a [kind] of movement to repeat, or none (null): one undo step. The preview plays it. */
+    fun pickLoop(kind: LoopKind?) {
+        val overlay = _uiState.value.selectedOverlay ?: return
+        val loop = kind?.let { LoopAnimation(it, overlay.motion.loop?.speed ?: 1f) }
+        edit { MotionEdits.setLoop(it, overlay.id, loop) }
+        if (loop != null) playLoop()
+    }
+
+    /** How fast the selected overlay's repeating movement goes, as a slider moves. Continuous. */
+    fun changeLoopSpeed(speed: Float) {
+        val overlay = _uiState.value.selectedOverlay ?: return
+        val loop = overlay.motion.loop ?: return
+        editContinuously { MotionEdits.setLoop(it, overlay.id, loop.copy(speed = speed)) }
+    }
+
+    /** Ends a change of speed, and plays the movement as it is now. */
+    fun finishLoopSpeed() {
+        finishContinuousEdit()
+        playLoop()
+    }
+
+    /**
+     * Plays the selected overlay's animation in, then stays where it has settled; or its animation out from a little
+     * before, then goes back to where it starts.
+     */
+    private fun playAnimation(entering: Boolean) {
+        val overlay = _uiState.value.selectedOverlay ?: return
+        val (enterUs, exitUs) = OverlayMotion.fittedLengths(overlay.motion, overlay.endUs - overlay.startUs)
+        if (entering) {
+            val settledUs = (overlay.startUs + enterUs).coerceAtMost(overlay.endUs - 1)
+            playRange(overlay.startUs, settledUs, thenUs = settledUs)
+        } else {
+            val leavingUs = overlay.endUs - exitUs
+            val fromUs = (leavingUs - ANIMATION_LEAD_US).coerceAtLeast(overlay.startUs)
+            playRange(fromUs, overlay.endUs - 1, thenUs = leavingUs.coerceAtLeast(overlay.startUs))
+        }
+    }
+
+    /** Plays two rounds of the selected overlay's repeating movement from the playhead, then goes back. */
+    private fun playLoop() {
+        val overlay = _uiState.value.selectedOverlay ?: return
+        val loop = overlay.motion.loop ?: return
+        val fromUs = _playheadUs.value.coerceIn(overlay.startUs, overlay.endUs - 1)
+        val roundUs = (loop.kind.periodUs / loop.speed).toLong()
+        playRange(fromUs, (fromUs + 2 * roundUs).coerceAtMost(overlay.endUs - 1), thenUs = fromUs)
+    }
+
+    /** Plays from [fromUs] to [untilUs], then pauses and puts the playhead at [thenUs]. */
+    private fun playRange(fromUs: Long, untilUs: Long, thenUs: Long) {
+        if (untilUs <= fromUs) {
+            goTo(thenUs)
+            return
+        }
+        goTo(fromUs)
+        play()
+        playUntilUs = untilUs
+        returnToUs = thenUs
+    }
+
+    private fun goTo(timelineUs: Long) {
+        finishContinuousEdit()
+        if (preview.state.value.playWhenReady) pause()
+        seekPlayhead(timelineUs)
+    }
+
+    private fun seekPlayhead(timelineUs: Long) {
+        val clamped = timelineUs.coerceIn(0, _uiState.value.durationUs)
+        _playheadUs.value = clamped
+        preview.seekTo(clamped)
     }
 
     /**
@@ -1416,5 +1582,8 @@ class VideoEditorViewModel(
 
         /** How much plays before and after a transition when it's shown after a change. */
         const val TRANSITION_LEAD_US: Long = 700_000L
+
+        /** How much plays before an animation out when it's shown after a change. */
+        const val ANIMATION_LEAD_US: Long = 500_000L
     }
 }
