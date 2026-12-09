@@ -4,7 +4,6 @@ import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.audio.GainProcessor
 import androidx.media3.effect.OverlayEffect
-import androidx.media3.effect.Presentation
 import androidx.media3.effect.RgbMatrix
 import androidx.media3.transformer.Composition
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -12,20 +11,27 @@ import io.github.sophanitkeo.editingapp.core.model.Adjustments
 import io.github.sophanitkeo.editingapp.core.model.AspectRatio
 import io.github.sophanitkeo.editingapp.core.model.CanvasSpec
 import io.github.sophanitkeo.editingapp.core.model.Clip
+import io.github.sophanitkeo.editingapp.core.model.Easing
+import io.github.sophanitkeo.editingapp.core.model.ClipKeyframes
 import io.github.sophanitkeo.editingapp.core.model.ExportSettings
 import io.github.sophanitkeo.editingapp.core.model.FilterId
 import io.github.sophanitkeo.editingapp.core.model.FitMode
 import io.github.sophanitkeo.editingapp.core.model.FrameRateCap
+import io.github.sophanitkeo.editingapp.core.model.Framing
+import io.github.sophanitkeo.editingapp.core.model.Key
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
 import io.github.sophanitkeo.editingapp.core.model.MusicTrack
+import io.github.sophanitkeo.editingapp.core.model.Size
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.model.TextOverlay
 import io.github.sophanitkeo.editingapp.core.model.Transition
 import io.github.sophanitkeo.editingapp.core.model.TransitionType
+import io.github.sophanitkeo.editingapp.core.look.LookMatrix
 import io.github.sophanitkeo.editingapp.core.render.RenderPlanner
 import io.github.sophanitkeo.editingapp.core.timeline.VideoEdits
 import io.github.sophanitkeo.editingapp.media.effects.ClipFinish
+import io.github.sophanitkeo.editingapp.media.effects.ClipFraming
 import io.github.sophanitkeo.editingapp.media.effects.LiveClips
 import io.github.sophanitkeo.editingapp.media.effects.TimelineLayer
 import org.junit.Assert.assertArrayEquals
@@ -120,9 +126,16 @@ class CompositionFactoryTest {
     fun `every frame is scaled to the canvas and takes the colors of its own clip`() {
         val plan = RenderPlanner.plan(project)
         val effects = CompositionFactory.create(plan, Purpose.EXPORT).sequences[0].editedMediaItems[0].effects.videoEffects
-        val output = (effects.first() as Presentation).configure(1920, 1080)
+        val framing = effects.first() as ClipFraming
+        val output = framing.configure(1920, 1080)
         assertEquals(1080, output.width)
         assertEquals(1920, output.height)
+        // Fitted: the landscape picture is as wide as the portrait frame, and 1080 / 1920 × 1080 / 1920 as tall.
+        val matrix = framing.getGlMatrixArray(0)
+        assertEquals(1f, matrix[0], 1e-6f)
+        assertEquals(0.31640625f, matrix[5], 1e-6f)
+        assertEquals(0f, matrix[12], 1e-6f)
+        assertEquals(0f, matrix[13], 1e-6f)
         // a plays from 0 to 6 s, b from 6 to 14 s (4 s at half speed), c from 14 to 17 s.
         val colors = effects.filterIsInstance<RgbMatrix>().single()
         assertArrayEquals(LiveClips.IDENTITY, colors.getMatrix(5_966_667, false), 0f)
@@ -137,7 +150,15 @@ class CompositionFactoryTest {
     fun `an export with no looks, no bars and no transitions only scales`() {
         val plain = project.copy(canvas = CanvasSpec(fit = FitMode.FILL), clips = project.clips.map { it.copy(look = Look()) })
         val items = CompositionFactory.create(RenderPlanner.plan(plain), Purpose.EXPORT).sequences[0].editedMediaItems
-        assertTrue(items.all { it.effects.videoEffects.single() is Presentation })
+        val scaling = items[0].effects.videoEffects.single() as ClipFraming
+        assertTrue(items.all { it.effects.videoEffects.single() === scaling })
+        // A frame already the canvas's size needs nothing done; one that's framed always does.
+        assertTrue(scaling.isNoOp(1080, 1920))
+        assertFalse(scaling.isNoOp(1920, 1080))
+        val framed = plain.copy(clips = plain.clips.map { it.copy(framing = Framing(zoom = 2f)) })
+        val framedScaling = CompositionFactory.create(RenderPlanner.plan(framed), Purpose.EXPORT)
+            .sequences[0].editedMediaItems[0].effects.videoEffects.single() as ClipFraming
+        assertFalse(framedScaling.isNoOp(1080, 1920))
 
         // A transition needs the frames finished.
         val faded = VideoEdits.setTransition(plain, plain.clips[0].id, Transition(TransitionType.FADE))
@@ -211,6 +232,86 @@ class CompositionFactoryTest {
     }
 
     @Test
+    fun `each frame is framed as its clip's framing is at the moment of the source it shows`() {
+        // a zooms from 1x at 2 s of its file to 3x at 8 s, on the right side; b is moved to its top at 2x.
+        val framed = project.copy(
+            canvas = CanvasSpec(fit = FitMode.FILL),
+            clips = listOf(
+                project.clips[0].copy(
+                    keyframes = ClipKeyframes(
+                        framing = listOf(Key(2 * sec, Framing(), Easing.LINEAR), Key(8 * sec, Framing(3f, 0.75f, 0.5f))),
+                    ),
+                ),
+                project.clips[1].copy(framing = Framing(2f, 0.5f, 0f)),
+                project.clips[2],
+            ),
+        )
+        val effects = CompositionFactory.create(RenderPlanner.plan(framed), Purpose.EXPORT)
+            .sequences[0].editedMediaItems[0].effects.videoEffects
+        val framing = effects.first() as ClipFraming
+        framing.configure(1920, 1080)
+        // Filling the portrait frame, the landscape picture is 1920 / 1080 × 1920 / 1080 times as wide as it.
+        val wide = (1920f / 1080) * (1920f / 1080)
+        assertEquals(wide, framing.getGlMatrixArray(0)[0], 1e-4f)
+        assertEquals(0f, framing.getGlMatrixArray(0)[12], 1e-4f)
+        // Halfway, at 5 s of the file and 3 s into the timeline: 2x, and the frame's middle at 0.625 across.
+        val half = framing.getGlMatrixArray(3 * sec)
+        assertEquals(2 * wide, half[0], 1e-3f)
+        assertEquals(2f, half[5], 1e-4f)
+        assertEquals((1 - 2 * 0.625f) * 2 * wide, half[12], 1e-3f)
+        assertEquals(0f, half[13], 1e-4f)
+        // b, from 6 s: portrait at 2x, with its top edge at the top of the frame: moved down by 1.
+        framing.configure(1080, 1920)
+        val top = framing.getGlMatrixArray(7 * sec)
+        assertEquals(2f, top[0], 1e-4f)
+        assertEquals(2f, top[5], 1e-4f)
+        assertEquals(-1f, top[13], 1e-4f)
+        // c isn't framed.
+        val identity = ClipFraming.matrix(Size(1080, 1920), Size(1080, 1920), FitMode.FILL, Framing.NONE)
+        assertArrayEquals(floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f), identity, 0f)
+        assertArrayEquals(identity, framing.getGlMatrixArray(15 * sec), 0f)
+    }
+
+    @Test
+    fun `looks change between keyframes, in export and in the preview`() {
+        val golden = Look(FilterId.GOLDEN_HOUR)
+        val keyed = project.copy(
+            clips = listOf(
+                project.clips[0].copy(
+                    keyframes = ClipKeyframes(look = listOf(Key(2 * sec, Look()), Key(8 * sec, golden))),
+                ),
+            ),
+        )
+        val plan = RenderPlanner.plan(keyed)
+        val export = CompositionFactory.create(plan, Purpose.EXPORT).sequences[0].editedMediaItems[0].effects.videoEffects
+        val colors = export.filterIsInstance<RgbMatrix>().single()
+        assertArrayEquals(LiveClips.IDENTITY, colors.getMatrix(0, false), 1e-6f)
+        assertArrayEquals(LookMatrix.forLook(golden).toMedia3RgbMatrix(), colors.getMatrix(6 * sec - 1, false), 1e-3f)
+        val between = colors.getMatrix(3 * sec, false)
+        assertFalse(between.contentEquals(LiveClips.IDENTITY))
+        assertFalse(between.contentEquals(LookMatrix.forLook(golden).toMedia3RgbMatrix()))
+
+        val live = LiveClips().apply { set(plan) }
+        val preview = CompositionFactory.create(plan, Purpose.PREVIEW, liveClips = live)
+            .sequences[0].editedMediaItems[0].effects.videoEffects.filterIsInstance<RgbMatrix>().single()
+        assertArrayEquals(between, preview.getMatrix(3 * sec, false), 1e-6f)
+    }
+
+    @Test
+    fun `a clip's sound follows its volume keyframes`() {
+        fun clipWith(vararg keys: Key<Float>) = CompositionFactory.create(
+            RenderPlanner.plan(project.copy(clips = listOf(project.clips[0].copy(keyframes = ClipKeyframes(volume = keys.toList()))))),
+            Purpose.EXPORT,
+        ).sequences[0].editedMediaItems[0]
+        assertTrue(clipWith(Key(2 * sec, 0f), Key(6 * sec, 1f)).effects.audioProcessors.single() is GainProcessor)
+        // Keys that are all at full volume need no processing; keys that are all silent remove the sound.
+        assertTrue(clipWith(Key(2 * sec, 1f), Key(6 * sec, 1f)).effects.audioProcessors.isEmpty())
+        val silent = clipWith(Key(2 * sec, 0f))
+        assertTrue(silent.removeAudio)
+        assertTrue(silent.effects.audioProcessors.isEmpty())
+    }
+
+    @Test
     fun `only new looks and transitions show without loading the project again`() {
         val shown = RenderPlanner.plan(project)
         assertEquals(PreviewChange.RELOAD, PreviewChange.between(null, shown))
@@ -224,9 +325,24 @@ class CompositionFactoryTest {
         assertEquals(PreviewChange.LIVE, PreviewChange.between(shown, RenderPlanner.plan(graded)))
         val zoomed = VideoEdits.setTransitionForAll(project, Transition(TransitionType.ZOOM))
         assertEquals(PreviewChange.LIVE, PreviewChange.between(shown, RenderPlanner.plan(zoomed)))
+        // Framing and look keyframes too.
+        val framed = project.copy(
+            clips = project.clips.map {
+                it.copy(
+                    framing = Framing(zoom = 2f),
+                    keyframes = ClipKeyframes(
+                        framing = listOf(Key(0, Framing(zoom = 1.5f))),
+                        look = listOf(Key(0, Look(FilterId.MATTE))),
+                    ),
+                )
+            },
+        )
+        assertEquals(PreviewChange.LIVE, PreviewChange.between(shown, RenderPlanner.plan(framed)))
 
         val louder = project.copy(clips = project.clips.map { it.copy(volume = 1f) })
         assertEquals(PreviewChange.RELOAD, PreviewChange.between(shown, RenderPlanner.plan(louder)))
+        val fading = project.copy(clips = project.clips.map { it.copy(keyframes = ClipKeyframes(volume = listOf(Key(0, 0.2f)))) })
+        assertEquals(PreviewChange.RELOAD, PreviewChange.between(shown, RenderPlanner.plan(fading)))
         val square = project.copy(canvas = project.canvas.copy(aspect = AspectRatio.RATIO_1_1))
         assertEquals(PreviewChange.RELOAD, PreviewChange.between(shown, RenderPlanner.plan(square)))
     }

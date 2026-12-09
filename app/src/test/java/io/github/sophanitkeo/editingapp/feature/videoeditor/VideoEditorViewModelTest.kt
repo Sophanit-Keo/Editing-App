@@ -16,12 +16,15 @@ import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
 import io.github.sophanitkeo.editingapp.core.model.CanvasSpec
 import io.github.sophanitkeo.editingapp.core.model.Clip
+import io.github.sophanitkeo.editingapp.core.model.ClipKeyframes
+import io.github.sophanitkeo.editingapp.core.model.ClipProperty
 import io.github.sophanitkeo.editingapp.core.model.ClipTime
 import io.github.sophanitkeo.editingapp.core.model.Easing
 import io.github.sophanitkeo.editingapp.core.model.ExportSettings
 import io.github.sophanitkeo.editingapp.core.model.FilterId
 import io.github.sophanitkeo.editingapp.core.model.FitMode
 import io.github.sophanitkeo.editingapp.core.model.FrameRateCap
+import io.github.sophanitkeo.editingapp.core.model.Framing
 import io.github.sophanitkeo.editingapp.core.model.Keyframe
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.LoopAnimation
@@ -56,6 +59,8 @@ import io.github.sophanitkeo.editingapp.core.render.OverlayPlacement
 import io.github.sophanitkeo.editingapp.core.render.RenderPlan
 import io.github.sophanitkeo.editingapp.core.render.RenderPlanner
 import io.github.sophanitkeo.editingapp.core.store.ProjectStore
+import io.github.sophanitkeo.editingapp.core.timeline.ClipKeyEdits
+import io.github.sophanitkeo.editingapp.core.timeline.FramingPreset
 import io.github.sophanitkeo.editingapp.core.timeline.MissingMedia
 import io.github.sophanitkeo.editingapp.data.ActivityStore
 import io.github.sophanitkeo.editingapp.data.ProbedAudio
@@ -1211,6 +1216,8 @@ class VideoEditorViewModelTest {
 
         vm.selectClip("c")
         assertEquals(EditorPanel.LOOK, vm.uiState.value.panel)
+        // The preview shows the clip the panel now changes.
+        assertEquals(14_000_000L, vm.playheadUs.value)
 
         vm.openPanel(EditorPanel.CANVAS)
         assertNull(vm.uiState.value.selectedClipId)
@@ -1596,6 +1603,175 @@ class VideoEditorViewModelTest {
         assertEquals(listOf(0.4f), vm.overlays.single().motion.keyframes.map { it.opacity })
         repeat(2) { vm.undo() }
         assertEquals(Motion.NONE, vm.overlays.single().motion)
+    }
+
+    // ---- Clip keyframes: zoom and pan, look, volume ---------------------------------------------
+
+    @Test
+    fun `fingers on the preview zoom and move a clip's picture, one undo step per gesture`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.selectClip("c")
+        vm.openPanel(EditorPanel.FRAMING)
+        // The playhead comes onto the photo, for the preview to show it.
+        assertEquals(14_000_000L, vm.playheadUs.value)
+        assertEquals(ClipProperty.FRAMING, vm.uiState.value.keyedProperty)
+        advanceUntilIdle()
+        val shows = preview.shown.size
+
+        // Pinched twice as large around the middle of the frame, in two moves.
+        vm.frameClip(FramingGesture(dx = 0f, dy = 0f, zoom = 1.5f, centerX = 0.5f, centerY = 0.5f))
+        vm.frameClip(FramingGesture(dx = 0f, dy = 0f, zoom = 4f / 3f, centerX = 0.5f, centerY = 0.5f))
+        assertFalse("undo waits for the fingers to lift", vm.uiState.value.canUndo)
+        vm.finishContinuousEdit()
+        advanceUntilIdle()
+        // Without keyframes, the whole photo is framed that way.
+        assertEquals(2f, vm.clip("c").framing.zoom, 1e-4f)
+        assertEquals(0.5f, vm.clip("c").framing.focusX, 1e-4f)
+        assertEquals(shows, preview.shown.size)
+        assertEquals(vm.clip("c").framing, preview.liveUpdates.last().clips[2].framing)
+
+        // The 4:3 photo fills the 9:16 frame 2.37 frames wide, so twice as large it's 4.74: dragged half a frame to
+        // the right, the frame's middle is 0.105 further left on it.
+        vm.frameClip(FramingGesture(dx = 0.5f, dy = 0f, zoom = 1f, centerX = 0.5f, centerY = 0.5f))
+        vm.finishContinuousEdit()
+        assertEquals(0.5f - 0.5f / (2 * (4f / 3f) / (9f / 16f)), vm.clip("c").framing.focusX, 1e-4f)
+        // It can't be dragged past its edge.
+        vm.frameClip(FramingGesture(dx = 5f, dy = 5f, zoom = 1f, centerX = 0.5f, centerY = 0.5f))
+        vm.finishContinuousEdit()
+        val edge = vm.clip("c").framing
+        assertEquals(0.5f / (2 * (4f / 3f) / (9f / 16f)), edge.focusX, 1e-4f)
+        assertEquals(0.25f, edge.focusY, 1e-4f)
+
+        repeat(2) { vm.undo() }
+        assertEquals(2f, vm.clip("c").framing.zoom, 1e-4f)
+        assertEquals(0.5f, vm.clip("c").framing.focusX, 1e-4f)
+        vm.undo()
+        assertEquals(Framing.NONE, vm.clip("c").framing)
+    }
+
+    @Test
+    fun `with framing keyframes, the picture is framed at the playhead, and the slider zooms it there`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.moveTo(15_000_000)
+        vm.openPanel(EditorPanel.FRAMING)
+        assertEquals("c", vm.uiState.value.selectedClipId)
+
+        vm.addKeyframe()
+        vm.moveTo(16_000_000)
+        vm.setZoom(3f)
+        vm.finishContinuousEdit()
+        // A photo's keyframes are at times since it started.
+        val keys = vm.clip("c").keyframes.framing
+        assertEquals(listOf(1_000_000L, 2_000_000L), keys.map { it.atUs })
+        assertEquals(listOf(1f, 3f), keys.map { it.value.zoom })
+        assertEquals(Framing.NONE, vm.clip("c").framing)
+
+        // Moved a second time at the same keyframe: no new one.
+        vm.frameClip(FramingGesture(dx = 0f, dy = 0f, zoom = 0.5f, centerX = 0.5f, centerY = 0.5f))
+        vm.finishContinuousEdit()
+        assertEquals(listOf(1f, 1.5f), vm.clip("c").keyframes.framing.map { it.value.zoom })
+        assertEquals(1.25f, ClipKeyEdits.framingAt(vm.uiState.value.project!!, "c", 15_500_000)!!.zoom, 0.1f)
+    }
+
+    @Test
+    fun `a camera move over the whole clip plays as it's picked, and reset takes the framing away`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.selectClip("b")
+        vm.openPanel(EditorPanel.FRAMING)
+        assertEquals(10_000_000L, vm.playheadUs.value)
+
+        vm.applyFramingPreset(FramingPreset.ZOOM_IN)
+        advanceUntilIdle()
+        val keys = vm.clip("b").keyframes.framing
+        assertEquals(listOf(0L, 4_000_000L), keys.map { it.atUs })
+        assertEquals(listOf(1f, ClipKeyEdits.PRESET_ZOOM), keys.map { it.value.zoom })
+        assertTrue(preview.state.value.isPlaying)
+        assertEquals(10_000_000L, preview.seeks.last())
+        // Once the clip has played, it goes back to its start.
+        preview.positionUs = 14_000_000
+        vm.onPlaybackFrame()
+        advanceUntilIdle()
+        assertFalse(preview.state.value.isPlaying)
+        assertEquals(10_000_000L, vm.playheadUs.value)
+
+        vm.moveTo(12_000_000)
+        vm.resetFraming()
+        assertEquals(ClipKeyframes.NONE, vm.clip("b").keyframes)
+        assertEquals(Framing.NONE, vm.clip("b").framing)
+        vm.undo()
+        assertEquals(keys, vm.clip("b").keyframes.framing)
+    }
+
+    @Test
+    fun `the keyframe buttons work on what the open panel sets about the selected clip`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.selectClip("a")
+        vm.moveTo(2_000_000)
+        // With no panel open, or one whose setting keyframes don't change, there's nothing for them to work on.
+        vm.addKeyframe()
+        vm.openPanel(EditorPanel.SPEED)
+        assertNull(vm.uiState.value.keyedProperty)
+        vm.addKeyframe()
+        assertEquals(ClipKeyframes.NONE, vm.clip("a").keyframes)
+
+        // Looks: a keyframe holding the look, then a new filter at a new one.
+        vm.openPanel(EditorPanel.LOOK)
+        vm.addKeyframe()
+        vm.moveTo(6_000_000)
+        vm.pickLook(Look(filter = FilterId.VIVID))
+        assertEquals(listOf(2_000_000L, 6_000_000L), vm.clip("a").keyframes.look.map { it.atUs })
+        assertEquals(listOf(Look(), Look(filter = FilterId.VIVID)), vm.clip("a").keyframes.look.map { it.value })
+        assertEquals(Look(), vm.clip("a").look)
+        vm.setKeyframeEasing(Easing.HOLD)
+        vm.previousKeyframe()
+        assertEquals(2_000_000L, vm.playheadUs.value)
+        vm.setKeyframeEasing(Easing.LINEAR)
+        assertEquals(listOf(Easing.LINEAR, Easing.HOLD), vm.clip("a").keyframes.look.map { it.easing })
+        vm.nextKeyframe()
+        assertEquals(6_000_000L, vm.playheadUs.value)
+
+        // The volume's are its own.
+        vm.openPanel(EditorPanel.VOLUME)
+        vm.moveTo(4_000_000)
+        vm.addKeyframe()
+        vm.moveTo(8_000_000)
+        vm.setVolume(0.2f, final = true)
+        assertEquals(listOf(1f, 0.2f), vm.clip("a").keyframes.volume.map { it.value })
+        assertEquals(1f, vm.clip("a").volume)
+        // Muting sets the keyframe at the playhead too.
+        vm.moveTo(4_000_000)
+        vm.toggleMute()
+        assertEquals(listOf(0f, 0.2f), vm.clip("a").keyframes.volume.map { it.value })
+        vm.removeKeyframe()
+        assertEquals(listOf(8_000_000L), vm.clip("a").keyframes.volume.map { it.atUs })
+        // Without its last keyframe, the clip keeps the volume it held.
+        vm.clearKeyframes()
+        assertTrue(vm.clip("a").keyframes.volume.isEmpty())
+        assertEquals(0.2f, vm.clip("a").volume)
+        assertEquals(2, vm.clip("a").keyframes.look.size)
+
+        // Where the clip doesn't show, nothing changes.
+        vm.moveTo(12_000_000)
+        vm.addKeyframe()
+        assertTrue(vm.clip("a").keyframes.volume.isEmpty())
+    }
+
+    @Test
+    fun `a keyed look goes on every other clip as it is at the playhead`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.selectClip("a")
+        vm.openPanel(EditorPanel.LOOK)
+        vm.addKeyframe()
+        vm.moveTo(6_000_000)
+        val vivid = Look(filter = FilterId.VIVID, adjustments = Adjustments(warmth = 0.2f))
+        vm.pickLook(vivid)
+
+        vm.applyLookToAll()
+        assertEquals(EditorMessage.LookAppliedToAll, vm.messageFlow.first())
+        assertEquals(listOf(vivid, vivid), listOf(vm.clip("b").look, vm.clip("c").look))
+        // The clip keeps its own keyframes.
+        assertEquals(2, vm.clip("a").keyframes.look.size)
+        assertEquals(Look(), vm.clip("a").look)
     }
 
     @Test

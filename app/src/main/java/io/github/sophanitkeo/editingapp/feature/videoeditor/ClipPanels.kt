@@ -1,16 +1,27 @@
 package io.github.sophanitkeo.editingapp.feature.videoeditor
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOut
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -21,11 +32,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.sophanitkeo.editingapp.R
 import io.github.sophanitkeo.editingapp.core.model.Clip
+import io.github.sophanitkeo.editingapp.core.model.Framing
 import io.github.sophanitkeo.editingapp.core.sports.SlowMotion
+import io.github.sophanitkeo.editingapp.core.timeline.FramingPreset
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.ValueSlider
 import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.speedLabel
 import java.util.Locale
@@ -56,8 +70,25 @@ object SpeedScale {
 /** `240`, `29.97`: frame rates as people write them. */
 fun fpsLabel(fps: Float): String = String.format(Locale.ROOT, "%.2f", fps).trimEnd('0').trimEnd('.')
 
+/** The zoom slider works in doublings, like [SpeedScale]: 1× to 2× takes as much room as 2× to 4×. */
+object ZoomScale {
+    fun toPosition(zoom: Float): Float =
+        (ln(zoom.coerceIn(Framing.MIN_ZOOM, Framing.MAX_ZOOM).toDouble()) / ln(Framing.MAX_ZOOM.toDouble())).toFloat()
+
+    fun fromPosition(position: Float): Float {
+        val zoom = Framing.MAX_ZOOM.toDouble().pow(position.coerceIn(0f, 1f).toDouble()).toFloat()
+        return zoom.coerceIn(Framing.MIN_ZOOM, Framing.MAX_ZOOM)
+    }
+}
+
+/** `1×`, `1.5×`, `2.25×`: a zoom with as few digits as it needs, up to two. */
+fun zoomLabel(zoom: Float): String {
+    val text = String.format(Locale.ROOT, "%.2f", zoom).trimEnd('0').trimEnd('.')
+    return "$text×"
+}
+
 @Composable
-private fun PanelHeader(title: String, value: String, onDone: () -> Unit) {
+private fun PanelHeader(title: String, value: String, onDone: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(title, style = MaterialTheme.typography.titleSmall)
         Text(
@@ -68,6 +99,7 @@ private fun PanelHeader(title: String, value: String, onDone: () -> Unit) {
                 .padding(start = 8.dp)
                 .weight(1f),
         )
+        actions()
         IconButton(onClick = onDone) {
             Icon(Icons.Filled.Check, contentDescription = stringResource(R.string.action_done))
         }
@@ -132,7 +164,10 @@ fun SpeedPanel(
     }
 }
 
-/** Volume of the selected clip's own sound, with a mute toggle. */
+/**
+ * Volume of the selected clip's own sound, with a mute toggle. [volume] is the clip's at the playhead, which its
+ * keyframes may change.
+ */
 @Composable
 fun VolumePanel(
     clip: Clip,
@@ -141,13 +176,14 @@ fun VolumePanel(
     onToggleMute: () -> Unit,
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
+    volume: Float = clip.volume,
 ) {
-    val muted = clip.volume <= 0f
+    val muted = volume <= 0f
     val hasAudio = clip.media.hasAudio
     Column(modifier.padding(start = 16.dp, end = 4.dp, bottom = 8.dp)) {
         PanelHeader(
             stringResource(R.string.panel_volume),
-            stringResource(R.string.volume_percent, (clip.volume * 100).roundToInt()),
+            stringResource(R.string.volume_percent, (volume * 100).roundToInt()),
             onDone,
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -158,7 +194,7 @@ fun VolumePanel(
                 )
             }
             ValueSlider(
-                value = clip.volume,
+                value = volume,
                 onValueChange = onVolumeChange,
                 onValueChangeFinished = onVolumeChangeFinished,
                 enabled = hasAudio,
@@ -175,4 +211,80 @@ fun VolumePanel(
             )
         }
     }
+}
+
+/** What the zoom panel can ask for. Defaults do nothing, for previews and tests. */
+class FramingPanelActions(
+    /** The zoom at the playhead as the slider moves: continuous, until [onZoomFinished]. */
+    val onZoom: (Float) -> Unit = {},
+    val onZoomFinished: () -> Unit = {},
+    /** A camera move over the whole clip: one undo step. */
+    val onPreset: (FramingPreset) -> Unit = {},
+    /** Back to the picture just as the canvas fits it. */
+    val onReset: () -> Unit = {},
+    val onDone: () -> Unit = {},
+)
+
+/**
+ * How the selected clip's picture fills the frame at the playhead: how far it's zoomed in, one-tap camera moves over
+ * the whole clip, and a way back to the picture as it fits. Fingers on the preview move and pinch the picture.
+ *
+ * @param framing the clip's framing at the playhead.
+ * @param framed whether the clip is zoomed in or moved anywhere, so there's something to reset.
+ */
+@Composable
+fun FramingPanel(framing: Framing, framed: Boolean, actions: FramingPanelActions, modifier: Modifier = Modifier) {
+    Column(modifier.padding(start = 16.dp, end = 4.dp, bottom = 8.dp)) {
+        PanelHeader(stringResource(R.string.panel_framing), zoomLabel(framing.zoom), actions.onDone) {
+            IconButton(onClick = actions.onReset, enabled = framed) {
+                Icon(Icons.Filled.RestartAlt, contentDescription = stringResource(R.string.framing_reset))
+            }
+        }
+        ValueSlider(
+            value = ZoomScale.toPosition(framing.zoom),
+            onValueChange = { actions.onZoom(ZoomScale.fromPosition(it)) },
+            onValueChangeFinished = actions.onZoomFinished,
+            modifier = Modifier.padding(end = 12.dp),
+        )
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FramingPreset.entries.forEach { preset ->
+                AssistChip(
+                    onClick = { actions.onPreset(preset) },
+                    label = { Text(stringResource(presetLabel(preset))) },
+                    leadingIcon = { Icon(presetIcon(preset), contentDescription = null) },
+                    colors = AssistChipDefaults.assistChipColors(leadingIconContentColor = MaterialTheme.colorScheme.primary),
+                )
+            }
+        }
+        Text(
+            stringResource(R.string.framing_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp, end = 12.dp),
+        )
+    }
+}
+
+@StringRes
+private fun presetLabel(preset: FramingPreset): Int = when (preset) {
+    FramingPreset.ZOOM_IN -> R.string.framing_zoom_in
+    FramingPreset.ZOOM_OUT -> R.string.framing_zoom_out
+    FramingPreset.PAN_LEFT -> R.string.framing_pan_left
+    FramingPreset.PAN_RIGHT -> R.string.framing_pan_right
+    FramingPreset.PAN_UP -> R.string.framing_pan_up
+    FramingPreset.PAN_DOWN -> R.string.framing_pan_down
+}
+
+private fun presetIcon(preset: FramingPreset): ImageVector = when (preset) {
+    FramingPreset.ZOOM_IN -> Icons.Filled.ZoomIn
+    FramingPreset.ZOOM_OUT -> Icons.Filled.ZoomOut
+    FramingPreset.PAN_LEFT -> Icons.AutoMirrored.Filled.ArrowBack
+    FramingPreset.PAN_RIGHT -> Icons.AutoMirrored.Filled.ArrowForward
+    FramingPreset.PAN_UP -> Icons.Filled.ArrowUpward
+    FramingPreset.PAN_DOWN -> Icons.Filled.ArrowDownward
 }

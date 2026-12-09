@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import io.github.sophanitkeo.editingapp.core.model.Framing
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.render.RenderPlan
 import io.github.sophanitkeo.editingapp.core.render.RenderPlanner
@@ -26,15 +27,15 @@ interface ProjectPreview {
 
     /**
      * Shows [project], starting at [positionUs]. Projects that would look and sound the same aren't reloaded, and
-     * new looks and transitions show without reloading (see [update]). Clips whose file is in [missing] play as a stand-in, so the
-     * rest of the project still plays, and a missing song is left out.
+     * new looks, framing and transitions show without reloading (see [update]). Clips whose file is in [missing]
+     * play as a stand-in, so the rest of the project still plays, and a missing song is left out.
      */
     fun show(project: VideoProject, positionUs: Long, missing: Set<String> = emptySet())
 
     /**
      * Shows [project] right away if that needs no reload: when it looks and sounds the same as what's shown, or
-     * differs only in its clips' looks and transitions, which change while the same project plays. False when it
-     * needs [show].
+     * differs only in its clips' looks, framing and transitions, which change while the same project plays. False
+     * when it needs [show]: to show it at all, or, for a photo now zoomed in further, to show it sharp.
      */
     fun update(project: VideoProject, missing: Set<String> = emptySet()): Boolean
 
@@ -64,7 +65,7 @@ enum class PreviewChange {
     /** It looks and sounds the same: nothing to do. */
     NONE,
 
-    /** Only clips' looks or transitions changed: the preview's effects read them live. */
+    /** Only clips' looks, framing or transitions changed: the preview's effects read them live. */
     LIVE,
 
     /** Anything else: the player loads the project again, which restarts its decoders. */
@@ -80,15 +81,25 @@ enum class PreviewChange {
             else -> RELOAD
         }
 
-        private fun RenderPlan.withoutLiveParts(): RenderPlan =
-            copy(segments = segments.map { it.copy(colorMatrix = null, vignette = 0f, transitionOut = null) })
+        private fun RenderPlan.withoutLiveParts(): RenderPlan = copy(
+            segments = segments.map {
+                it.copy(
+                    colorMatrix = null,
+                    vignette = 0f,
+                    lookKeys = emptyList(),
+                    framing = Framing.NONE,
+                    framingKeys = emptyList(),
+                    transitionOut = null,
+                )
+            },
+        )
     }
 }
 
 /**
  * The real preview: plans the project at a screen-friendly size and plays it with [PreviewController]. Loading a
- * new composition restarts the decoders, so it happens only when the plan changed in more than its looks and
- * transitions.
+ * new composition restarts the decoders, so it happens only when the plan changed in more than its looks, framing
+ * and transitions, or a photo is zoomed in further than it was decoded for (see [PreviewImages.zooms]).
  */
 @OptIn(UnstableApi::class)
 class PlayerPreview(context: Context, private val shortEdge: Int = DEFAULT_SHORT_EDGE) : ProjectPreview {
@@ -99,6 +110,9 @@ class PlayerPreview(context: Context, private val shortEdge: Int = DEFAULT_SHORT
     private val standIns = StandInImages(File(context.cacheDir, STAND_IN_DIR))
     private var shownPlan: RenderPlan? = null
 
+    /** How many times larger than the frame the stills were decoded, at the last load, by address. */
+    private var loadedZooms: Map<String, Float> = emptyMap()
+
     override val player: Player get() = controller.player
     override val state: StateFlow<PreviewState> get() = controller.state
     override val positionUs: Long get() = controller.positionUs
@@ -107,10 +121,12 @@ class PlayerPreview(context: Context, private val shortEdge: Int = DEFAULT_SHORT
         if (project.clips.isEmpty()) return
         val plan = plan(project, missing)
         if (showWithoutReload(plan)) return
+        val zooms = PreviewImages.zooms(plan)
         live.set(plan)
-        images.setCanvas(plan.width, plan.height, plan.fit)
+        images.setCanvas(plan.width, plan.height, plan.fit, zooms)
         controller.show(CompositionFactory.create(plan, Purpose.PREVIEW, liveClips = live), positionUs)
         shownPlan = plan
+        loadedZooms = zooms
     }
 
     override fun update(project: VideoProject, missing: Set<String>): Boolean =
@@ -124,18 +140,23 @@ class PlayerPreview(context: Context, private val shortEdge: Int = DEFAULT_SHORT
     private fun plan(project: VideoProject, missing: Set<String>): RenderPlan =
         RenderPlanner.plan(standIns.apply(project, missing), previewShortEdge = shortEdge)
 
-    private fun showWithoutReload(plan: RenderPlan): Boolean =
+    /**
+     * Shows [plan] without loading it, if it can be shown that way: true if that's all it needs. A photo zoomed in
+     * further than it was decoded for shows zoomed in at once, but only a reload makes it sharp: that's false too.
+     */
+    private fun showWithoutReload(plan: RenderPlan): Boolean {
         when (PreviewChange.between(shownPlan, plan)) {
-            PreviewChange.NONE -> true
+            PreviewChange.NONE -> Unit
             PreviewChange.LIVE -> {
                 live.set(plan)
                 shownPlan = plan
-                // Playing frames pick up the new looks and transitions; a paused frame is drawn again.
+                // Playing frames pick up the new looks, framing and transitions; a paused frame is drawn again.
                 controller.redraw()
-                true
             }
-            PreviewChange.RELOAD -> false
+            PreviewChange.RELOAD -> return false
         }
+        return PreviewImages.zooms(plan).all { (uri, zoom) -> zoom <= (loadedZooms[uri] ?: 1f) }
+    }
 
     override fun play() = controller.play()
 

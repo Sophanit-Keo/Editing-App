@@ -6,6 +6,9 @@ import io.github.sophanitkeo.editingapp.core.model.AspectRatio
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.ExportSettings
 import io.github.sophanitkeo.editingapp.core.model.FitMode
+import io.github.sophanitkeo.editingapp.core.model.Framing
+import io.github.sophanitkeo.editingapp.core.model.Key
+import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.MediaKind
 import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
 import io.github.sophanitkeo.editingapp.core.model.Quality
@@ -69,8 +72,26 @@ data class RenderSegment(
      * [TransitionMath.effective]). Null for a plain cut, and on the last segment.
      */
     val transitionOut: Transition? = null,
+    /** How the picture fills the frame, unless [framingKeys] say. */
+    val framing: Framing = Framing.NONE,
+    /** Keyframes for the framing, at moments of the source like [clipStartUs]. */
+    val framingKeys: List<Key<Framing>> = emptyList(),
+    /**
+     * Keyframes for the look: when there are some, they decide the colors and the vignette, not [colorMatrix] and
+     * [vignette].
+     */
+    val lookKeys: List<Key<Look>> = emptyList(),
+    /**
+     * Keyframes for the volume, which like [volume] include the project's clip audio level. When there are some, they
+     * decide.
+     */
+    val volumeKeys: List<Key<Float>> = emptyList(),
 ) {
-    val removeAudio: Boolean get() = volume <= 0f
+    /** Whether the clip's sound is silent all the way through. */
+    val removeAudio: Boolean get() = if (volumeKeys.isEmpty()) volume <= 0f else volumeKeys.all { it.value <= 0f }
+
+    /** The moment of the source the segment shows [offsetUs] after it starts. */
+    fun sourceUs(offsetUs: Long): Long = ClipMotion.sourceUs(clipStartUs, speed, offsetUs)
 }
 
 /** Background music laid under the whole timeline. */
@@ -179,6 +200,12 @@ object RenderPlanner {
                 timelineDurationUs = duration,
                 badge = clip.badge,
                 transitionOut = TransitionMath.effective(clip, project.clips.getOrNull(i + 1)),
+                framing = clip.framing,
+                framingKeys = clip.keyframes.framing.sortedBy { it.atUs },
+                lookKeys = clip.keyframes.look.sortedBy { it.atUs },
+                volumeKeys = clip.keyframes.volume
+                    .map { it.copy(value = (it.value * project.clipAudioLevel).coerceIn(0f, 1f)) }
+                    .sortedBy { it.atUs },
             ).also { timelineUs += duration }
         }
         val total = timelineUs

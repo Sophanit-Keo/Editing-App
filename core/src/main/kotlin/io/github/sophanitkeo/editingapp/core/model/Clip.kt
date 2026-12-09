@@ -1,5 +1,9 @@
+@file:OptIn(ExperimentalSerializationApi::class)
+
 package io.github.sophanitkeo.editingapp.core.model
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -65,6 +69,13 @@ data class Clip(
     val media: MediaInfo = MediaInfo(),
     /** How this clip hands over to the next one; null for a plain cut. The last clip has none. */
     val transition: Transition? = null,
+    /** How the picture fills the frame, unless framing keyframes say. Not written while it's just as it fits. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val framing: Framing = Framing.NONE,
+    /**
+     * How the framing, the look and the volume change while the clip plays. A track with keyframes overrides
+     * [framing], [look] or [volume]. Not written while there are none.
+     */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val keyframes: ClipKeyframes = ClipKeyframes.NONE,
 ) {
     init {
         require(trimStartUs >= 0) { "trimStartUs must be >= 0 but was $trimStartUs" }

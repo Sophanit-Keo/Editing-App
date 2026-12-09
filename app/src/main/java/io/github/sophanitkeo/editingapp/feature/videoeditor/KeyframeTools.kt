@@ -34,8 +34,11 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.sophanitkeo.editingapp.R
+import io.github.sophanitkeo.editingapp.core.model.ClipProperty
 import io.github.sophanitkeo.editingapp.core.model.Easing
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
+import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import io.github.sophanitkeo.editingapp.core.timeline.ClipKeyEdits
 import io.github.sophanitkeo.editingapp.core.timeline.MotionEdits
 
 /** What the keyframe buttons can ask for. Defaults do nothing, for previews and tests. */
@@ -49,20 +52,60 @@ class KeyframeActions(
 )
 
 /**
- * The selected overlay's keyframes at the playhead: go to the one before, add one or open the one there, go to the
- * one after. The middle button is a solid diamond on a keyframe: its menu removes it or changes how it eases into the
- * next one. [playheadUs] is read as it changes, so the buttons follow playback without the screen recomposing.
+ * Keyframes the buttons work on, read at moments of the timeline. Implementations are data classes of what they
+ * read, so the buttons read them again when that changes.
+ */
+interface KeyframeTrack {
+    /** Whether keyframes can be added at [timelineUs]: what they change shows then. */
+    fun covers(timelineUs: Long): Boolean
+
+    /** How the keyframe at [timelineUs] eases into the next one, or null without one there. */
+    fun easingAt(timelineUs: Long): Easing?
+
+    /** The time of the last keyframe before [timelineUs], not counting one at it. */
+    fun previousUs(timelineUs: Long): Long?
+
+    /** The time of the first keyframe after [timelineUs], not counting one at it. */
+    fun nextUs(timelineUs: Long): Long?
+}
+
+/** An overlay's keyframes: where it is, how large and how solid. */
+data class OverlayKeyframes(val overlay: OverlayItem) : KeyframeTrack {
+    override fun covers(timelineUs: Long): Boolean = overlay.isVisibleAt(timelineUs)
+
+    override fun easingAt(timelineUs: Long): Easing? =
+        if (covers(timelineUs)) MotionEdits.keyframeAt(overlay, timelineUs)?.easing else null
+
+    override fun previousUs(timelineUs: Long): Long? = MotionEdits.previousKeyframeUs(overlay, timelineUs)
+
+    override fun nextUs(timelineUs: Long): Long? = MotionEdits.nextKeyframeUs(overlay, timelineUs)
+}
+
+/** A clip's keyframes for one [property]: its framing, look or volume. */
+data class ClipKeyframeTrack(val project: VideoProject, val clipId: String, val property: ClipProperty) : KeyframeTrack {
+    override fun covers(timelineUs: Long): Boolean = ClipKeyEdits.covers(project, clipId, timelineUs)
+
+    override fun easingAt(timelineUs: Long): Easing? = ClipKeyEdits.keyAt(project, clipId, property, timelineUs)?.easing
+
+    override fun previousUs(timelineUs: Long): Long? =
+        ClipKeyEdits.previousKeyframeUs(project, clipId, property, timelineUs)
+
+    override fun nextUs(timelineUs: Long): Long? = ClipKeyEdits.nextKeyframeUs(project, clipId, property, timelineUs)
+}
+
+/**
+ * The keyframes of [track] at the playhead: go to the one before, add one or open the one there, go to the one after.
+ * The middle button is a solid diamond on a keyframe: its menu removes it or changes how it eases into the next one.
+ * [playheadUs] is read as it changes, so the buttons follow playback without the screen recomposing.
  */
 @Composable
-fun KeyframeTools(overlay: OverlayItem, playheadUs: () -> Long, actions: KeyframeActions, modifier: Modifier = Modifier) {
-    val keyframe by remember(overlay) {
-        derivedStateOf { playheadUs().let { at -> if (overlay.isVisibleAt(at)) MotionEdits.keyframeAt(overlay, at) else null } }
-    }
-    val showing by remember(overlay) { derivedStateOf { overlay.isVisibleAt(playheadUs()) } }
-    val hasPrevious by remember(overlay) { derivedStateOf { MotionEdits.previousKeyframeUs(overlay, playheadUs()) != null } }
-    val hasNext by remember(overlay) { derivedStateOf { MotionEdits.nextKeyframeUs(overlay, playheadUs()) != null } }
+fun KeyframeTools(track: KeyframeTrack, playheadUs: () -> Long, actions: KeyframeActions, modifier: Modifier = Modifier) {
+    val keyframeEasing by remember(track) { derivedStateOf { track.easingAt(playheadUs()) } }
+    val showing by remember(track) { derivedStateOf { track.covers(playheadUs()) } }
+    val hasPrevious by remember(track) { derivedStateOf { track.previousUs(playheadUs()) != null } }
+    val hasNext by remember(track) { derivedStateOf { track.nextUs(playheadUs()) != null } }
     var menuOpen by remember { mutableStateOf(false) }
-    val current = keyframe
+    val current = keyframeEasing
     // The menu is about the keyframe at the playhead: once the playhead leaves it, the menu is done.
     LaunchedEffect(current == null) { if (current == null) menuOpen = false }
 
@@ -97,7 +140,7 @@ fun KeyframeTools(overlay: OverlayItem, playheadUs: () -> Long, actions: Keyfram
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 )
                 Easing.entries.forEach { easing ->
-                    val chosen = current?.easing == easing
+                    val chosen = current == easing
                     DropdownMenuItem(
                         text = { Text(stringResource(easingLabel(easing))) },
                         leadingIcon = {

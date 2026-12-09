@@ -10,6 +10,7 @@ import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
 import io.github.sophanitkeo.editingapp.core.model.CURRENT_SCHEMA_VERSION
 import io.github.sophanitkeo.editingapp.core.model.CanvasSpec
 import io.github.sophanitkeo.editingapp.core.model.Clip
+import io.github.sophanitkeo.editingapp.core.model.ClipKeyframes
 import io.github.sophanitkeo.editingapp.core.model.ClipTime
 import io.github.sophanitkeo.editingapp.core.model.ClockFormat
 import io.github.sophanitkeo.editingapp.core.model.Competitor
@@ -24,11 +25,13 @@ import io.github.sophanitkeo.editingapp.core.model.FocusEffect
 import io.github.sophanitkeo.editingapp.core.model.FocusMode
 import io.github.sophanitkeo.editingapp.core.model.FontId
 import io.github.sophanitkeo.editingapp.core.model.FrameRateCap
+import io.github.sophanitkeo.editingapp.core.model.Framing
 import io.github.sophanitkeo.editingapp.core.model.FrozenFrame
 import io.github.sophanitkeo.editingapp.core.model.GifSettings
 import io.github.sophanitkeo.editingapp.core.model.GifStyle
 import io.github.sophanitkeo.editingapp.core.model.ImageOverlay
 import io.github.sophanitkeo.editingapp.core.model.ImageShape
+import io.github.sophanitkeo.editingapp.core.model.Key
 import io.github.sophanitkeo.editingapp.core.model.Keyframe
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.LoopAnimation
@@ -75,6 +78,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.double
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -93,6 +97,12 @@ internal fun fullVideoProject(): VideoProject {
         speed = 0.25f,
         volume = 0.5f,
         transition = Transition(TransitionType.WHIP, 700_000),
+        framing = Framing(2f, 0.3f, 0.6f),
+        keyframes = ClipKeyframes(
+            framing = listOf(Key(SEC, Framing.NONE, Easing.LINEAR), Key(3 * SEC, Framing(1.5f, 0.4f, 0.5f))),
+            look = listOf(Key(2 * SEC, Look(FilterId.MONO_GRIT, 0.5f), Easing.HOLD)),
+            volume = listOf(Key(0, 0f), Key(SEC, 1f, Easing.EASE_IN)),
+        ),
     )
     val frame = Clip.image("f", "file:///frames/f.jpg").copy(
         frozenFrom = FrozenFrame("content://media/a", 4 * SEC, recordedAt),
@@ -280,6 +290,18 @@ class ProjectJsonTest {
         assertEquals("PULSE", motion.getValue("loop").jsonObject.getValue("kind").jsonPrimitive.content)
         // Files from before keyframes read the same way: still overlays.
         assertEquals(null, overlays[1]["motion"])
+    }
+
+    @Test
+    fun `a clip's framing and keyframes are saved with it, and a plain clip's aren't written at all`() {
+        val clips = tree(ProjectJson.encode(fullVideoProject())).getValue("clips").jsonArray.map { it.jsonObject }
+        assertEquals(2.0, clips[0].getValue("framing").jsonObject.getValue("zoom").jsonPrimitive.double)
+        val keyframes = clips[0].getValue("keyframes").jsonObject
+        assertEquals(2, keyframes.getValue("framing").jsonArray.size)
+        assertEquals("HOLD", keyframes.getValue("look").jsonArray[0].jsonObject.getValue("easing").jsonPrimitive.content)
+        // Files from before clip keyframes read the same way: clips as they fit, with no keyframes.
+        assertEquals(null, clips[1]["framing"])
+        assertEquals(null, clips[1]["keyframes"])
     }
 
     @Test

@@ -83,10 +83,13 @@ import androidx.media3.ui.compose.ContentFrame
 import io.github.sophanitkeo.editingapp.LocalAppContainer
 import io.github.sophanitkeo.editingapp.R
 import io.github.sophanitkeo.editingapp.core.model.Clip
+import io.github.sophanitkeo.editingapp.core.model.ClipProperty
+import io.github.sophanitkeo.editingapp.core.model.Framing
 import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.sports.DurationFormat
+import io.github.sophanitkeo.editingapp.core.timeline.ClipKeyEdits
 import io.github.sophanitkeo.editingapp.core.timeline.TimelineMath
 import io.github.sophanitkeo.editingapp.export.ExportStatus
 import io.github.sophanitkeo.editingapp.export.MediaIntents
@@ -110,6 +113,7 @@ import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.CanvasPanel
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.CanvasPanelActions
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.LookPanel
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.LookPanelActions
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.LookThumbnail
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.MusicPanel
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.MusicPanelActions
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.TransitionPanel
@@ -398,6 +402,7 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
                 onReplay = viewModel::insertReplay,
                 onFreeze = viewModel::insertFreezeFrame,
                 onSpeed = { viewModel.openPanel(EditorPanel.SPEED) },
+                onFraming = { viewModel.openPanel(EditorPanel.FRAMING) },
                 onVolume = { viewModel.openPanel(EditorPanel.VOLUME) },
                 onDuplicate = viewModel::duplicateSelected,
                 onDelete = viewModel::deleteSelected,
@@ -419,6 +424,14 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
             onSpeedPreset = { viewModel.setSpeed(it, final = true) },
             onVolumeChange = { viewModel.setVolume(it) },
             onToggleMute = viewModel::toggleMute,
+            onFrame = viewModel::frameClip,
+            framingPanel = FramingPanelActions(
+                onZoom = viewModel::setZoom,
+                onZoomFinished = viewModel::finishContinuousEdit,
+                onPreset = viewModel::applyFramingPreset,
+                onReset = viewModel::resetFraming,
+                onDone = viewModel::closePanel,
+            ),
             onContinuousChangeFinished = viewModel::finishContinuousEdit,
             onClosePanel = viewModel::closePanel,
             onSelectOverlay = { viewModel.selectOverlay(it) },
@@ -553,6 +566,9 @@ class VideoEditorActions(
     val onSpeedPreset: (Float) -> Unit = {},
     val onVolumeChange: (Float) -> Unit = {},
     val onToggleMute: () -> Unit = {},
+    /** Fingers moving the selected clip's picture on the preview, while the zoom panel is open. Continuous. */
+    val onFrame: (FramingGesture) -> Unit = {},
+    val framingPanel: FramingPanelActions = FramingPanelActions(),
     val onContinuousChangeFinished: () -> Unit = {},
     val onClosePanel: () -> Unit = {},
     /** A tap on an overlay in the preview, or on nothing (null). */
@@ -562,7 +578,10 @@ class VideoEditorActions(
     val onTransformOverlayEnd: () -> Unit = {},
     val overlayBars: OverlayBarActions = OverlayBarActions(),
     val overlayPanel: OverlayPanelActions = OverlayPanelActions(),
-    /** The selected overlay's keyframe buttons, beside the play button. */
+    /**
+     * The keyframe buttons beside the play button: the selected overlay's, or those of what the open panel sets about
+     * the selected clip.
+     */
     val keyframes: KeyframeActions = KeyframeActions(),
     val lookPanel: LookPanelActions = LookPanelActions(),
     val canvasPanel: CanvasPanelActions = CanvasPanelActions(),
@@ -635,6 +654,8 @@ fun VideoEditorContent(
                     .fillMaxSize()
                     .padding(padding),
             ) {
+                // While the zoom panel is open, fingers on the preview frame the selected clip, not the overlays.
+                val framing = state.panel == EditorPanel.FRAMING && state.selectedClipId != null
                 PreviewArea(
                     aspect = project.canvas.aspect.value,
                     previewState = previewState,
@@ -643,20 +664,34 @@ fun VideoEditorContent(
                     onRetry = actions.onRetryPreview,
                     enabled = state.work == null,
                     preview = preview,
-                    overlays = overlayRenderer?.let { renderer ->
+                    overlays = if (overlayRenderer == null && !framing) {
+                        null
+                    } else {
                         { modifier ->
-                            OverlayLayer(
-                                project = project,
-                                playheadUs = playheadUs,
-                                selectedOverlayId = state.selectedOverlayId,
-                                renderer = renderer,
-                                enabled = state.work == null,
-                                onSelect = actions.onSelectOverlay,
-                                onTransform = actions.onTransformOverlay,
-                                onTransformEnd = actions.onTransformOverlayEnd,
-                                modifier = modifier,
-                                track = state.activityTrack,
-                            )
+                            Box(modifier) {
+                                if (overlayRenderer != null) {
+                                    OverlayLayer(
+                                        project = project,
+                                        playheadUs = playheadUs,
+                                        selectedOverlayId = state.selectedOverlayId,
+                                        renderer = overlayRenderer,
+                                        enabled = state.work == null && !framing,
+                                        onSelect = actions.onSelectOverlay,
+                                        onTransform = actions.onTransformOverlay,
+                                        onTransformEnd = actions.onTransformOverlayEnd,
+                                        modifier = Modifier.fillMaxSize(),
+                                        track = state.activityTrack,
+                                    )
+                                }
+                                if (framing) {
+                                    FramingLayer(
+                                        enabled = state.work == null,
+                                        onFrame = actions.onFrame,
+                                        onFrameEnd = actions.onContinuousChangeFinished,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                            }
                         }
                     },
                     modifier = Modifier
@@ -668,8 +703,8 @@ fun VideoEditorContent(
                     durationUs = state.durationUs,
                     playing = previewState.playWhenReady,
                     onTogglePlayback = actions.onTogglePlayback,
-                    keyframes = state.selectedOverlay?.let { overlay ->
-                        { KeyframeTools(overlay, playheadUs, actions.keyframes) }
+                    keyframes = keyframeTrack(state)?.let { track ->
+                        { KeyframeTools(track, playheadUs, actions.keyframes) }
                     },
                 )
                 Timeline(
@@ -694,12 +729,50 @@ fun VideoEditorContent(
                     musicSelected = state.panel == EditorPanel.MUSIC,
                     musicActions = actions.musicLane,
                     missingMedia = state.missingMedia,
+                    selectedClipKeyframes = rememberClipKeyframes(
+                        project,
+                        state.selectedClipId.takeIf { state.transitionClipId == null },
+                        state.keyedProperty,
+                    ),
                 )
                 WorkIndicator(state.work)
                 BottomTools(state, playheadUs, actions, units)
             }
         }
     }
+}
+
+/**
+ * The keyframes the transport bar's buttons work on: the selected overlay's, or those of what the open panel sets
+ * about the selected clip.
+ */
+private fun keyframeTrack(state: VideoEditorUiState): KeyframeTrack? {
+    state.selectedOverlay?.let { return OverlayKeyframes(it) }
+    val project = state.project ?: return null
+    val clipId = state.selectedClipId ?: return null
+    val property = state.keyedProperty ?: return null
+    return ClipKeyframeTrack(project, clipId, property)
+}
+
+/**
+ * When [clipId]'s keyframes are on the timeline: those of [property], or of everything about it that has keyframes.
+ * None without a clip.
+ */
+@Composable
+private fun rememberClipKeyframes(project: VideoProject, clipId: String?, property: ClipProperty?): List<Long> =
+    remember(project, clipId, property) {
+        when {
+            clipId == null -> emptyList()
+            property != null -> ClipKeyEdits.keyframeTimes(project, clipId, property)
+            else -> ClipProperty.entries.flatMap { ClipKeyEdits.keyframeTimes(project, clipId, it) }.distinct().sorted()
+        }
+    }
+
+/** What [valueAt] gives at the playhead: it recomposes when that changes, not with every frame of playback. */
+@Composable
+private fun <T> rememberAtPlayhead(key: Any?, playheadUs: () -> Long, valueAt: (Long) -> T): T {
+    val value by remember(key) { derivedStateOf { valueAt(playheadUs()) } }
+    return value
 }
 
 /** The clip under the playhead if its file is missing. Changes only when that does, not with every frame. */
@@ -887,12 +960,22 @@ private fun BottomTools(state: VideoEditorUiState, playheadUs: () -> Long, actio
             )
             state.panel == EditorPanel.VOLUME && clip != null -> VolumePanel(
                 clip = clip,
+                volume = rememberAtPlayhead(clip, playheadUs) { ClipKeyEdits.volumeAt(project, clip.id, it) ?: clip.volume },
                 onVolumeChange = actions.onVolumeChange,
                 onVolumeChangeFinished = actions.onContinuousChangeFinished,
                 onToggleMute = actions.onToggleMute,
                 onDone = actions.onClosePanel,
             )
-            state.panel == EditorPanel.LOOK && clip != null -> LookPanel(clip, actions.lookPanel)
+            state.panel == EditorPanel.LOOK && clip != null -> LookPanel(
+                look = rememberAtPlayhead(clip, playheadUs) { ClipKeyEdits.lookAt(project, clip.id, it) ?: clip.look },
+                thumbnail = LookThumbnail.of(clip),
+                actions = actions.lookPanel,
+            )
+            state.panel == EditorPanel.FRAMING && clip != null -> FramingPanel(
+                framing = rememberAtPlayhead(clip, playheadUs) { ClipKeyEdits.framingAt(project, clip.id, it) ?: clip.framing },
+                framed = clip.framing != Framing.NONE || clip.keyframes.framing.isNotEmpty(),
+                actions = actions.framingPanel,
+            )
             state.panel == EditorPanel.CANVAS -> CanvasPanel(project.canvas, actions.canvasPanel)
             state.panel == EditorPanel.TRANSITION && clip != null && next != null ->
                 TransitionPanel(clip, next, actions.transitionPanel)

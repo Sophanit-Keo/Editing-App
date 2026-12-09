@@ -181,6 +181,8 @@ fun Timeline(
     musicSelected: Boolean = false,
     musicActions: MusicLaneActions = MusicLaneActions(),
     missingMedia: Set<String> = emptySet(),
+    /** When the selected clip's keyframes are, in order: diamonds along its strip. */
+    selectedClipKeyframes: List<Long> = emptyList(),
 ) {
     val density = LocalDensity.current
     var dpPerSecond by rememberSaveable { mutableFloatStateOf(DEFAULT_DP_PER_SECOND) }
@@ -227,6 +229,7 @@ fun Timeline(
             bars = overlayBars,
             lanes = lanes,
             selectedOverlayId = selectedOverlayId,
+            selectedClipKeyframes = selectedClipKeyframes,
             overlayActions = overlayActions,
             musicTopPx = musicTopPx,
             hasMusic = music != null,
@@ -244,7 +247,7 @@ fun Timeline(
             TimelineBackground(geometry, playheadUs, showClips = reorderNow == null, missingMedia)
             if (reorderNow == null) {
                 ThumbnailStrip(geometry, playheadUs, missingMedia)
-                TimelineForeground(geometry, playheadUs, selectedClipId, selectedCutClipId, missingMedia)
+                TimelineForeground(geometry, playheadUs, selectedClipId, selectedCutClipId, missingMedia, selectedClipKeyframes)
                 if (lanes.count > 0) OverlayLanes(geometry, overlayBars, lanes, playheadUs, selectedOverlayId)
                 MusicLane(geometry, music, musicSelected, musicTopPx, musicBarPx, playheadUs)
             } else {
@@ -394,8 +397,8 @@ private fun ThumbnailImage(tile: ThumbnailTile, geometry: TimelineGeometry, play
 }
 
 /**
- * Transitions, speed and badge labels, the mute and missing marks, the selected clip's frame and trim handles, and
- * the cuts' buttons.
+ * Transitions, speed and badge labels, the mute and missing marks, the selected clip's frame, trim handles and
+ * keyframes, and the cuts' buttons.
  */
 @Composable
 private fun TimelineForeground(
@@ -404,6 +407,7 @@ private fun TimelineForeground(
     selectedClipId: String?,
     selectedCutClipId: String?,
     missingMedia: Set<String>,
+    selectedClipKeyframes: List<Long>,
 ) {
     val textMeasurer = rememberTextMeasurer()
     val mutedIcon = rememberVectorPainter(Icons.AutoMirrored.Filled.VolumeOff)
@@ -474,6 +478,17 @@ private fun TimelineForeground(
             val grip = 16.dp.toPx()
             listOf(left - handle / 2, right + handle / 2).forEach { x ->
                 drawLine(onAccent, Offset(x, top + (height - grip) / 2), Offset(x, top + (height + grip) / 2), 2.dp.toPx())
+            }
+            // Its keyframes are diamonds along its bottom edge; the one at the playhead is lit.
+            val half = 5.dp.toPx()
+            val middle = top + height - half - 3.dp.toPx()
+            val outline = 1.dp.toPx()
+            selectedClipKeyframes.forEach { atUs ->
+                val x = geometry.xOf(atUs, playhead)
+                if (x < -half || x > size.width + half) return@forEach
+                val diamond = diamond(x, middle, half)
+                drawPath(diamond, if (abs(atUs - playhead) <= MotionEdits.KEYFRAME_REACH_US) accent else Color.White)
+                drawPath(diamond, KeyframeInk, style = Stroke(outline))
             }
         }
         drawCuts(geometry, playhead, selectedIndex.takeIf { it >= 0 }, selectedCutClipId, accent)
@@ -559,6 +574,15 @@ private val CutInk = Color(0xFF121212)
 /** The outline of keyframe diamonds, so they read on any bar color. */
 private val KeyframeInk = Color(0xCC000000)
 
+/** A keyframe: a diamond around [x], [y], [half] across and down from its middle to its corners. */
+private fun diamond(x: Float, y: Float, half: Float): Path = Path().apply {
+    moveTo(x, y - half)
+    lineTo(x + half, y)
+    lineTo(x, y + half)
+    lineTo(x - half, y)
+    close()
+}
+
 /** The overlay bars: faint lanes along the video, a bar per overlay, and the selected one's frame and handles. */
 @Composable
 private fun OverlayLanes(
@@ -641,13 +665,7 @@ private fun OverlayLanes(
                 val x = geometry.xOf(atUs, playhead)
                 if (x < -half || x > size.width + half) return@forEach
                 val here = lit && abs(atUs - playhead) <= MotionEdits.KEYFRAME_REACH_US
-                val diamond = Path().apply {
-                    moveTo(x, middle - half)
-                    lineTo(x + half, middle)
-                    lineTo(x, middle + half)
-                    lineTo(x - half, middle)
-                    close()
-                }
+                val diamond = diamond(x, middle, half)
                 drawPath(diamond, if (here) accent else Color.White)
                 drawPath(diamond, KeyframeInk, style = Stroke(outline))
             }
@@ -773,6 +791,7 @@ private fun rememberTimelineGestures(
     bars: List<OverlayBar>,
     lanes: LaneLayout,
     selectedOverlayId: String?,
+    selectedClipKeyframes: List<Long>,
     overlayActions: OverlayBarActions,
     musicTopPx: Float,
     hasMusic: Boolean,
@@ -800,6 +819,7 @@ private fun rememberTimelineGestures(
         bars = bars,
         lanes = lanes,
         selectedOverlayId = selectedOverlayId,
+        selectedClipKeyframes = selectedClipKeyframes,
         overlay = overlayActions,
         onSnap = { haptics.performHapticFeedback(HapticFeedbackType.SegmentTick) },
         musicTopPx = musicTopPx,
@@ -831,14 +851,16 @@ private class TimelineGestureState(
     val bars: List<OverlayBar>,
     val lanes: LaneLayout,
     val selectedOverlayId: String?,
+    val selectedClipKeyframes: List<Long>,
     val overlay: OverlayBarActions,
     val onSnap: () -> Unit,
     val musicTopPx: Float,
     val hasMusic: Boolean,
     val music: MusicLaneActions,
 ) {
-    /** When the selected overlay's keyframes are, if an overlay is selected. */
-    fun selectedKeyframes(): List<Long> = bars.firstOrNull { it.id == selectedOverlayId }?.keyframes.orEmpty()
+    /** When the selected overlay's keyframes are, or the selected clip's. */
+    fun selectedKeyframes(): List<Long> =
+        if (selectedOverlayId != null) bars.firstOrNull { it.id == selectedOverlayId }?.keyframes.orEmpty() else selectedClipKeyframes
 }
 
 /**
@@ -1094,7 +1116,7 @@ private class TimelineGestures(
         var pointerId = down.id
         // The gesture keeps its own playhead: the screen's copy may lag behind fast events.
         var target = current().playheadUs()
-        // The selected overlay's keyframes catch the playhead as it passes, so it lands right on them.
+        // The selected overlay's or clip's keyframes catch the playhead as it passes, so it lands right on them.
         var caught: Long? = null
         while (true) {
             val event = awaitPointerEvent()

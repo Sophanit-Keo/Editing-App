@@ -26,6 +26,7 @@ personal API key, the app fetches your watch activities from Garmin to show thei
 | Route sticker and route GIF | **Built and unit-tested.** On a photo with a watch activity: a route sticker, the route in a thin line with distance, pace and time under it and no background, in white, black or an accent color; and an animated GIF of the route drawing itself with a dot where you were, the distance and time counting up, over the photo or as the sticker alone on a see-through background for stories. Not yet tried on a phone. |
 | Photos as layers | **Built and unit-tested.** Add other photos from the gallery on a photo, several at once, and move, size, turn, reorder, hide and lock them like the rest. Cut the person out of one (found on the phone by ML Kit, as Focus finds the athlete), with an outline that follows their shape; frame one with square, rounded or round corners, a border and a soft shadow; make one see-through; and crop it with the same shapes as the photo. Not yet tried on a phone. |
 | Keyframes and animations | **Built and unit-tested.** Every overlay on a video can move: add keyframes at the playhead with the button by the time, move, size, turn or fade the overlay there, and it goes from one to the next linearly, easing in, easing out, smoothly, or holding until the next. Keyframes show as diamonds on the timeline. An Animate tab on each overlay gives it an animation in and out (fade, slides, pop, zoom, spin, and typewriter for text), a movement that repeats (pulse, float, swing, shake) and its opacity; the preview plays them as you pick them. Exports draw them with the same code. Not yet tried on a phone. |
+| Zoom, pan and clip keyframes | **Built and unit-tested.** Zoom on a selected clip: pinch and drag the picture on the preview, or use the slider, to zoom in up to 5× and choose what's in the middle; or tap Zoom in, Zoom out or a pan for a slow camera move across the whole clip. Keyframes make it move while the clip plays, and the look and the volume get keyframes the same way: a filter that changes partway through, or sound that fades down under a moment and back up. The keyframe buttons and the diamonds on the clip work as they do for overlays. The preview follows a finger on the picture without reloading. Not yet tried on a phone. |
 | Open-source licenses | **Done.** Settings lists every font, song, library and service the app ships, with its license. |
 | Trying it on a phone | **Next.** The app hasn't run on a real phone yet: [docs/PHONE_TEST.md](docs/PHONE_TEST.md) is the checklist. |
 
@@ -68,9 +69,9 @@ The frames a photo layer can have, on a checkerboard that shows where they're se
 
 Three frames of a route GIF, read back from the saved file: <img src="app/src/test/screenshots/route_gif_over_photo.png" width="720" alt="The route sticker drawing itself over a photo: the start, halfway, and the finish, the distance counting up to 2.05 km">
 
-| Keyframes | Animations |
-|---|---|
-| <img src="app/src/test/screenshots/video_editor_keyframes.png" width="240" alt="MATCH POINT selected on its second keyframe, grown and higher than at its first: diamonds on its timeline bar, and the keyframe buttons by the time"> | <img src="app/src/test/screenshots/video_editor_animate.png" width="240" alt="The Animate tab of the text's panel: In set to Pop, with Out, Loop and Opacity, the animations and their length"> |
+| Keyframes | Animations | Zoom and pan |
+|---|---|---|
+| <img src="app/src/test/screenshots/video_editor_keyframes.png" width="240" alt="MATCH POINT selected on its second keyframe, grown and higher than at its first: diamonds on its timeline bar, and the keyframe buttons by the time"> | <img src="app/src/test/screenshots/video_editor_animate.png" width="240" alt="The Animate tab of the text's panel: In set to Pop, with Out, Loop and Opacity, the animations and their length"> | <img src="app/src/test/screenshots/video_editor_framing.png" width="240" alt="The Zoom and pan panel of a photo that closes in over its three seconds: 1.3 times halfway, two diamonds on its timeline bar, and the camera moves"> |
 
 Every reference screenshot is in [app/src/test/screenshots](app/src/test/screenshots).
 
@@ -78,7 +79,7 @@ Every reference screenshot is in [app/src/test/screenshots](app/src/test/screens
 
 - **Timeline:** clips play back to back on one track. The core converts between timeline time and source time, and
   handles trims and speed changes from 0.1× to 4×.
-- **Video edits:** add, remove, duplicate, reorder, trim and split clips. Set speed, volume and look per clip.
+- **Video edits:** add, remove, duplicate, reorder, trim and split clips. Set speed, volume, look and zoom per clip.
   - *Instant replay* re-inserts the last seconds in slow motion with a REPLAY badge.
   - *Freeze frame* holds the current frame as a still.
   - Undo and redo work through an immutable history.
@@ -118,6 +119,12 @@ Every reference screenshot is in [app/src/test/screenshots](app/src/test/screens
   and out (fade, slides, pop, zoom, spin, and typewriter for text) and movements that repeat change that as it's
   drawn, shrinking to fit a short overlay. Keyframes are added, moved and faded at the playhead; moving an overlay on
   the timeline takes them along, and dragging one of its ends leaves them where they are in the video.
+- **Clip keyframes:** a clip's framing (how far it's zoomed in and what's in the middle), look and volume can each
+  have keyframes. They're kept at moments of what was filmed, so they stay with it when the clip is trimmed, split
+  or sped up; a photo's count from when it starts showing. Between keyframes the framing glides, a look's settings
+  slide, two filters cross-fade and the volume ramps. Zooming and moving never show more of the background than the
+  canvas's fit already does. A freeze frame keeps the framing and look of its moment, and a muted replay drops the
+  volume keyframes.
 - **Photo layers:** a photo's overlays in drawing order, each of which can move to another place, be hidden or be
   locked in place, in one undo step. Other photos added as layers are placed a little apart when several come at once,
   cropped with the photo's own crop shapes (a circle crops square), framed or cut out to the person in them, and keep

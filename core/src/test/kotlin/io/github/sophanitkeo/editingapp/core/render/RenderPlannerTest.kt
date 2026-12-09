@@ -6,11 +6,14 @@ import io.github.sophanitkeo.editingapp.core.look.LookMatrix
 import io.github.sophanitkeo.editingapp.core.model.AspectRatio
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.CanvasSpec
+import io.github.sophanitkeo.editingapp.core.model.ClipKeyframes
 import io.github.sophanitkeo.editingapp.core.model.ClipTime
 import io.github.sophanitkeo.editingapp.core.model.ExportSettings
 import io.github.sophanitkeo.editingapp.core.model.FilterId
 import io.github.sophanitkeo.editingapp.core.model.FitMode
 import io.github.sophanitkeo.editingapp.core.model.FrameRateCap
+import io.github.sophanitkeo.editingapp.core.model.Framing
+import io.github.sophanitkeo.editingapp.core.model.Key
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
 import io.github.sophanitkeo.editingapp.core.model.MediaKind
@@ -47,6 +50,34 @@ class RenderPlannerTest {
         video("b", 4).copy(speed = 0.5f, look = vivid, badge = Badge.SLOW_MO),
         image("c", 3),
     ).copy(clipAudioLevel = 0.8f, music = music)
+
+    @Test
+    fun `segments carry the clips' framing and keyframes, with volumes at the clip audio level`() {
+        val keys = ClipKeyframes(
+            framing = listOf(Key(2 * SEC, Framing(2f)), Key(0, Framing.NONE)),
+            look = listOf(Key(0, vivid)),
+            volume = listOf(Key(0, 1f), Key(SEC, 0.5f)),
+        )
+        val keyed = p.copy(clips = listOf(p.clips[0].copy(framing = Framing(1.5f), keyframes = keys)) + p.clips.drop(1))
+        val (a, b) = RenderPlanner.plan(keyed).segments
+        assertEquals(Framing(1.5f), a.framing)
+        // In time order.
+        assertEquals(listOf(0L, 2 * SEC), a.framingKeys.map { it.atUs })
+        assertEquals(listOf(Key(0, vivid)), a.lookKeys)
+        assertEquals(listOf(0.8f, 0.4f), a.volumeKeys.map { it.value })
+        assertEquals(Framing.NONE, b.framing)
+        assertTrue(b.framingKeys.isEmpty() && b.lookKeys.isEmpty() && b.volumeKeys.isEmpty())
+        // b plays its source at half speed.
+        assertEquals(SEC, b.sourceUs(2 * SEC))
+    }
+
+    @Test
+    fun `a clip with volume keyframes is silent only where they all are`() {
+        val rising = p.clips[0].copy(volume = 0f, keyframes = ClipKeyframes(volume = listOf(Key(0, 0f), Key(SEC, 0.5f))))
+        assertFalse(RenderPlanner.plan(p.copy(clips = listOf(rising))).segments[0].removeAudio)
+        val silent = rising.copy(volume = 1f, keyframes = ClipKeyframes(volume = listOf(Key(0, 0f))))
+        assertTrue(RenderPlanner.plan(p.copy(clips = listOf(silent))).segments[0].removeAudio)
+    }
 
     @Test
     fun `segments follow the timeline`() {

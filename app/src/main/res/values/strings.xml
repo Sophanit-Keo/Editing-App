@@ -635,6 +635,17 @@
     <string name="easing_out">Ease out</string>
     <string name="easing_smooth">Smooth</string>
     <string name="easing_hold">Hold</string>
+    <!-- Keyframes of video clips: zoom and pan, look and volume -->
+    <string name="tool_zoom">Zoom</string>
+    <string name="panel_framing">Zoom &amp; pan</string>
+    <string name="framing_reset">Reset zoom and pan</string>
+    <string name="framing_hint">Pinch and drag the picture on the preview. Add keyframes to move it while the clip plays.</string>
+    <string name="framing_zoom_in">Zoom in</string>
+    <string name="framing_zoom_out">Zoom out</string>
+    <string name="framing_pan_left">Pan left</string>
+    <string name="framing_pan_right">Pan right</string>
+    <string name="framing_pan_up">Pan up</string>
+    <string name="framing_pan_down">Pan down</string>
     <string name="panel_tab_animate">Animate</string>
     <string name="motion_in">In</string>
     <string name="motion_out">Out</string>

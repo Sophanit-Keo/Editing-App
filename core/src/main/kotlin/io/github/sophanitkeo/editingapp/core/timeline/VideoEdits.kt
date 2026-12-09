@@ -18,6 +18,7 @@ import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
 import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.Transition
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import io.github.sophanitkeo.editingapp.core.render.ClipMotion
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
@@ -236,6 +237,7 @@ object VideoEdits {
             badge = Badge.REPLAY,
             volume = if (muteAudio) 0f else clip.volume,
             transition = null,
+            keyframes = if (muteAudio) clip.keyframes.copy(volume = emptyList()) else clip.keyframes,
         )
         val remainingUs = TimelineMath.durationUs(clip) - location.offsetUs
         return if (remainingUs >= MIN_CLIP_DURATION_US) {
@@ -281,7 +283,9 @@ object VideoEdits {
             sourceDurationUs = 0,
             trimStartUs = 0,
             trimEndUs = durationUs.coerceIn(MIN_CLIP_DURATION_US, MAX_IMAGE_DURATION_US),
-            look = clip.look,
+            // The still looks as the video did at that moment, and stays that way.
+            look = ClipMotion.lookAt(clip, location.sourceUs),
+            framing = ClipMotion.framingAt(clip, location.sourceUs),
             frozenFrom = FrozenFrame(clip.uri, location.sourceUs, clip.recordedAtEpochMs),
             media = MediaInfo(width = clip.media.displayWidth, height = clip.media.displayHeight),
         )
@@ -433,7 +437,13 @@ object VideoEdits {
         if (clip.isImage) {
             splitSourceUs = offsetUs
             first = clip.copy(trimEndUs = offsetUs, transition = null)
-            second = clip.copy(id = newId, trimStartUs = 0, trimEndUs = clip.trimEndUs - offsetUs)
+            // A photo's keyframes count from when it starts showing, which for the second part is the split.
+            second = clip.copy(
+                id = newId,
+                trimStartUs = 0,
+                trimEndUs = clip.trimEndUs - offsetUs,
+                keyframes = clip.keyframes.shifted(-offsetUs),
+            )
         } else {
             splitSourceUs = (clip.trimStartUs + (offsetUs * clip.speed.toDouble()).roundToLong())
                 .coerceIn(clip.trimStartUs + 1, clip.trimEndUs - 1)

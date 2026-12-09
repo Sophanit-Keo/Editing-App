@@ -13,8 +13,10 @@ import io.github.sophanitkeo.editingapp.core.model.AnimationKind
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.CanvasSpec
 import io.github.sophanitkeo.editingapp.core.model.Clip
+import io.github.sophanitkeo.editingapp.core.model.ClipProperty
 import io.github.sophanitkeo.editingapp.core.model.Easing
 import io.github.sophanitkeo.editingapp.core.model.ExportSettings
+import io.github.sophanitkeo.editingapp.core.model.Framing
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.LoopAnimation
 import io.github.sophanitkeo.editingapp.core.model.LoopKind
@@ -31,12 +33,15 @@ import io.github.sophanitkeo.editingapp.core.model.TransitionType
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.music.LibrarySong
+import io.github.sophanitkeo.editingapp.core.render.FramingMath
 import io.github.sophanitkeo.editingapp.core.render.OverlayMotion
 import io.github.sophanitkeo.editingapp.core.render.OverlayPlacement
 import io.github.sophanitkeo.editingapp.core.render.TransitionMath
 import io.github.sophanitkeo.editingapp.core.sports.RaceClock
 import io.github.sophanitkeo.editingapp.core.sports.ScoreTimeline
 import io.github.sophanitkeo.editingapp.core.sports.SportDefaults
+import io.github.sophanitkeo.editingapp.core.timeline.ClipKeyEdits
+import io.github.sophanitkeo.editingapp.core.timeline.FramingPreset
 import io.github.sophanitkeo.editingapp.core.timeline.History
 import io.github.sophanitkeo.editingapp.core.timeline.MissingMedia
 import io.github.sophanitkeo.editingapp.core.timeline.MotionEdits
@@ -87,10 +92,15 @@ enum class EditorPanel(
     val forClip: Boolean,
     /** Stays open while another clip is selected, and acts on that one. */
     val followsSelection: Boolean = forClip,
+    /** What about the clip the panel sets that keyframes can change: the keyframe buttons work on it while it's open. */
+    val keyed: ClipProperty? = null,
 ) {
     SPEED(forClip = true),
-    VOLUME(forClip = true),
-    LOOK(forClip = true),
+    VOLUME(forClip = true, keyed = ClipProperty.VOLUME),
+    LOOK(forClip = true, keyed = ClipProperty.LOOK),
+
+    /** How the clip's picture fills the frame: zoomed in and moved, by fingers on the preview or by a preset. */
+    FRAMING(forClip = true, keyed = ClipProperty.FRAMING),
 
     /**
      * The transition from the selected clip into the next one. It's about the cut, not the clip, so selecting a
@@ -147,6 +157,9 @@ data class VideoEditorUiState(
 
     /** The clip whose cut into the next one the transition panel is open on. */
     val transitionClipId: String? get() = selectedClipId?.takeIf { panel == EditorPanel.TRANSITION }
+
+    /** What about the selected clip the keyframe buttons work on: what its open panel sets, if keyframes can change it. */
+    val keyedProperty: ClipProperty? get() = if (selectedClipId == null) null else panel?.keyed
 
     /** The clip after [clipId], or null after the last one. */
     fun nextClip(clipId: String): Clip? {
@@ -448,6 +461,8 @@ class VideoEditorViewModel(
             val panel = state.panel?.takeIf { it.followsSelection && id != null }
             state.copy(selectedClipId = id, selectedOverlayId = null, panel = panel)
         }
+        val state = _uiState.value
+        if (state.keyedProperty != null) state.selectedClipId?.let(::bringPlayheadTo)
     }
 
     /**
@@ -463,9 +478,24 @@ class VideoEditorViewModel(
                 ?: return
             if (panel == EditorPanel.TRANSITION) return openTransition(clipId)
             _uiState.update { it.copy(selectedClipId = clipId, selectedOverlayId = null, panel = panel) }
+            if (panel.keyed != null) bringPlayheadTo(clipId)
         } else {
             _uiState.update { it.copy(selectedClipId = null, selectedOverlayId = null, panel = panel) }
         }
+    }
+
+    /**
+     * Puts the playhead on [clipId], at the nearest moment it shows, if it's elsewhere: the preview then shows the clip
+     * a panel changes, and keyframes go where they can.
+     */
+    private fun bringPlayheadTo(clipId: String) {
+        val project = present ?: return
+        val startUs = TimelineMath.clipStartUs(project.clips, clipId) ?: return
+        val clip = project.clip(clipId) ?: return
+        val endUs = startUs + TimelineMath.durationUs(clip)
+        val at = _playheadUs.value
+        if (at in startUs until endUs) return
+        goTo(at.coerceIn(startUs, (endUs - 1).coerceAtLeast(startUs)))
     }
 
     fun closePanel() {
@@ -538,16 +568,84 @@ class VideoEditorViewModel(
         if (final) finishContinuousEdit()
     }
 
-    /** Sets the selected clip's volume, 0 to 1. Continuous unless [final]. */
+    /**
+     * Sets the selected clip's volume, 0 to 1: with volume keyframes, at the keyframe at the playhead, added if there's
+     * none. Continuous unless [final].
+     */
     fun setVolume(volume: Float, final: Boolean = false) {
         val clipId = _uiState.value.selectedClipId ?: return
-        editContinuously { VideoEdits.setVolume(it, clipId, volume) }
+        val at = _playheadUs.value
+        editContinuously { ClipKeyEdits.setVolume(it, clipId, at, volume) }
         if (final) finishContinuousEdit()
     }
 
+    /** Silences the selected clip's sound at the playhead, or brings it back to full: see [setVolume]. */
     fun toggleMute() {
-        val clip = _uiState.value.selectedClip ?: return
-        edit { VideoEdits.setVolume(it, clip.id, if (clip.volume > 0f) 0f else 1f) }
+        val clipId = _uiState.value.selectedClipId ?: return
+        val at = _playheadUs.value
+        edit { project ->
+            val volume = ClipKeyEdits.volumeAt(project, clipId, at) ?: return@edit project
+            ClipKeyEdits.setVolume(project, clipId, at, if (volume > 0f) 0f else 1f)
+        }
+    }
+
+    // ---- Framing ----------------------------------------------------------------------------------
+
+    /**
+     * Moves and zooms the selected clip's picture as fingers do on the preview, by [gesture]: with framing keyframes,
+     * at the keyframe at the playhead, added if there's none. Continuous, until [finishContinuousEdit].
+     */
+    fun frameClip(gesture: FramingGesture) {
+        val clipId = _uiState.value.selectedClipId ?: return
+        val at = _playheadUs.value
+        editContinuously { project ->
+            val clip = project.clip(clipId) ?: return@editContinuously project
+            val framing = ClipKeyEdits.framingAt(project, clipId, at) ?: return@editContinuously project
+            val (width, height) = ClipKeyEdits.fittedSize(project, clip)
+            val dragged = FramingMath.dragged(framing, gesture.dx, gesture.dy, width, height)
+            val pinched = FramingMath.pinched(dragged, gesture.zoom, gesture.centerX, gesture.centerY, width, height)
+            ClipKeyEdits.setFraming(project, clipId, at, pinched)
+        }
+    }
+
+    /**
+     * Zooms the selected clip's picture to [zoom] at the playhead around the middle of the frame, as a slider moves:
+     * see [frameClip]. Continuous.
+     */
+    fun setZoom(zoom: Float) {
+        val clipId = _uiState.value.selectedClipId ?: return
+        val at = _playheadUs.value
+        editContinuously { project ->
+            val framing = ClipKeyEdits.framingAt(project, clipId, at) ?: return@editContinuously project
+            ClipKeyEdits.setFraming(project, clipId, at, framing.copy(zoom = zoom))
+        }
+    }
+
+    /** Moves the camera over all of the selected clip as [preset] says, one undo step, and plays the clip to show it. */
+    fun applyFramingPreset(preset: FramingPreset) {
+        finishContinuousEdit()
+        val clipId = _uiState.value.selectedClipId ?: return
+        edit { ClipKeyEdits.applyPreset(it, clipId, preset) }
+        playClip(clipId)
+    }
+
+    /** Shows the selected clip's picture just as the canvas fits it, all the way through: one undo step. */
+    fun resetFraming() {
+        finishContinuousEdit()
+        val clipId = _uiState.value.selectedClipId ?: return
+        val at = _playheadUs.value
+        edit { project ->
+            val cleared = ClipKeyEdits.clearKeyframes(project, clipId, ClipProperty.FRAMING, at)
+            ClipKeyEdits.setFraming(cleared, clipId, at, Framing.NONE)
+        }
+    }
+
+    /** Plays [clipId] from its start to its end, then goes back to its start. */
+    private fun playClip(clipId: String) {
+        val project = present ?: return
+        val startUs = TimelineMath.clipStartUs(project.clips, clipId) ?: return
+        val clip = project.clip(clipId) ?: return
+        playRange(startUs, startUs + TimelineMath.durationUs(clip) - 1, thenUs = startUs)
     }
 
     /** Instant replay of the moments before the playhead, selected and ready to watch. */
@@ -678,23 +776,29 @@ class VideoEditorViewModel(
 
     // ---- Looks, canvas and music -----------------------------------------------------------------
 
-    /** The selected clip's look as a slider moves: live in the preview, one undo step per gesture. */
+    /**
+     * The selected clip's look as a slider moves: with look keyframes, at the keyframe at the playhead, added if
+     * there's none. Live in the preview, one undo step per gesture.
+     */
     fun changeLook(look: Look) {
         val clipId = _uiState.value.selectedClipId ?: return
-        editContinuously { VideoEdits.setLook(it, clipId, look) }
+        val at = _playheadUs.value
+        editContinuously { ClipKeyEdits.setLook(it, clipId, at, look) }
     }
 
-    /** Gives the selected clip [look] at once, as a tap does: one undo step. */
+    /** Gives the selected clip [look] at once, as a tap does, as [changeLook] would: one undo step. */
     fun pickLook(look: Look) {
         val clipId = _uiState.value.selectedClipId ?: return
-        edit { VideoEdits.setLook(it, clipId, look) }
+        val at = _playheadUs.value
+        edit { ClipKeyEdits.setLook(it, clipId, at, look) }
     }
 
-    /** Gives every clip the selected clip's look: one undo step. */
+    /** Gives every other clip the look the selected clip has at the playhead, all the way through: one undo step. */
     fun applyLookToAll() {
         finishContinuousEdit()
-        val look = _uiState.value.selectedClip?.look ?: return
-        edit { VideoEdits.setLookForAll(it, look) }
+        val clipId = _uiState.value.selectedClipId ?: return
+        val at = _playheadUs.value
+        edit { ClipKeyEdits.setLookForAll(it, clipId, at) }
         messages.trySend(EditorMessage.LookAppliedToAll)
     }
 
@@ -927,40 +1031,77 @@ class VideoEditorViewModel(
 
     // ---- Keyframes and animations ---------------------------------------------------------------
 
-    /** Adds a keyframe to the selected overlay at the playhead, holding it where it is then. One undo step. */
+    /**
+     * What the keyframe buttons work on: the selected overlay, or what the open panel sets about the selected clip
+     * (see [VideoEditorUiState.keyedProperty]).
+     */
+    private sealed interface KeyTarget {
+        data class Overlay(val overlayId: String) : KeyTarget
+
+        data class ClipTrack(val clipId: String, val property: ClipProperty) : KeyTarget
+    }
+
+    private fun keyTarget(): KeyTarget? {
+        val state = _uiState.value
+        state.selectedOverlayId?.let { return KeyTarget.Overlay(it) }
+        val clipId = state.selectedClipId ?: return null
+        val property = state.keyedProperty ?: return null
+        return KeyTarget.ClipTrack(clipId, property)
+    }
+
+    /** Adds a keyframe at the playhead, holding what it keys as it is then (see [keyTarget]). One undo step. */
     fun addKeyframe() {
-        val overlayId = _uiState.value.selectedOverlayId ?: return
-        edit { MotionEdits.addKeyframe(it, overlayId, _playheadUs.value) }
+        val at = _playheadUs.value
+        when (val target = keyTarget() ?: return) {
+            is KeyTarget.Overlay -> edit { MotionEdits.addKeyframe(it, target.overlayId, at) }
+            is KeyTarget.ClipTrack -> edit { ClipKeyEdits.addKeyframe(it, target.clipId, target.property, at) }
+        }
     }
 
-    /** Removes the selected overlay's keyframe at the playhead. One undo step. */
+    /** Removes the keyframe at the playhead. One undo step. */
     fun removeKeyframe() {
-        val overlayId = _uiState.value.selectedOverlayId ?: return
-        edit { MotionEdits.removeKeyframe(it, overlayId, _playheadUs.value) }
+        val at = _playheadUs.value
+        when (val target = keyTarget() ?: return) {
+            is KeyTarget.Overlay -> edit { MotionEdits.removeKeyframe(it, target.overlayId, at) }
+            is KeyTarget.ClipTrack -> edit { ClipKeyEdits.removeKeyframe(it, target.clipId, target.property, at) }
+        }
     }
 
-    /** Removes all the selected overlay's keyframes: it stays where it is at the playhead. One undo step. */
+    /** Removes all the keyframes: what they keyed stays as it is at the playhead. One undo step. */
     fun clearKeyframes() {
-        val overlayId = _uiState.value.selectedOverlayId ?: return
-        edit { MotionEdits.clearKeyframes(it, overlayId, _playheadUs.value) }
+        val at = _playheadUs.value
+        when (val target = keyTarget() ?: return) {
+            is KeyTarget.Overlay -> edit { MotionEdits.clearKeyframes(it, target.overlayId, at) }
+            is KeyTarget.ClipTrack -> edit { ClipKeyEdits.clearKeyframes(it, target.clipId, target.property, at) }
+        }
     }
 
-    /** How the selected overlay goes from its keyframe at the playhead to the next one. One undo step. */
+    /** How things go from the keyframe at the playhead to the next one. One undo step. */
     fun setKeyframeEasing(easing: Easing) {
-        val overlayId = _uiState.value.selectedOverlayId ?: return
-        edit { MotionEdits.setEasing(it, overlayId, _playheadUs.value, easing) }
+        val at = _playheadUs.value
+        when (val target = keyTarget() ?: return) {
+            is KeyTarget.Overlay -> edit { MotionEdits.setEasing(it, target.overlayId, at, easing) }
+            is KeyTarget.ClipTrack -> edit { ClipKeyEdits.setEasing(it, target.clipId, target.property, at, easing) }
+        }
     }
 
-    /** Moves the playhead to the selected overlay's keyframe before it. */
+    /** Moves the playhead to the keyframe before it. */
     fun previousKeyframe() {
-        val overlay = _uiState.value.selectedOverlay ?: return
-        MotionEdits.previousKeyframeUs(overlay, _playheadUs.value)?.let(::goTo)
+        keyframeTimes()?.lastOrNull { it < _playheadUs.value - ClipKeyEdits.KEYFRAME_REACH_US }?.let(::goTo)
     }
 
-    /** Moves the playhead to the selected overlay's keyframe after it. */
+    /** Moves the playhead to the keyframe after it. */
     fun nextKeyframe() {
-        val overlay = _uiState.value.selectedOverlay ?: return
-        MotionEdits.nextKeyframeUs(overlay, _playheadUs.value)?.let(::goTo)
+        keyframeTimes()?.firstOrNull { it > _playheadUs.value + ClipKeyEdits.KEYFRAME_REACH_US }?.let(::goTo)
+    }
+
+    /** When the keyframes the buttons work on are on the timeline, in order. */
+    private fun keyframeTimes(): List<Long>? {
+        val project = present ?: return null
+        return when (val target = keyTarget() ?: return null) {
+            is KeyTarget.Overlay -> project.overlays.firstOrNull { it.id == target.overlayId }?.let(MotionEdits::keyframeTimes)
+            is KeyTarget.ClipTrack -> ClipKeyEdits.keyframeTimes(project, target.clipId, target.property)
+        }
     }
 
     /**

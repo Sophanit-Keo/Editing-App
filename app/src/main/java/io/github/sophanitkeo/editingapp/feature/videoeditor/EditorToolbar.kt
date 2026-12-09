@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Watch
+import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -58,6 +59,8 @@ class EditorTools(
     val onReplay: () -> Unit = {},
     val onFreeze: () -> Unit = {},
     val onSpeed: () -> Unit = {},
+    /** Zooms and moves the selected clip's picture. */
+    val onFraming: () -> Unit = {},
     val onVolume: () -> Unit = {},
     val onDuplicate: () -> Unit = {},
     val onDelete: () -> Unit = {},
@@ -114,6 +117,7 @@ fun EditorToolbar(
             if (missing) ToolButton(Icons.Filled.Link, R.string.tool_relink, tools.onRelink, enabled)
             ToolButton(Icons.Filled.ContentCut, R.string.tool_split, tools.onSplit, enabled)
             ToolButton(Icons.Filled.Speed, R.string.tool_speed, tools.onSpeed, enabled && isVideo)
+            ToolButton(Icons.Filled.ZoomIn, R.string.tool_zoom, tools.onFraming, enabled)
             ToolButton(Icons.AutoMirrored.Filled.VolumeUp, R.string.tool_volume, tools.onVolume, enabled && isVideo)
             ToolButton(Icons.Filled.PhotoFilter, R.string.tool_look, tools.onLook, enabled)
             // The last clip ends the video: there's no cut after it.

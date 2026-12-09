@@ -7,10 +7,14 @@ import android.graphics.Paint
 import androidx.media3.common.C
 import androidx.media3.common.util.Size
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.sophanitkeo.editingapp.core.model.Easing
+import io.github.sophanitkeo.editingapp.core.model.Key
 import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
 import io.github.sophanitkeo.editingapp.core.model.Rgba
 import io.github.sophanitkeo.editingapp.core.render.MusicPlan
+import io.github.sophanitkeo.editingapp.core.render.VolumeTrack
 import io.github.sophanitkeo.editingapp.media.audio.ConstantGain
+import io.github.sophanitkeo.editingapp.media.audio.KeyedGain
 import io.github.sophanitkeo.editingapp.media.audio.MusicGain
 import io.github.sophanitkeo.editingapp.media.effects.TimelineLayer
 import io.github.sophanitkeo.editingapp.media.effects.TimelineOverlay
@@ -33,6 +37,23 @@ class MediaEffectsTest {
         assertEquals(0.5f, half.getGainFactorAtSamplePosition(12_345, rate))
         assertEquals(C.TIME_UNSET, half.isUnityUntil(0, rate))
         assertEquals(C.TIME_END_OF_SOURCE, ConstantGain(1f).isUnityUntil(0, rate))
+    }
+
+    @Test
+    fun `a clip's volume follows its keyframes, at the moments of its source they're at`() {
+        // From 2 s of its file at half speed: silent at 2 s of the file, full from 6 s, so full 8 s in.
+        val track = VolumeTrack(listOf(Key(2 * sec, 0f, Easing.LINEAR), Key(6 * sec, 1f)))
+        val gain = KeyedGain(track, clipStartUs = 2 * sec, speed = 0.5f)
+        assertEquals(0f, gain.getGainFactorAtSamplePosition(0, rate))
+        // 2 s in shows 3 s of the file: a quarter of the way up.
+        assertEquals(0.25f, gain.getGainFactorAtSamplePosition(2L * rate, rate), 1e-4f)
+        assertEquals(0.5f, gain.getGainFactorAtSamplePosition(4L * rate, rate), 1e-4f)
+        assertEquals(1f, gain.getGainFactorAtSamplePosition(9L * rate, rate))
+        // Back to the start, as after a seek.
+        assertEquals(0.25f, gain.getGainFactorAtSamplePosition(2L * rate, rate), 1e-4f)
+        assertEquals(C.TIME_UNSET, gain.isUnityUntil(0, rate))
+        val full = KeyedGain(VolumeTrack(listOf(Key(0, 1f), Key(sec, 1f))), 0, 1f)
+        assertEquals(C.TIME_END_OF_SOURCE, full.isUnityUntil(0, rate))
     }
 
     @Test

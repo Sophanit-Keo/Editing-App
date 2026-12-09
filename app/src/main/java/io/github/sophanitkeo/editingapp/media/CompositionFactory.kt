@@ -12,21 +12,22 @@ import androidx.media3.common.util.SpeedProviderUtil
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.effect.OverlayEffect
-import androidx.media3.effect.Presentation
 import androidx.media3.effect.RgbMatrix
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
-import io.github.sophanitkeo.editingapp.core.model.FitMode
 import io.github.sophanitkeo.editingapp.core.model.MediaKind
 import io.github.sophanitkeo.editingapp.core.render.MusicPlan
 import io.github.sophanitkeo.editingapp.core.render.RenderPlan
 import io.github.sophanitkeo.editingapp.core.render.RenderSegment
+import io.github.sophanitkeo.editingapp.core.render.VolumeTrack
 import io.github.sophanitkeo.editingapp.media.audio.ConstantGain
+import io.github.sophanitkeo.editingapp.media.audio.KeyedGain
 import io.github.sophanitkeo.editingapp.media.audio.MusicGain
 import io.github.sophanitkeo.editingapp.media.effects.ClipFinish
 import io.github.sophanitkeo.editingapp.media.effects.ClipFrames
+import io.github.sophanitkeo.editingapp.media.effects.ClipFraming
 import io.github.sophanitkeo.editingapp.media.effects.LiveClips
 import io.github.sophanitkeo.editingapp.media.effects.SegmentTimes
 import io.github.sophanitkeo.editingapp.media.effects.TimelineLayer
@@ -51,8 +52,8 @@ object CompositionFactory {
 
     /**
      * @param timelineLayer drawn over the finished frames, following the timeline: scoreboards, clocks, text.
-     * @param liveClips where the clips' colors, vignettes and transitions are read for each frame, for a preview
-     *   whose looks and transitions change while it plays. Without it, the plan's are fixed.
+     * @param liveClips where the clips' colors, vignettes, framing and transitions are read for each frame, for a
+     *   preview whose looks, framing and transitions change while it plays. Without it, the plan's are fixed.
      */
     fun create(
         plan: RenderPlan,
@@ -132,14 +133,22 @@ object CompositionFactory {
         }
     }
 
-    private fun audioProcessors(segment: RenderSegment): List<AudioProcessor> =
-        if (!segment.removeAudio && segment.volume < 1f) listOf(GainProcessor(ConstantGain(segment.volume))) else emptyList()
+    /** The clip's volume: fixed, or following its keyframes. */
+    private fun audioProcessors(segment: RenderSegment): List<AudioProcessor> {
+        if (segment.removeAudio) return emptyList()
+        if (segment.volumeKeys.isNotEmpty()) {
+            val track = VolumeTrack(segment.volumeKeys)
+            if (track.isUnity) return emptyList()
+            return listOf(GainProcessor(KeyedGain(track, segment.clipStartUs, segment.speed)))
+        }
+        return if (segment.volume < 1f) listOf(GainProcessor(ConstantGain(segment.volume))) else emptyList()
+    }
 
     /** The effects every clip shares: [frames] says what each frame gets from its clip. */
     private fun videoEffects(plan: RenderPlan, frames: ClipFrames): List<Effect> = buildList {
-        val layout = if (plan.fit == FitMode.FIT) Presentation.LAYOUT_SCALE_TO_FIT else Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
-        // Scaling first means every later effect works on canvas-sized frames, not 4K sources.
-        add(Presentation.createForWidthAndHeight(plan.width, plan.height, layout))
+        // Placing and framing first means every later effect works on canvas-sized frames, not 4K sources. Media3
+        // draws the framing and the colors in one pass.
+        add(ClipFraming(plan.width, plan.height, plan.fit, frames.hasFraming, frames::framingAt))
         if (frames.hasColors) add(RgbMatrix { timeUs, _ -> frames.matrixAt(timeUs) })
         // Bars, vignettes and transitions, on the GPU in one pass.
         if (frames.hasFinish) add(ClipFinish(plan.background, frames::finishAt))

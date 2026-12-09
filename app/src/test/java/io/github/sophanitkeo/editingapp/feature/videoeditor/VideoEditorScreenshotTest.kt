@@ -24,6 +24,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -38,11 +39,14 @@ import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
 import io.github.sophanitkeo.editingapp.core.model.CanvasSpec
 import io.github.sophanitkeo.editingapp.core.model.Clip
+import io.github.sophanitkeo.editingapp.core.model.ClipKeyframes
 import io.github.sophanitkeo.editingapp.core.model.ClipTime
 import io.github.sophanitkeo.editingapp.core.model.Competitor
 import io.github.sophanitkeo.editingapp.core.model.FilterId
 import io.github.sophanitkeo.editingapp.core.model.FitMode
 import io.github.sophanitkeo.editingapp.core.model.FontId
+import io.github.sophanitkeo.editingapp.core.model.Framing
+import io.github.sophanitkeo.editingapp.core.model.Key
 import io.github.sophanitkeo.editingapp.core.model.Keyframe
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
@@ -65,6 +69,7 @@ import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.Transition
 import io.github.sophanitkeo.editingapp.core.model.TransitionType
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import io.github.sophanitkeo.editingapp.core.timeline.FramingPreset
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayPanelActions
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.StickerSheetContent
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.MusicPanelActions
@@ -77,6 +82,7 @@ import io.github.sophanitkeo.editingapp.render.OverlayRenderer
 import io.github.sophanitkeo.editingapp.render.OverlayStrings
 import io.github.sophanitkeo.editingapp.ui.theme.EditingAppTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -303,6 +309,35 @@ class VideoEditorScreenshotTest {
         compose.onNodeWithText("Warmth").performClick()
         compose.onNodeWithText("+35").assertExists()
         compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_look_adjust.png")
+    }
+
+    @Test
+    fun framingPanel() {
+        val presets = mutableListOf<FramingPreset>()
+        val gestures = mutableListOf<FramingGesture>()
+        // The photo slowly closes in on its right side over its 3 s.
+        val closingIn = project.copy(
+            clips = project.clips.map {
+                if (it.id != "photo") return@map it
+                it.copy(keyframes = ClipKeyframes(framing = listOf(Key(0, Framing()), Key(3_000_000, Framing(1.6f, 0.62f, 0.45f)))))
+            },
+        )
+        show(
+            VideoEditorUiState(loading = false, project = closingIn, selectedClipId = "photo", panel = EditorPanel.FRAMING),
+            VideoEditorActions(onFrame = { gestures += it }, framingPanel = FramingPanelActions(onPreset = { presets += it })),
+            playheadUs = 17_500_000L,
+        )
+        // Halfway between its keyframes, a third larger, and a keyframe can be added there.
+        compose.onNodeWithText("1.3×").assertExists()
+        compose.onNodeWithContentDescription("Add keyframe").assertExists()
+        compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_framing.png")
+
+        compose.onNodeWithText("Pan left").performScrollTo().performClick()
+        assertEquals(listOf(FramingPreset.PAN_LEFT), presets)
+        // A finger on the preview moves the picture.
+        compose.onNodeWithText("PREVIEW").performTouchInput { swipeRight() }
+        assertTrue(gestures.isNotEmpty())
+        assertTrue(gestures.all { it.dx > 0f && it.zoom == 1f })
     }
 
     @Test

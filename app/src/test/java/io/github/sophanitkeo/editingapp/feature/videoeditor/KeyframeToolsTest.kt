@@ -10,12 +10,17 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.sophanitkeo.editingapp.core.model.Clip
+import io.github.sophanitkeo.editingapp.core.model.ClipKeyframes
+import io.github.sophanitkeo.editingapp.core.model.ClipProperty
 import io.github.sophanitkeo.editingapp.core.model.Easing
+import io.github.sophanitkeo.editingapp.core.model.Key
 import io.github.sophanitkeo.editingapp.core.model.Keyframe
 import io.github.sophanitkeo.editingapp.core.model.Motion
 import io.github.sophanitkeo.editingapp.core.model.SportIcon
 import io.github.sophanitkeo.editingapp.core.model.StickerOverlay
 import io.github.sophanitkeo.editingapp.core.model.Transform
+import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.ui.theme.EditingAppTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -46,7 +51,7 @@ class KeyframeToolsTest {
     private var playheadUs by mutableLongStateOf(2_000_000L)
     private val calls = mutableListOf<String>()
 
-    private fun show() {
+    private fun show(track: KeyframeTrack = OverlayKeyframes(sticker)) {
         val actions = KeyframeActions(
             onAdd = { calls += "add" },
             onRemove = { calls += "remove" },
@@ -55,7 +60,7 @@ class KeyframeToolsTest {
             onPrevious = { calls += "previous" },
             onNext = { calls += "next" },
         )
-        compose.setContent { EditingAppTheme { KeyframeTools(sticker, { playheadUs }, actions) } }
+        compose.setContent { EditingAppTheme { KeyframeTools(track, { playheadUs }, actions) } }
     }
 
     private fun button(description: String) = compose.onNodeWithContentDescription(description)
@@ -100,5 +105,31 @@ class KeyframeToolsTest {
         compose.waitForIdle()
         compose.onNodeWithText("Remove keyframe").assertDoesNotExist()
         button("Add keyframe").assertIsEnabled()
+    }
+
+    @Test
+    fun `a clip's keyframes, for what the open panel sets`() {
+        // b shows from 2 s to 6 s, its file's 1 s to 5 s, with volume keyframes at 2 s and 4 s of its file.
+        val a = Clip.image("a", "content://a", 2_000_000)
+        val b = Clip.video("b", "content://b", 8_000_000).copy(
+            trimStartUs = 1_000_000,
+            trimEndUs = 5_000_000,
+            keyframes = ClipKeyframes(volume = listOf(Key(2_000_000, 1f), Key(4_000_000, 0f))),
+        )
+        val project = VideoProject(id = "p", name = "P", createdAtEpochMs = 0, updatedAtEpochMs = 0, clips = listOf(a, b))
+        playheadUs = 4_000_000
+        show(ClipKeyframeTrack(project, "b", ClipProperty.VOLUME))
+
+        button("Add keyframe").performClick()
+        button("Previous keyframe").assertIsEnabled()
+        button("Next keyframe").assertIsEnabled()
+        playheadUs = 5_000_000
+        button("Keyframe options").assertIsEnabled()
+        button("Next keyframe").assertIsNotEnabled()
+        // Before the clip, there's nothing to add a keyframe to.
+        playheadUs = 1_000_000
+        button("Add keyframe").assertIsNotEnabled()
+        button("Previous keyframe").assertIsNotEnabled()
+        assertEquals(listOf("add"), calls)
     }
 }

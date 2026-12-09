@@ -93,6 +93,27 @@ deletes its projects.
       typewriter text types evenly.
 - [ ] **(device only)** Export it: in the video, the overlays move, fade and type exactly as in the preview.
 
+### Zoom, pan and clip keyframes
+- [ ] Select a video clip and tap Zoom. The playhead moves into the clip if it was outside. Pinch the picture on the
+      preview: it zooms in under your fingers, with thirds drawn over it. Drag it: it moves, but never shows more of
+      the background than before. The zoom in the panel follows; drag its slider back to 1×.
+- [ ] Tap Zoom in: the clip plays from its start, slowly closing in, then stops at its start. Try Zoom out and the
+      four pans. Two diamonds appear on the clip's bar, at its start and end. Reset puts the picture back.
+- [ ] With the canvas on Fit and a clip that doesn't fill it, zoom in: the bars get thinner, then go.
+- [ ] Add keyframes on a clip with the diamond with a plus, a second apart, and frame the picture differently at
+      each. Play: the picture glides from one to the next. Try Hold and Linear on the first.
+- [ ] Split the clip between its keyframes, trim it, and speed it up: the zoom stays with the same moments of the
+      video. Freeze a frame halfway: the still is framed as the video was there.
+- [ ] Look with a clip selected: add a keyframe, move the playhead, add another and pick a different filter. Play:
+      the colors cross-fade between them. Apply to all gives every other clip the look at the playhead, and this
+      clip keeps its keyframes.
+- [ ] Volume: add a keyframe, then a second at half a second on with the volume down, and a third back up. Play: the
+      sound dips and comes back without clicks. Mute sets the keyframe at the playhead to silent.
+- [ ] Undo and redo: one step for each slider drag, pinch or drag on the preview, and camera move.
+- [ ] **(device only)** Zoom a photo to 3× or more and lift your finger: within a moment it turns sharp again.
+- [ ] **(device only)** Play a clip that zooms and pans while its look changes: smooth, without stutter. Export it:
+      the zoom, look and volume change exactly as in the preview.
+
 ### Look, canvas and music
 - [ ] **(device only)** Look: tap filters and drag Strength and the adjustments while the video is paused. The
       paused frame changes within a moment. Then try it while it plays.
