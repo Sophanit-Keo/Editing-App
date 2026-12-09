@@ -24,6 +24,8 @@ import io.github.sophanitkeo.editingapp.core.model.FrameRateCap
 import io.github.sophanitkeo.editingapp.core.model.FrozenFrame
 import io.github.sophanitkeo.editingapp.core.model.GifSettings
 import io.github.sophanitkeo.editingapp.core.model.GifStyle
+import io.github.sophanitkeo.editingapp.core.model.ImageOverlay
+import io.github.sophanitkeo.editingapp.core.model.ImageShape
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
 import io.github.sophanitkeo.editingapp.core.model.MusicTrack
@@ -177,6 +179,47 @@ class ProjectJsonTest {
         assertEquals(original, ProjectJson.decode(ProjectJson.encode(original)))
         val overlays = tree(ProjectJson.encode(original)).getValue("overlays").jsonArray
         assertEquals("route_sticker", overlays[1].jsonObject.getValue("type").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `a photo added as a layer keeps its crop, cut-out and frame`() {
+        val original = photo().copy(
+            overlays = listOf(
+                ImageOverlay(
+                    id = "i",
+                    startUs = 0,
+                    endUs = 0,
+                    transform = Transform(centerX = 0.3f, centerY = 0.6f, scale = 0.8f, rotationDegrees = -8f),
+                    sourceUri = "content://media/external/images/media/12",
+                    sourceWidth = 3000,
+                    sourceHeight = 4000,
+                    crop = CropSpec(NormalizedRect(0.1f, 0.2f, 0.9f, 0.8f), CropAspect.FREE),
+                    cutOut = true,
+                    personBounds = NormalizedRect(0.2f, 0.25f, 0.7f, 0.95f),
+                    shape = ImageShape.ROUNDED,
+                    border = 0.04f,
+                    borderColor = Rgba.VOLT,
+                    shadow = true,
+                    opacity = 0.7f,
+                ),
+            ),
+        )
+        assertEquals(original, ProjectJson.decode(ProjectJson.encode(original)))
+        val overlay = tree(ProjectJson.encode(original)).getValue("overlays").jsonArray[0].jsonObject
+        assertEquals("image", overlay.getValue("type").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `a photo layer saved with only its photo shows the whole photo, unframed`() {
+        val json = ProjectJson.encode(
+            photo().copy(overlays = listOf(ImageOverlay(id = "i", startUs = 0, endUs = 0, sourceUri = "u", sourceWidth = 4, sourceHeight = 3))),
+        )
+        val layer = (ProjectJson.decode(json) as PhotoProject).overlays.single() as ImageOverlay
+        assertEquals(CropSpec(), layer.crop)
+        assertEquals(false, layer.cutOut)
+        assertEquals(ImageShape.RECTANGLE, layer.shape)
+        assertEquals(0f, layer.border)
+        assertEquals(1f, layer.opacity)
     }
 
     @Test

@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoAwesomeMosaic
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Crop
@@ -83,6 +84,8 @@ class PhotoTools(
     val onScore: () -> Unit = {},
     val onStats: () -> Unit = {},
     val onStickers: () -> Unit = {},
+    /** Pick photos to add on the photo as layers. */
+    val onPhotos: () -> Unit = {},
     /** The linked watch activity, or a way to link one. */
     val onWatch: () -> Unit = {},
     /** Everything on the photo, to reorder, hide or lock. */
@@ -107,6 +110,7 @@ fun PhotoToolbar(tools: PhotoTools, modifier: Modifier = Modifier) {
         ToolButton(Icons.Filled.Insights, R.string.tool_stats, tools.onStats, enabled = true)
         ToolButton(Icons.Filled.Watch, R.string.tool_watch, tools.onWatch, enabled = true)
         ToolButton(Icons.Filled.EmojiEvents, R.string.tool_stickers, tools.onStickers, enabled = true)
+        ToolButton(Icons.Filled.AddPhotoAlternate, R.string.tool_photos, tools.onPhotos, enabled = true)
         ToolButton(Icons.Filled.Layers, R.string.tool_layers, tools.onLayers, enabled = true)
     }
 }
@@ -154,8 +158,9 @@ fun CropPanel(project: PhotoProject, actions: CropPanelActions, modifier: Modifi
     }
 }
 
+/** A crop shape's name on its chip. */
 @Composable
-private fun aspectLabel(aspect: CropAspect): String = when (aspect) {
+internal fun aspectLabel(aspect: CropAspect): String = when (aspect) {
     CropAspect.FREE -> stringResource(R.string.crop_free)
     CropAspect.ORIGINAL -> stringResource(R.string.crop_original)
     else -> "${aspect.width}:${aspect.height}"

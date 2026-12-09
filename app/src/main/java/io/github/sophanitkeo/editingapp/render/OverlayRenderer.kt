@@ -8,6 +8,7 @@ import androidx.core.graphics.withSave
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
 import io.github.sophanitkeo.editingapp.core.model.FontId
+import io.github.sophanitkeo.editingapp.core.model.ImageOverlay
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
 import io.github.sophanitkeo.editingapp.core.model.Rgba
 import io.github.sophanitkeo.editingapp.core.model.RouteOverlay
@@ -72,6 +73,8 @@ class OverlayRenderer(
     private val fonts: OverlayFonts,
     private val strings: OverlayStrings,
     private val locale: Locale = Locale.getDefault(),
+    /** The pictures of photo layers; without them, photo layers are only shown where they go, in the editor. */
+    private val images: LayerImages? = null,
 ) {
     private val layouts = object : LinkedHashMap<LayoutKey, ItemLayout?>(MAX_LAYOUTS, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<LayoutKey, ItemLayout?>?): Boolean =
@@ -155,6 +158,7 @@ class OverlayRenderer(
             is RaceClockOverlay -> ClockLayout.of(overlay, item.clockText, kit)
             is RouteOverlay -> RouteLayout.of(overlay, item.route, kit)
             is RouteStickerOverlay -> RouteStickerLayout.of(overlay, item.route, item.stats, sport, strings, kit)
+            is ImageOverlay -> ImageLayout(overlay, images, kit)
         }
         layouts[key] = layout
         return layout

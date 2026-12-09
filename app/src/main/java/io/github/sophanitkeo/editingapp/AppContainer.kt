@@ -36,12 +36,15 @@ import io.github.sophanitkeo.editingapp.media.Purpose
 import io.github.sophanitkeo.editingapp.media.VideoExporter
 import io.github.sophanitkeo.editingapp.media.effects.OverlayTimelineLayer
 import io.github.sophanitkeo.editingapp.media.effects.TimelineLayer
+import io.github.sophanitkeo.editingapp.photo.LayerMasks
+import io.github.sophanitkeo.editingapp.photo.LayerPictureMaker
 import io.github.sophanitkeo.editingapp.photo.MlKitSubjectMasker
 import io.github.sophanitkeo.editingapp.photo.PhotoDecoder
 import io.github.sophanitkeo.editingapp.photo.PhotoExporter
 import io.github.sophanitkeo.editingapp.photo.PhotoRenderer
 import io.github.sophanitkeo.editingapp.photo.RouteGifExporter
 import io.github.sophanitkeo.editingapp.photo.SubjectMasker
+import io.github.sophanitkeo.editingapp.render.LayerImages
 import io.github.sophanitkeo.editingapp.render.OverlayFonts
 import io.github.sophanitkeo.editingapp.render.OverlayRenderer
 import io.github.sophanitkeo.editingapp.render.OverlayStrings
@@ -81,36 +84,60 @@ class AppContainer(context: Context) {
     /** Overlay fonts, loaded once and shared by every renderer. */
     val overlayFonts: OverlayFonts by lazy { OverlayFonts(appContext) }
 
-    /** A renderer for one screen or one export. Renderers keep what they've laid out and aren't shared across threads. */
-    fun overlayRenderer(): OverlayRenderer = OverlayRenderer(overlayFonts, OverlayStrings.from(appContext.resources))
+    /**
+     * A renderer for one screen or one export, drawing photo layers from [images]. Renderers keep what they've laid
+     * out and aren't shared across threads.
+     */
+    fun overlayRenderer(images: LayerImages? = null): OverlayRenderer =
+        OverlayRenderer(overlayFonts, OverlayStrings.from(appContext.resources), images = images)
 
-    /** Finds the athlete in photos, for the photo editor's focus tool. */
+    /** Reads photos upright, with no more pixels than needed. */
+    val photoDecoder: PhotoDecoder by lazy { PhotoDecoder(appContext) }
+
+    /** Finds the athlete in photos, for the photo editor's focus tool and cut-out photo layers. */
     val subjectMasker: SubjectMasker by lazy { MlKitSubjectMasker(appContext) }
+
+    /** The people cut out of photo layers, kept in each project's folder. */
+    val layerMasks: LayerMasks by lazy {
+        LayerMasks(
+            masker = subjectMasker,
+            decode = { uri, maxLongEdge -> photoDecoder.decode(uri.toUri(), maxLongEdge) },
+            projectDir = projectRepository::projectDir,
+        )
+    }
+
+    /** Makes the pictures of photo layers, for the editor and for exports. */
+    val layerPictureMaker: LayerPictureMaker by lazy {
+        LayerPictureMaker(
+            decode = { uri, maxLongEdge, region -> photoDecoder.decode(uri.toUri(), maxLongEdge, region) },
+            masks = layerMasks,
+        )
+    }
 
     /** Saves edited photos in the gallery. Each export draws with a renderer of its own. */
     val photoExporter: PhotoExporter by lazy {
-        val decoder = PhotoDecoder(appContext)
         PhotoExporter(
-            decode = { uri, maxLongEdge, region -> decoder.decode(uri.toUri(), maxLongEdge, region) },
-            render = { project, photo, width, height, mask ->
+            decode = { uri, maxLongEdge, region -> photoDecoder.decode(uri.toUri(), maxLongEdge, region) },
+            render = { project, photo, width, height, mask, layers ->
                 val track = activityStore.readTrack(project.id, project.activity)
-                PhotoRenderer(overlayRenderer()).render(project, photo, width, height, mask, track = track)
+                PhotoRenderer(overlayRenderer(layers)).render(project, photo, width, height, mask, track = track)
             },
             save = gallerySaver::savePhoto,
+            prepareLayers = layerPictureMaker::prepare,
         )
     }
 
     /** Saves photos' watch activities as animated GIFs of their routes. Each GIF draws with a renderer of its own. */
     val routeGifExporter: RouteGifExporter by lazy {
-        val decoder = PhotoDecoder(appContext)
         RouteGifExporter(
-            decode = { uri, maxLongEdge, region -> decoder.decode(uri.toUri(), maxLongEdge, region) },
+            decode = { uri, maxLongEdge, region -> photoDecoder.decode(uri.toUri(), maxLongEdge, region) },
             renderPhoto = { project, photo, width, height, mask ->
                 PhotoRenderer(overlayRenderer()).renderPhoto(project, photo, width, height, mask)
             },
             overlayRenderer = ::overlayRenderer,
             readTrack = { project -> project.activity?.let { activityStore.track(project.id, it) } },
             save = gallerySaver::savePhoto,
+            prepareLayers = layerPictureMaker::prepare,
         )
     }
 

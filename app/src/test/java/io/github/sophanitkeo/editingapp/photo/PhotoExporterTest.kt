@@ -17,6 +17,7 @@ import io.github.sophanitkeo.editingapp.core.model.PhotoFormat
 import io.github.sophanitkeo.editingapp.core.model.PhotoProject
 import io.github.sophanitkeo.editingapp.core.photo.PhotoEdits
 import io.github.sophanitkeo.editingapp.export.SavedPhoto
+import io.github.sophanitkeo.editingapp.render.LayerImages
 import io.github.sophanitkeo.editingapp.render.OverlayFonts
 import io.github.sophanitkeo.editingapp.render.OverlayRenderer
 import io.github.sophanitkeo.editingapp.render.OverlayStrings
@@ -76,7 +77,7 @@ class PhotoExporterTest {
         decode: suspend (String, Int, NormalizedRect) -> DecodedPhoto? = { uri, maxLongEdge, region ->
             decoder.decode(uri.toUri(), maxLongEdge, region)
         },
-        render: (PhotoProject, DecodedPhoto, Int, Int, Bitmap?) -> Bitmap = { project, photo, width, height, mask ->
+        render: (PhotoProject, DecodedPhoto, Int, Int, Bitmap?, LayerImages) -> Bitmap = { project, photo, width, height, mask, _ ->
             PhotoRenderer(overlays).render(project, photo, width, height, mask)
         },
         save: suspend (String, String, (OutputStream) -> Unit) -> SavedPhoto = { name, mimeType, write ->
@@ -160,7 +161,7 @@ class PhotoExporterTest {
         val big = project.copy(sourceWidth = 8000, sourceHeight = 4000)
         val exporter = exporter(
             decode = { _, _, region -> DecodedPhoto(createBitmap(40, 20), region) },
-            render = { _, _, width, height, _ ->
+            render = { _, _, width, height, _, _ ->
                 sizes += width to height
                 if (width > 2048) throw OutOfMemoryError("Failed to allocate a 33554444 byte allocation")
                 createBitmap(width, height)
@@ -175,7 +176,7 @@ class PhotoExporterTest {
 
         val hopeless = exporter(
             decode = { _, _, region -> DecodedPhoto(createBitmap(40, 20), region) },
-            render = { _, _, _, _, _ -> throw OutOfMemoryError() },
+            render = { _, _, _, _, _, _ -> throw OutOfMemoryError() },
         )
         try {
             hopeless.export(big, mask = null)

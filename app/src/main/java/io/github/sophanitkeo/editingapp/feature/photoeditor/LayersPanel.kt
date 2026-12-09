@@ -1,8 +1,10 @@
 package io.github.sophanitkeo.editingapp.feature.photoeditor
 
+import android.graphics.Bitmap
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -19,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Label
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Insights
@@ -26,6 +29,8 @@ import androidx.compose.material.icons.filled.Landscape
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Scoreboard
 import androidx.compose.material.icons.filled.TextFields
@@ -36,6 +41,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -46,9 +52,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -61,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import io.github.sophanitkeo.editingapp.R
 import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
+import io.github.sophanitkeo.editingapp.core.model.ImageOverlay
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.PhotoProject
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
@@ -85,16 +94,23 @@ class LayersPanelActions(
     val onReorder: (overlayId: String, toIndex: Int) -> Unit = { _, _ -> },
     val onHidden: (overlayId: String, hidden: Boolean) -> Unit = { _, _ -> },
     val onLocked: (overlayId: String, locked: Boolean) -> Unit = { _, _ -> },
+    /** Pick photos to add on the photo as layers. */
+    val onAddPhotos: () -> Unit = {},
     val onDone: () -> Unit = {},
 )
 
 /**
  * Everything on the photo, top first: drag a row by its handle to draw it above or below the others, hide it for now,
  * or lock it in place so fingers on the photo pass through it. Tapping a row opens the overlay's own panel. The photo
- * itself is the bottom row, always.
+ * itself is the bottom row, always. Photos added on it show small, from [thumbnail], once their pictures are made.
  */
 @Composable
-fun LayersPanel(project: PhotoProject, actions: LayersPanelActions, modifier: Modifier = Modifier) {
+fun LayersPanel(
+    project: PhotoProject,
+    actions: LayersPanelActions,
+    modifier: Modifier = Modifier,
+    thumbnail: (ImageOverlay) -> Bitmap? = { null },
+) {
     val layers = PhotoLayers.topFirst(project)
     PanelFrame(
         tabs = listOf(R.string.panel_tab_layers),
@@ -102,6 +118,13 @@ fun LayersPanel(project: PhotoProject, actions: LayersPanelActions, modifier: Mo
         onTab = {},
         onDone = actions.onDone,
         modifier = modifier,
+        actions = {
+            TextButton(onClick = actions.onAddPhotos) {
+                Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.layers_add_photos))
+            }
+        },
     ) {
         Column(Modifier.fillMaxWidth()) {
             Text(
@@ -110,7 +133,7 @@ fun LayersPanel(project: PhotoProject, actions: LayersPanelActions, modifier: Mo
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
-            if (layers.isNotEmpty()) LayerList(project, layers, actions)
+            if (layers.isNotEmpty()) LayerList(project, layers, actions, thumbnail)
             PhotoRow()
         }
     }
@@ -118,7 +141,12 @@ fun LayersPanel(project: PhotoProject, actions: LayersPanelActions, modifier: Mo
 
 /** The overlays, top first, in a list that scrolls when there are many. A row is dragged by its handle. */
 @Composable
-private fun LayerList(project: PhotoProject, layers: List<OverlayItem>, actions: LayersPanelActions) {
+private fun LayerList(
+    project: PhotoProject,
+    layers: List<OverlayItem>,
+    actions: LayersPanelActions,
+    thumbnail: (ImageOverlay) -> Bitmap?,
+) {
     val resources = LocalResources.current
     val rowHeight = with(LocalDensity.current) { RowHeight.toPx() }
     // A drag started on an earlier list ends on the latest one.
@@ -162,6 +190,7 @@ private fun LayerList(project: PhotoProject, layers: List<OverlayItem>, actions:
                 LayerRow(
                     overlay = overlay,
                     name = name,
+                    thumbnail = (overlay as? ImageOverlay)?.let(thumbnail),
                     hidden = PhotoLayers.isHidden(project, overlay.id),
                     locked = PhotoLayers.isLocked(project, overlay.id),
                     onSelect = { actions.onSelect(overlay.id) },
@@ -215,6 +244,7 @@ private fun LayerList(project: PhotoProject, layers: List<OverlayItem>, actions:
 private fun LayerRow(
     overlay: OverlayItem,
     name: String,
+    thumbnail: Bitmap?,
     hidden: Boolean,
     locked: Boolean,
     onSelect: () -> Unit,
@@ -248,13 +278,18 @@ private fun LayerRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         handle()
-        Icon(
-            kindIcon(overlay),
-            contentDescription = null,
-            tint = if (hidden) faded else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.size(20.dp),
-        )
-        Spacer(Modifier.width(12.dp))
+        if (thumbnail != null) {
+            Thumbnail(thumbnail, faded = hidden)
+            Spacer(Modifier.width(4.dp))
+        } else {
+            Icon(
+                kindIcon(overlay),
+                contentDescription = null,
+                tint = if (hidden) faded else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(12.dp))
+        }
         Text(
             name,
             style = MaterialTheme.typography.bodyLarge,
@@ -278,6 +313,19 @@ private fun LayerRow(
             )
         }
     }
+}
+
+/** A photo added on the photo, small, as it's drawn there. */
+@Composable
+private fun Thumbnail(bitmap: Bitmap, faded: Boolean) {
+    val image = remember(bitmap) { bitmap.asImageBitmap() }
+    Image(
+        image,
+        contentDescription = null,
+        contentScale = ContentScale.Fit,
+        alpha = if (faded) 0.38f else 1f,
+        modifier = Modifier.size(28.dp),
+    )
 }
 
 /** What a row is dragged by. For fingers only: screen readers move rows with the row's actions. */
@@ -332,6 +380,7 @@ private fun kindIcon(overlay: OverlayItem): ImageVector = when (overlay) {
     is StickerOverlay -> OverlayIcons.vector(overlay.icon)
     is RouteOverlay -> if (overlay.style == RouteStyle.ELEVATION) Icons.Filled.Landscape else Icons.Filled.Map
     is RouteStickerOverlay -> Icons.Filled.Route
+    is ImageOverlay -> if (overlay.cutOut) Icons.Filled.Person else Icons.Filled.Photo
 }
 
 private val RowHeight = 52.dp

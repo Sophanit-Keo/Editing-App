@@ -9,6 +9,7 @@ import io.github.sophanitkeo.editingapp.core.model.PhotoProject
 import io.github.sophanitkeo.editingapp.core.photo.PhotoGeometry
 import io.github.sophanitkeo.editingapp.export.ExportNames
 import io.github.sophanitkeo.editingapp.export.SavedPhoto
+import io.github.sophanitkeo.editingapp.render.LayerImages
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -59,17 +60,28 @@ val PhotoFormat.mimeType: String
 class PhotoExporter(
     /** Decodes [region] of the upright photo at `uri`, its long edge at most `maxLongEdge` pixels; null if unreadable. */
     private val decode: suspend (uri: String, maxLongEdge: Int, region: NormalizedRect) -> DecodedPhoto?,
-    /** Draws a project on a new bitmap of the size given, as [PhotoRenderer.render] does. */
-    private val render: (project: PhotoProject, photo: DecodedPhoto, width: Int, height: Int, mask: Bitmap?) -> Bitmap,
+    /** Draws a project on a new bitmap of the size given, as [PhotoRenderer.render] does, its photo layers from `layers`. */
+    private val render: (
+        project: PhotoProject,
+        photo: DecodedPhoto,
+        width: Int,
+        height: Int,
+        mask: Bitmap?,
+        layers: LayerImages,
+    ) -> Bitmap,
     /** Saves what `write` writes in the gallery, as `mimeType`; throws an [IOException] when that fails. */
     private val save: suspend (displayName: String, mimeType: String, write: (OutputStream) -> Unit) -> SavedPhoto,
+    /** The pictures of a project's photo layers, as large as they're drawn on a `width`×`height` photo. */
+    private val prepareLayers: suspend (project: PhotoProject, width: Int, height: Int) -> PreparedLayers =
+        { _, _, _ -> PreparedLayers.NONE },
     private val now: () -> Long = System::currentTimeMillis,
     private val work: CoroutineDispatcher = Dispatchers.Default,
 ) {
 
     /**
      * Saves [project] in the gallery, with its focus effect drawn with [mask], the athlete across the whole upright
-     * photo, if there is one. If memory runs short at the project's size, it tries once more at a smaller one.
+     * photo, if there is one. Photo layers whose photos can't be read are left out, as the editor shows them only as
+     * outlines. If memory runs short at the project's size, it tries once more at a smaller one.
      *
      * @throws PhotoExportException when the photo can't be exported.
      */
@@ -103,7 +115,12 @@ class PhotoExporter(
         val photo = decode(project.sourceUri, max(size.width, size.height), PhotoGeometry.cropInSource(project))
             ?: throw PhotoExportException(PhotoExportFailure.UNREADABLE)
         return try {
-            withContext(work) { render(project, photo, size.width, size.height, mask) }
+            val layers = prepareLayers(project, size.width, size.height)
+            try {
+                withContext(work) { render(project, photo, size.width, size.height, mask, layers) }
+            } finally {
+                layers.recycle()
+            }
         } finally {
             photo.bitmap.recycle()
         }

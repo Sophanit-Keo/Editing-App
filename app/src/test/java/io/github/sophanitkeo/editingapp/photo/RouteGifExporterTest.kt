@@ -119,7 +119,7 @@ class RouteGifExporterTest {
     ) = RouteGifExporter(
         decode = decode,
         renderPhoto = { project, photo, width, height, mask -> PhotoRenderer(renderer()).renderPhoto(project, photo, width, height, mask) },
-        overlayRenderer = ::renderer,
+        overlayRenderer = { renderer() },
         readTrack = readTrack,
         save = save,
         now = { 0L },

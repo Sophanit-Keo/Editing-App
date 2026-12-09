@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalResources
 import io.github.sophanitkeo.editingapp.R
 import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
+import io.github.sophanitkeo.editingapp.core.model.ImageOverlay
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.Player
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
@@ -84,7 +85,7 @@ private fun barColor(overlay: OverlayItem): Color = when (overlay) {
     is ScoreboardOverlay -> OverlayBarColors.Score
     is StatsOverlay -> OverlayBarColors.Stats
     is RaceClockOverlay -> OverlayBarColors.Clock
-    is BadgeOverlay, is StickerOverlay -> OverlayBarColors.Badge
+    is BadgeOverlay, is StickerOverlay, is ImageOverlay -> OverlayBarColors.Badge
     is RouteOverlay, is RouteStickerOverlay -> OverlayBarColors.Route
 }
 

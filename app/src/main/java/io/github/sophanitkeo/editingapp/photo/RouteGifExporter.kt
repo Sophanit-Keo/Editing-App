@@ -22,6 +22,7 @@ import io.github.sophanitkeo.editingapp.core.photo.PhotoScene
 import io.github.sophanitkeo.editingapp.core.render.OverlayScene
 import io.github.sophanitkeo.editingapp.export.ExportNames
 import io.github.sophanitkeo.editingapp.export.SavedPhoto
+import io.github.sophanitkeo.editingapp.render.LayerImages
 import io.github.sophanitkeo.editingapp.render.OverlayRenderer
 import io.github.sophanitkeo.editingapp.render.OverlayTarget
 import kotlinx.coroutines.CoroutineDispatcher
@@ -37,20 +38,23 @@ import kotlin.math.max
 
 /**
  * Saves a photo's linked activity as an animated GIF ([PhotoGif]): over the photo, its routes and route stickers
- * replaying the activity while everything else stays still; or the route sticker alone on a see-through background,
- * without the soft shadow a GIF can't keep.
+ * replaying the activity while everything else, photo layers included, stays still; or the route sticker alone on a
+ * see-through background, without the soft shadow a GIF can't keep.
  */
 class RouteGifExporter(
     /** Decodes [region] of the upright photo at `uri`, its long edge at most `maxLongEdge` pixels; null if unreadable. */
     private val decode: suspend (uri: String, maxLongEdge: Int, region: NormalizedRect) -> DecodedPhoto?,
     /** Draws the photo with its edits, without overlays, on a new bitmap, as [PhotoRenderer.renderPhoto] does. */
     private val renderPhoto: (project: PhotoProject, photo: DecodedPhoto, width: Int, height: Int, mask: Bitmap?) -> Bitmap,
-    /** A renderer for one GIF: renderers aren't thread-safe. */
-    private val overlayRenderer: () -> OverlayRenderer,
+    /** A renderer for one GIF, drawing photo layers from `layers`: renderers aren't thread-safe. */
+    private val overlayRenderer: (layers: LayerImages?) -> OverlayRenderer,
     /** The linked activity's data, read from its file; null when it can't be read. */
     private val readTrack: suspend (PhotoProject) -> ActivityTrack?,
     /** Saves what `write` writes in the gallery, as `mimeType`; throws an [IOException] when that fails. */
     private val save: suspend (displayName: String, mimeType: String, write: (OutputStream) -> Unit) -> SavedPhoto,
+    /** The pictures of a project's photo layers, as large as they're drawn on a `width`×`height` photo. */
+    private val prepareLayers: suspend (project: PhotoProject, width: Int, height: Int) -> PreparedLayers =
+        { _, _, _ -> PreparedLayers.NONE },
     private val now: () -> Long = System::currentTimeMillis,
     private val work: CoroutineDispatcher = Dispatchers.Default,
 ) {
@@ -96,22 +100,27 @@ class RouteGifExporter(
         val size = PhotoGif.overPhotoSize(project)
         val photo = decode(project.sourceUri, max(size.width, size.height), PhotoGeometry.cropInSource(project))
             ?: throw PhotoExportException(PhotoExportFailure.UNREADABLE)
-        return withContext(work) {
-            val base = try {
-                renderPhoto(project, photo, size.width, size.height, mask)
-            } finally {
-                photo.bitmap.recycle()
-            }
+        val base = try {
+            withContext(work) { renderPhoto(project, photo, size.width, size.height, mask) }
+        } finally {
+            photo.bitmap.recycle()
+        }
+        try {
+            val layers = prepareLayers(project, size.width, size.height)
             try {
-                val renderer = overlayRenderer()
-                val target = OverlayTarget(size.width, size.height)
-                frames(size.width, size.height, seeThrough = false, track, onFrame) { canvas, moment ->
-                    canvas.drawBitmap(base, 0f, 0f, null)
-                    renderer.draw(canvas, PhotoScene.of(project, track, moment), target)
+                return withContext(work) {
+                    val renderer = overlayRenderer(layers)
+                    val target = OverlayTarget(size.width, size.height)
+                    frames(size.width, size.height, seeThrough = false, track, onFrame) { canvas, moment ->
+                        canvas.drawBitmap(base, 0f, 0f, null)
+                        renderer.draw(canvas, PhotoScene.of(project, track, moment), target)
+                    }
                 }
             } finally {
-                base.recycle()
+                layers.recycle()
             }
+        } finally {
+            base.recycle()
         }
     }
 
@@ -123,7 +132,7 @@ class RouteGifExporter(
         onFrame: (Int, Int) -> Unit,
     ): ByteArray = withContext(work) {
         val sticker = PhotoGif.sticker(project, units) ?: throw PhotoExportException(PhotoExportFailure.NO_ACTIVITY)
-        val renderer = overlayRenderer()
+        val renderer = overlayRenderer(null)
         // Laid out as on a photo this size, so it's as big and sharp as one over a photo would be.
         val layout = OverlayTarget(PhotoGif.STICKER_CANVAS, PhotoGif.STICKER_CANVAS, shadows = false)
         val whole = PhotoScene.itemOf(sticker, project, track)

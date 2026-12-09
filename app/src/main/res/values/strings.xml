@@ -426,8 +426,9 @@
     <!-- The Layers list: everything on the photo, top first, to reorder, hide or lock. -->
     <string name="tool_layers">Layers</string>
     <string name="panel_tab_layers">Layers</string>
+    <string name="panel_tab_photo">Photo</string>
     <string name="layers_hint">Drag ⠿ to reorder: the top of the list is drawn on top.</string>
-    <string name="layers_empty">Nothing on the photo yet. Text, stats and stickers you add are listed here.</string>
+    <string name="layers_empty">Nothing on the photo yet. Text, stats, stickers and photos you add are listed here.</string>
     <string name="layers_photo">Photo</string>
     <string name="layers_photo_hint">Always at the bottom</string>
     <string name="layers_hidden">Hidden</string>
@@ -438,6 +439,39 @@
     <string name="layers_unlock">Unlock %1$s</string>
     <string name="layers_move_up">Move up</string>
     <string name="layers_move_down">Move down</string>
+    <string name="layers_add_photos">Add photos</string>
+    <!-- Photos added on the photo as layers -->
+    <string name="tool_photos">Photos</string>
+    <string name="panel_tab_shape">Shape</string>
+    <string name="panel_tab_border">Border</string>
+    <string name="panel_tab_opacity">Opacity</string>
+    <string name="action_replace">Replace</string>
+    <string name="image_whole">Whole photo</string>
+    <string name="image_cut_out">Cut out person</string>
+    <string name="image_shape_rectangle">Rectangle</string>
+    <string name="image_shape_rounded">Rounded</string>
+    <string name="image_shape_circle">Circle</string>
+    <string name="image_shadow">Shadow</string>
+    <string name="image_shape_cut_out">A cut-out takes the person\'s shape.</string>
+    <string name="image_border">Border</string>
+    <string name="image_outline">Outline</string>
+    <string name="image_opacity">Opacity</string>
+    <string name="image_unreadable">This photo can\'t be read: it may have been moved or deleted. Replace it to show it again.</string>
+    <string name="image_cut_out_looking">Finding the person…</string>
+    <string name="image_cut_out_preparing">Google Play services is getting the cut-out tool ready. The first time can take a minute.</string>
+    <string name="image_cut_out_not_ready">The cut-out tool isn\'t ready yet. Check your internet connection, then try again.</string>
+    <string name="image_cut_out_no_subject">No person stands out in this photo, so there\'s nothing to cut out.</string>
+    <string name="image_cut_out_unsupported">Cutting out needs an up-to-date Google Play services, which this phone doesn\'t have.</string>
+    <string name="image_cut_out_failed">Couldn\'t find the person in this photo.</string>
+    <string name="layer_crop_circle">A circle is cropped square.</string>
+    <plurals name="message_photos_skipped">
+        <item quantity="one">%d file couldn\'t be added: it isn\'t a photo this phone can read.</item>
+        <item quantity="other">%d files couldn\'t be added: they aren\'t photos this phone can read.</item>
+    </plurals>
+    <plurals name="message_layers_unreadable">
+        <item quantity="one">An added photo can\'t be read: it may have been moved or deleted. Tap it to replace it.</item>
+        <item quantity="other">%d added photos can\'t be read: they may have been moved or deleted. Tap one to replace it.</item>
+    </plurals>
     <string name="action_rotate">Rotate</string>
     <string name="action_flip">Flip</string>
     <string name="action_compare">Hold to compare with the original</string>
@@ -524,6 +558,8 @@
     <string name="activity_add_route_sticker">Route sticker</string>
     <string name="activity_save_gif">Save GIF</string>
     <string name="overlay_route_sticker">Route sticker</string>
+    <string name="overlay_image">Added photo</string>
+    <string name="overlay_image_cut_out">Cut-out photo</string>
     <string name="route_sticker_stats_full">Four stats fit under the route: take one away to add another.</string>
     <string name="activity_sync_overlap">%1$s of your footage was filmed during the activity.</string>
     <string name="activity_sync_none">None of your footage was filmed during the activity. Is the camera\'s clock off?</string>

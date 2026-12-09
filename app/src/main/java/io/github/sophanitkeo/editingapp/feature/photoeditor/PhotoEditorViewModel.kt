@@ -15,6 +15,7 @@ import io.github.sophanitkeo.editingapp.core.model.CropAspect
 import io.github.sophanitkeo.editingapp.core.model.FocusEffect
 import io.github.sophanitkeo.editingapp.core.model.FocusMode
 import io.github.sophanitkeo.editingapp.core.model.GifStyle
+import io.github.sophanitkeo.editingapp.core.model.ImageOverlay
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.MediaKind
 import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
@@ -28,6 +29,7 @@ import io.github.sophanitkeo.editingapp.core.model.SportIcon
 import io.github.sophanitkeo.editingapp.core.model.StatField
 import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
+import io.github.sophanitkeo.editingapp.core.photo.ImageLayers
 import io.github.sophanitkeo.editingapp.core.photo.PhotoEdits
 import io.github.sophanitkeo.editingapp.core.photo.PhotoGeometry
 import io.github.sophanitkeo.editingapp.core.photo.PhotoGif
@@ -47,10 +49,13 @@ import io.github.sophanitkeo.editingapp.feature.activity.ActivityServices
 import io.github.sophanitkeo.editingapp.garmin.GarminActivity
 import io.github.sophanitkeo.editingapp.photo.DecodedPhoto
 import io.github.sophanitkeo.editingapp.photo.FocusPainter
+import io.github.sophanitkeo.editingapp.photo.LayerMasks
+import io.github.sophanitkeo.editingapp.photo.LayerPictures
 import io.github.sophanitkeo.editingapp.photo.PhotoExportException
 import io.github.sophanitkeo.editingapp.photo.PhotoExportFailure
 import io.github.sophanitkeo.editingapp.photo.SubjectMask
 import io.github.sophanitkeo.editingapp.photo.SubjectMasker
+import io.github.sophanitkeo.editingapp.render.LayerPicture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -73,7 +78,17 @@ import kotlin.math.abs
 import kotlin.math.roundToLong
 
 /** A panel that takes the tool bar's place while it's open. */
-enum class PhotoPanel { CROP, LOOK, FOCUS, TEMPLATES, ACTIVITY, LAYERS }
+enum class PhotoPanel {
+    CROP,
+    LOOK,
+    FOCUS,
+    TEMPLATES,
+    ACTIVITY,
+    LAYERS,
+
+    /** The selected photo layer's crop, over its whole photo. */
+    LAYER_CROP,
+}
 
 /** How looking for the athlete in the photo went, for the focus tool. */
 enum class SubjectStatus {
@@ -96,6 +111,9 @@ enum class SubjectStatus {
     FAILED,
 }
 
+/** How looking for the person in photo layer [layerId] went, to cut them out of it. */
+data class LayerCutOut(val layerId: String, val status: SubjectStatus)
+
 data class PhotoEditorUiState(
     val loading: Boolean = true,
     /** The project was deleted or can't be read. */
@@ -111,6 +129,10 @@ data class PhotoEditorUiState(
     val subject: SubjectStatus = SubjectStatus.NOT_LOOKED,
     /** A photo picked to take the place of one that can't be read is being read. */
     val relinking: Boolean = false,
+    /** Photos picked to add as layers are being read. */
+    val addingPhotos: Boolean = false,
+    /** Looking for the person to cut out of a photo layer, once asked. */
+    val cutOut: LayerCutOut? = null,
     /** The linked watch activity's data, read from its file; null without one, or until it's read. */
     val activityTrack: ActivityTrack? = null,
     /** The linked activity's file can't be read: its data shows nowhere until it's linked again. */
@@ -172,6 +194,12 @@ sealed interface PhotoMessage {
 
     /** The watch's timer never read the time typed in: the activity is shorter. */
     data object ActivityTimeNotFound : PhotoMessage
+
+    /** [count] of the files picked to add as layers aren't photos this phone can read. */
+    data class PhotosSkipped(val count: Int) : PhotoMessage
+
+    /** [count] more photo layers' photos can't be read: they may have been moved or deleted. */
+    data class LayersUnreadable(val count: Int) : PhotoMessage
 }
 
 /**
@@ -190,6 +218,9 @@ sealed interface PhotoMessage {
  *
  * The photo itself can go missing: moved or deleted, or no longer shared with the app. The editor says so, and the
  * user can pick it again, or another photo, with [relink].
+ *
+ * Other photos can go on the photo as layers ([addPhotos]): cropped, framed, see-through, or cut out around the person
+ * in them. Their pictures take a moment to make, so [layerPictures] makes them in the background.
  */
 class PhotoEditorViewModel(
     private val projectId: String,
@@ -215,6 +246,13 @@ class PhotoEditorViewModel(
     private val masker: SubjectMasker = SubjectMasker { SubjectMask.Unsupported },
     /** Where the focus effect is drawn: heavy work, kept off the main thread. */
     private val workDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    /** The people cut out of photo layers: found once, then kept with the project. */
+    private val layerMasks: LayerMasks = LayerMasks(masker, decode),
+    /**
+     * Draws a photo layer with its frame's long edge `longEdge` pixels; null when its photo can't be read. Without
+     * it, photo layers show only where they go, as in tests that don't draw them.
+     */
+    private val makeLayerPicture: (suspend (layer: ImageOverlay, longEdge: Int) -> LayerPicture?)? = null,
     /**
      * Saves the project in the gallery at full quality, its focus effect drawn with the athlete's mask if found. Throws
      * a [PhotoExportException] when that fails.
@@ -289,6 +327,24 @@ class PhotoEditorViewModel(
     private var trackFile: String? = null
     private var trackJob: Job? = null
 
+    /** The pictures of the photo layers, for the preview: made in the background as layers are added or change. */
+    val layerPictures: LayerPictureCache = LayerPictureCache(viewModelScope) { layer, longEdge ->
+        makeLayerPicture?.invoke(layer, longEdge)
+    }
+
+    /** Photo layers whose photos were found unreadable and said so, not to say it again. */
+    private var reportedUnreadable: Set<String> = emptySet()
+
+    /** Looking for the person in a photo layer, to cut them out. */
+    private var cutOutJob: Job? = null
+
+    private val _layerCropPhoto = MutableStateFlow<PhotoPreviewState>(PhotoPreviewState.Loading)
+
+    /** The whole photo of the photo layer being cropped, to crop it on. */
+    val layerCropPhoto: StateFlow<PhotoPreviewState> = _layerCropPhoto.asStateFlow()
+    private var layerCropJob: Job? = null
+    private var layerCropUri: String? = null
+
     private val _exportState = MutableStateFlow(PhotoExportUiState())
 
     /** The export sheet, and how exporting is going. */
@@ -298,6 +354,7 @@ class PhotoEditorViewModel(
     init {
         viewModelScope.launch { load() }
         viewModelScope.launch { focusInputs.collect(::showFocus) }
+        viewModelScope.launch { layerPictures.unreadable.collect(::reportUnreadable) }
     }
 
     private suspend fun load() {
@@ -387,6 +444,7 @@ class PhotoEditorViewModel(
      */
     fun checkPhoto() {
         val project = present ?: return
+        layerPictures.retryUnreadable()
         if (checkJob?.isActive == true || _uiState.value.relinking) return
         checkJob = viewModelScope.launch {
             when (_preview.value) {
@@ -413,6 +471,7 @@ class PhotoEditorViewModel(
 
     fun closePanel() {
         finishContinuousEdit()
+        if (_uiState.value.panel == PhotoPanel.LAYER_CROP) forgetLayerCropPhoto()
         _uiState.update { it.copy(panel = null) }
     }
 
@@ -426,7 +485,8 @@ class PhotoEditorViewModel(
         if (overlay != null && present?.let { PhotoLayers.isHidden(it, overlay.id) } == true) return
         _uiState.update { state ->
             when {
-                overlay == null -> state.copy(selectedOverlayId = null)
+                // A photo layer's crop goes with it.
+                overlay == null -> state.copy(selectedOverlayId = null, panel = state.panel.takeUnless { it == PhotoPanel.LAYER_CROP })
                 state.panel == PhotoPanel.CROP -> state
                 else -> state.copy(selectedOverlayId = overlay.id, panel = null)
             }
@@ -603,6 +663,11 @@ class PhotoEditorViewModel(
         edit { PhotoOverlays.update(it, overlay) }
     }
 
+    /** Replaces an overlay with [overlay] as a slider moves: continuous, one undo step per gesture. */
+    fun changeOverlay(overlay: OverlayItem) {
+        editContinuously { PhotoOverlays.update(it, overlay) }
+    }
+
     /** Moves, scales or turns an overlay as a finger does: continuous, one undo step per gesture. Locked ones stay. */
     fun transformOverlay(overlayId: String, transform: Transform) {
         if (present?.let { PhotoLayers.isLocked(it, overlayId) } != false) return
@@ -634,6 +699,174 @@ class PhotoEditorViewModel(
     /** Locks an overlay in place, so fingers on the photo pass through it, or frees it. One undo step. */
     fun setLayerLocked(overlayId: String, locked: Boolean) {
         edit { PhotoLayers.setLocked(it, overlayId, locked) }
+    }
+
+    // ---- Photo layers ---------------------------------------------------------------------------
+
+    /**
+     * Adds the photos picked at [uris] as layers on top, each a little apart from the last so all can be seen, and
+     * selects the top one. Files that aren't photos this phone can read are left out, and a message says how many.
+     * One undo step.
+     */
+    fun addPhotos(uris: List<Uri>) {
+        if (history == null || uris.isEmpty() || _uiState.value.addingPhotos) return
+        _uiState.update { it.copy(addingPhotos = true) }
+        viewModelScope.launch {
+            try {
+                val photos = uris.mapNotNull { uri -> probe(uri)?.takeIf(::isReadablePhoto)?.let { uri to it } }
+                val skipped = uris.size - photos.size
+                if (skipped > 0) messages.trySend(PhotoMessage.PhotosSkipped(skipped))
+                val project = present ?: return@launch
+                if (photos.isEmpty()) return@launch
+                photos.forEach { (uri, _) -> keepAccess(uri) }
+                val layers = photos.mapIndexed { index, (_, photo) ->
+                    val info = photo.info
+                    val layer = ImageLayers.create(factory.id(), photo.uri, info.displayWidth, info.displayHeight, index, photos.size)
+                    placeNew(project, layer) as? ImageOverlay ?: layer
+                }
+                if (edit { ImageLayers.add(it, layers) }) selectOverlay(layers.last().id)
+            } finally {
+                _uiState.update { it.copy(addingPhotos = false) }
+            }
+        }
+    }
+
+    /**
+     * Cuts the person out of the selected photo layer, or shows its whole photo again ([on] false). The person is
+     * looked for first, which takes a moment, and kept with the project; while Google Play services gets ready, the
+     * editor looks again every few seconds for a while. The layer changes once they're found: one undo step.
+     */
+    fun setLayerCutOut(on: Boolean) {
+        val layer = selectedLayer() ?: return
+        cutOutJob?.cancel()
+        _uiState.update { it.copy(cutOut = null) }
+        if (!on) {
+            edit { PhotoOverlays.update(it, ImageLayers.setCutOut(layer, null)) }
+            return
+        }
+        if (layer.cutOut) return
+        val id = layer.id
+        val uri = layer.sourceUri
+        cutOutJob = viewModelScope.launch {
+            setCutOutStatus(id, SubjectStatus.LOOKING)
+            repeat(MODEL_TRIES) { attempt ->
+                if (attempt > 0) delay(MODEL_RETRY_MS)
+                val status = when (val result = findPerson(uri)) {
+                    is SubjectMask.Found -> {
+                        val bounds = withContext(workDispatcher) { LayerPictures.personBounds(result.mask) }
+                        // Meanwhile, the layer may have changed: it's cut out as it is now, if it's still this photo.
+                        val now = imageLayer(id)?.takeIf { it.sourceUri == uri }
+                        if (bounds != null && now != null) edit { PhotoOverlays.update(it, ImageLayers.setCutOut(now, bounds)) }
+                        if (bounds != null) SubjectStatus.FOUND else SubjectStatus.NO_SUBJECT
+                    }
+                    SubjectMask.NoSubject -> SubjectStatus.NO_SUBJECT
+                    SubjectMask.Unsupported -> SubjectStatus.UNSUPPORTED
+                    SubjectMask.Failed -> SubjectStatus.FAILED
+                    SubjectMask.NotReady -> SubjectStatus.PREPARING
+                }
+                setCutOutStatus(id, status)
+                if (status != SubjectStatus.PREPARING) return@launch
+            }
+            setCutOutStatus(id, SubjectStatus.NOT_READY)
+        }
+    }
+
+    private suspend fun findPerson(uri: String): SubjectMask = try {
+        layerMasks.find(projectId, uri)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Couldn't look for the person in a photo layer", e)
+        SubjectMask.Failed
+    }
+
+    private fun setCutOutStatus(layerId: String, status: SubjectStatus) {
+        _uiState.update { it.copy(cutOut = LayerCutOut(layerId, status)) }
+    }
+
+    /** Crops the selected photo layer, on its whole photo. */
+    fun openLayerCrop() {
+        val layer = selectedLayer() ?: return
+        finishContinuousEdit()
+        _uiState.update { it.copy(panel = PhotoPanel.LAYER_CROP) }
+        showLayerCropPhoto(layer.sourceUri)
+    }
+
+    /** Switches the selected photo layer's crop ratio, starting again from the largest centered area. One undo step. */
+    fun setLayerCropAspect(aspect: CropAspect) {
+        val layer = selectedLayer() ?: return
+        edit { PhotoOverlays.update(it, ImageLayers.setCropAspect(layer, aspect)) }
+    }
+
+    /** Moves or resizes the selected photo layer's crop as a finger drags its box: continuous, one undo step per gesture. */
+    fun changeLayerCrop(rect: NormalizedRect) {
+        val id = _uiState.value.selectedOverlayId ?: return
+        editContinuously { project ->
+            imageLayer(id, project)?.let { PhotoOverlays.update(project, ImageLayers.setCropRect(it, rect)) } ?: project
+        }
+    }
+
+    /** The selected photo layer's whole photo again, or a circle's middle square. One undo step. */
+    fun resetLayerCrop() {
+        val layer = selectedLayer() ?: return
+        edit { PhotoOverlays.update(it, ImageLayers.resetCrop(layer)) }
+    }
+
+    /**
+     * Shows the photo picked at [uri] in the selected layer's place: another photo, or the same one moved. The layer
+     * keeps its place and frame. If the file isn't a photo this phone can read, a message says so. One undo step.
+     */
+    fun replaceLayerPhoto(uri: Uri) {
+        val id = selectedLayer()?.id ?: return
+        viewModelScope.launch {
+            val photo = probe(uri)?.takeIf(::isReadablePhoto)
+            if (photo == null) {
+                messages.trySend(PhotoMessage.RelinkFailed)
+                return@launch
+            }
+            keepAccess(uri)
+            val layer = imageLayer(id) ?: return@launch
+            // The person being looked for was in the photo that's going.
+            if (_uiState.value.cutOut?.layerId == id) {
+                cutOutJob?.cancel()
+                _uiState.update { it.copy(cutOut = null) }
+            }
+            val info = photo.info
+            edit { PhotoOverlays.update(it, ImageLayers.replace(layer, photo.uri, info.displayWidth, info.displayHeight)) }
+        }
+    }
+
+    private fun isReadablePhoto(media: ProbedMedia): Boolean =
+        media.kind == MediaKind.IMAGE && media.info.displayWidth > 0 && media.info.displayHeight > 0
+
+    /** The photo layer [id] of [project], if there's one. */
+    private fun imageLayer(id: String, project: PhotoProject? = present): ImageOverlay? =
+        project?.overlays?.firstOrNull { it.id == id } as? ImageOverlay
+
+    private fun selectedLayer(): ImageOverlay? = _uiState.value.selectedOverlayId?.let { imageLayer(it) }
+
+    private fun showLayerCropPhoto(uri: String) {
+        if (uri == layerCropUri && _layerCropPhoto.value is PhotoPreviewState.Ready) return
+        layerCropJob?.cancel()
+        layerCropUri = uri
+        _layerCropPhoto.value = PhotoPreviewState.Loading
+        layerCropJob = viewModelScope.launch {
+            val photo = decode(uri, LAYER_CROP_LONG_EDGE)
+            _layerCropPhoto.value = if (photo != null) PhotoPreviewState.Ready(photo) else PhotoPreviewState.Failed(missing = !canRead(uri))
+        }
+    }
+
+    private fun forgetLayerCropPhoto() {
+        layerCropJob?.cancel()
+        layerCropUri = null
+        _layerCropPhoto.value = PhotoPreviewState.Loading
+    }
+
+    /** Says once that photo layers can't be read: [ids] are all those that can't, now. */
+    private fun reportUnreadable(ids: Set<String>) {
+        val added = ids - reportedUnreadable
+        reportedUnreadable = ids
+        if (added.isNotEmpty()) messages.trySend(PhotoMessage.LayersUnreadable(added.size))
     }
 
     // ---- Watch activity -------------------------------------------------------------------------
@@ -1005,8 +1238,11 @@ class PhotoEditorViewModel(
                 missing = false,
                 project = project,
                 selectedOverlayId = selected,
-                // The activity's panel goes with the activity, as after an undo.
-                panel = state.panel.takeUnless { it == PhotoPanel.ACTIVITY && project.activity == null },
+                // The activity's panel goes with the activity, as after an undo; a photo layer's crop with the layer.
+                panel = state.panel.takeUnless {
+                    (it == PhotoPanel.ACTIVITY && project.activity == null) ||
+                        (it == PhotoPanel.LAYER_CROP && selected?.let { id -> imageLayer(id, project) } == null)
+                },
                 template = activeTemplate(project)?.template,
                 units = units,
                 // Mid-gesture the history is provisional: undo waits until the gesture ends.
@@ -1015,6 +1251,7 @@ class PhotoEditorViewModel(
             )
         }
         refreshTrack()
+        if (makeLayerPicture != null) layerPictures.update(current.present.overlays.filterIsInstance<ImageOverlay>())
     }
 
     /** What the preview's focus effect is drawn from. Photos and masks are compared by identity. */
@@ -1061,5 +1298,8 @@ class PhotoEditorViewModel(
 
         /** The wait between those looks. */
         const val MODEL_RETRY_MS: Long = 5_000L
+
+        /** The long edge of a photo layer's whole photo, read to crop it on. */
+        const val LAYER_CROP_LONG_EDGE: Int = 1600
     }
 }

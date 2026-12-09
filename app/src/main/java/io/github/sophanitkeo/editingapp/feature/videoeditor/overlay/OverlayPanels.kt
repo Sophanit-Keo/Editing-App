@@ -61,6 +61,7 @@ import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
 import io.github.sophanitkeo.editingapp.core.model.ClockFormat
 import io.github.sophanitkeo.editingapp.core.model.FinalSetFormat
 import io.github.sophanitkeo.editingapp.core.model.FontId
+import io.github.sophanitkeo.editingapp.core.model.ImageOverlay
 import io.github.sophanitkeo.editingapp.core.model.MatchResult
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.Player
@@ -176,6 +177,15 @@ fun OverlayPanel(
         is StickerOverlay -> StickerPanel(overlay, actions, modifier)
         is RouteOverlay -> RoutePanel(overlay, actions, modifier)
         is RouteStickerOverlay -> RouteStickerPanel(overlay, context.activity?.summary, actions, modifier)
+        // Photos are added and changed in the photo editor, which has a panel of its own for them.
+        is ImageOverlay -> OverlayPanelFrame(
+            tabs = listOf(R.string.panel_tab_photo),
+            tab = 0,
+            onTab = {},
+            onDelete = actions.onDelete,
+            onDone = actions.onDone,
+            modifier = modifier,
+        ) {}
     }
 }
 

@@ -201,6 +201,66 @@ data class RouteStickerOverlay(
     }
 }
 
+/**
+ * Another photo on the photo, as a layer: cropped, framed or cut out around the person in it, and as see-through as
+ * wanted. At scale 1 its long edge is half the canvas's short edge, border included.
+ */
+@Serializable
+@SerialName("image")
+data class ImageOverlay(
+    override val id: String,
+    override val startUs: Long,
+    override val endUs: Long,
+    override val transform: Transform = Transform(),
+    /** The photo, as the photo picker gave it. Never changed. */
+    val sourceUri: String,
+    /** Its size upright, as its camera's orientation tag turns it. */
+    val sourceWidth: Int,
+    val sourceHeight: Int,
+    /** The part of the upright photo shown. */
+    val crop: CropSpec = CropSpec(),
+    /** Only the person in the photo, found on the phone, without the background. */
+    val cutOut: Boolean = false,
+    /**
+     * Where the person is in the upright photo, found when the photo was cut out: a cut-out shows only this part of
+     * its crop, so its frame fits the person.
+     */
+    val personBounds: NormalizedRect? = null,
+    /** The frame's shape. A cut-out person has their own. */
+    val shape: ImageShape = ImageShape.RECTANGLE,
+    /**
+     * A border around the photo, or an outline around a cut-out person, as a share of the shown photo's short edge:
+     * 0 for none, up to [MAX_BORDER].
+     */
+    val border: Float = 0f,
+    val borderColor: Rgba = Rgba.WHITE,
+    /** A soft shadow under it, so it stands off the photo. */
+    val shadow: Boolean = false,
+    /** From 0, invisible, to 1, solid. */
+    val opacity: Float = 1f,
+) : OverlayItem {
+    override fun withTiming(startUs: Long, endUs: Long) = copy(startUs = startUs, endUs = endUs)
+    override fun withTransform(transform: Transform) = copy(transform = transform)
+
+    companion object {
+        /** The widest border: a twelfth of the photo's short edge, like a print's white margin. */
+        const val MAX_BORDER: Float = 0.08f
+    }
+}
+
+/** How a photo layer is framed. */
+@Serializable
+enum class ImageShape {
+    /** Square corners. */
+    RECTANGLE,
+
+    /** Softly rounded corners. */
+    ROUNDED,
+
+    /** A circle, from the middle of the photo as cropped. */
+    CIRCLE,
+}
+
 @Serializable
 enum class RouteStyle {
     /** The route seen from above, north up. */
