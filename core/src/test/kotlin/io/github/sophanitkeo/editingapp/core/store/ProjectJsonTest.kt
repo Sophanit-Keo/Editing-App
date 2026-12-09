@@ -305,6 +305,16 @@ class ProjectJsonTest {
     }
 
     @Test
+    fun `a clip's speed keyframes are saved with it`() {
+        val keys = listOf(Key(SEC, 1f, Easing.LINEAR), Key(2 * SEC, 0.25f))
+        val ramped = simple.copy(clips = simple.clips.map { it.copy(keyframes = ClipKeyframes(speed = keys)) })
+        val json = ProjectJson.encode(ramped)
+        val speed = tree(json).getValue("clips").jsonArray[0].jsonObject.getValue("keyframes").jsonObject.getValue("speed")
+        assertEquals(0.25, speed.jsonArray[1].jsonObject.getValue("value").jsonPrimitive.double)
+        assertEquals(ramped, ProjectJson.decode(json))
+    }
+
+    @Test
     fun `fields added by newer versions are ignored`() {
         val json = tree(ProjectJson.encode(simple))
         val clip = json.getValue("clips").jsonArray[0].jsonObject

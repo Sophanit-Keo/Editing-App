@@ -15,13 +15,17 @@ import io.github.sophanitkeo.editingapp.core.model.Size
 import kotlin.math.roundToLong
 
 /**
- * What a clip's keyframes make of it at a moment of its source (see [Key]): how its picture is framed, its look and
- * its volume. Before its first keyframe a track holds the first one's value, after its last the last one's.
+ * What a clip's keyframes make of it at a moment of its source (see [Key]): how its picture is framed, its look, its
+ * volume and its speed. Before its first keyframe a track holds the first one's value, after its last the last one's.
  */
 object ClipMotion {
 
-    /** The moment of [clip]'s source it shows [offsetUs] after it starts on the timeline. */
-    fun sourceUs(clip: Clip, offsetUs: Long): Long = sourceUs(clip.trimStartUs, clip.speed, offsetUs)
+    /**
+     * The moment of [clip]'s source it shows [offsetUs] after it starts on the timeline: at its speed, or as its speed
+     * ramp plays it (see [SpeedRamp]).
+     */
+    fun sourceUs(clip: Clip, offsetUs: Long): Long =
+        SpeedRamp.of(clip)?.sourceUs(offsetUs) ?: sourceUs(clip.trimStartUs, clip.speed, offsetUs)
 
     /** The moment of the source a clip from [clipStartUs] of it at [speed] shows [offsetUs] after it starts. */
     fun sourceUs(clipStartUs: Long, speed: Float, offsetUs: Long): Long =
@@ -29,7 +33,14 @@ object ClipMotion {
 
     /** How long after [clip] starts on the timeline it shows [sourceUs] of its source. */
     fun offsetUs(clip: Clip, sourceUs: Long): Long =
-        ((sourceUs - clip.trimStartUs) / clip.speed.toDouble()).roundToLong()
+        SpeedRamp.of(clip)?.offsetUs(sourceUs) ?: ((sourceUs - clip.trimStartUs) / clip.speed.toDouble()).roundToLong()
+
+    /**
+     * How fast [clip] plays [sourceUs] of its source: its speed, or between its speed keyframes as they ease, in
+     * doublings (see [SpeedRamp.lerp]). Photos play at 1×.
+     */
+    fun speedAt(clip: Clip, sourceUs: Long): Float =
+        if (clip.isImage || clip.keyframes.speed.isEmpty()) clip.speed else SpeedRamp.speedAt(clip.keyframes.speed, sourceUs)
 
     fun framingAt(clip: Clip, sourceUs: Long): Framing = framingAt(clip.framing, clip.keyframes.framing, sourceUs)
 

@@ -14,10 +14,13 @@ import io.github.sophanitkeo.editingapp.core.model.Framing
 import io.github.sophanitkeo.editingapp.core.model.Key
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
+import io.github.sophanitkeo.editingapp.core.model.TextOverlay
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.project
 import io.github.sophanitkeo.editingapp.core.render.ClipMotion
+import io.github.sophanitkeo.editingapp.core.render.SpeedRamp
 import io.github.sophanitkeo.editingapp.core.video
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -257,5 +260,131 @@ class ClipKeyEditsTest {
         assertEquals(Framing(2f), still.framing)
         assertEquals(Look(FilterId.VIVID), still.look)
         assertTrue(still.keyframes.isEmpty)
+    }
+
+    // ---- Speed ----------------------------------------------------------------------------------
+
+    @Test
+    fun `speed keyframes ramp a video's speed, and it lasts as long as they make it`() {
+        // At its start "b" plays 2 s of its source at 2x.
+        val keyed = ClipKeyEdits.addKeyframe(p, "b", ClipProperty.SPEED, 4 * SEC)
+        assertEquals(listOf(Key(2 * SEC, 2f)), keyed.b().keyframes.speed)
+        assertEquals(3 * SEC, TimelineMath.durationUs(keyed.b()))
+
+        // 1.5 s in, at 5 s of its source, it slows to half speed: a second keyframe, eased into.
+        val slowed = ClipKeyEdits.setSpeed(keyed, "b", 5_500_000, 0.5f)
+        assertEquals(listOf(Key(2 * SEC, 2f), Key(5 * SEC, 0.5f)), slowed.b().keyframes.speed)
+        val ramp = SpeedRamp.of(slowed.b())!!
+        assertEquals(ramp.durationUs, TimelineMath.durationUs(slowed.b()))
+        // 3 s of its source at half speed after the keyframe alone make it 6 s long.
+        assertTrue(TimelineMath.durationUs(slowed.b()) > 7 * SEC)
+        val keyUs = 4 * SEC + ramp.offsetUs(5 * SEC)
+        assertEquals(listOf(4 * SEC, keyUs), ClipKeyEdits.keyframeTimes(slowed, "b", ClipProperty.SPEED))
+        assertEquals(2f, ClipKeyEdits.speedAt(slowed, "b", 4 * SEC))
+        assertEquals(0.5f, ClipKeyEdits.speedAt(slowed, "b", keyUs))
+
+        // Set again at that keyframe, it changes it rather than adding one.
+        val slower = ClipKeyEdits.setSpeed(slowed, "b", keyUs, 0.25f)
+        assertEquals(listOf(2f, 0.25f), slower.b().keyframes.speed.map { it.value })
+        // Without keyframes the speed is the clip's own, everywhere.
+        assertEquals(0.5f, ClipKeyEdits.setSpeed(p, "b", 5 * SEC, 0.5f).b().speed)
+    }
+
+    @Test
+    fun `a speed that would make a clip too short is turned down, and a photo has no speed`() {
+        val short = video("s", 1).copy(trimEndUs = 200_000)
+        val keyed = project(short.copy(keyframes = ClipKeyframes(speed = listOf(Key(0, 1f)))))
+        // Four times as fast, a fifth of a second lasts less than the shortest a clip can be.
+        assertSame(keyed, ClipKeyEdits.setSpeed(keyed, "s", 0, 4f))
+        // Without keyframes the speed goes as far as it can.
+        assertEquals(2f, ClipKeyEdits.setSpeed(project(short), "s", 0, 4f).clips[0].speed)
+
+        val photos = project(image("i", 3))
+        assertSame(photos, ClipKeyEdits.addKeyframe(photos, "i", ClipProperty.SPEED, SEC))
+        assertSame(photos, ClipKeyEdits.setSpeed(photos, "i", SEC, 2f))
+        assertSame(photos, ClipKeyEdits.applySpeedRamp(photos, "i", SpeedRampPreset.HERO, SEC))
+        assertEquals(1f, ClipKeyEdits.speedAt(photos, "i", SEC))
+    }
+
+    @Test
+    fun `faster clips keep overlays within the timeline, and clearing keeps the speed at the playhead`() {
+        val text = TextOverlay(id = "t", startUs = 6 * SEC, endUs = 7 * SEC, text = "GO")
+        val slow = ClipKeyEdits.addKeyframe(p.copy(overlays = listOf(text)), "b", ClipProperty.SPEED, 4 * SEC)
+        val fast = ClipKeyEdits.setSpeed(slow, "b", 4 * SEC, 4f)
+        // 6 s of the source at 4x: the timeline is now 5.5 s long, and the text ends with it.
+        assertEquals(5_500_000L, fast.durationUs)
+        assertEquals(5_500_000L, fast.overlays.single().endUs)
+
+        val ramped = ClipKeyEdits.setSpeed(slow, "b", 5_500_000, 0.5f)
+        val cleared = ClipKeyEdits.clearKeyframes(ramped, "b", ClipProperty.SPEED, 4 * SEC)
+        assertTrue(cleared.b().keyframes.speed.isEmpty())
+        assertEquals(2f, cleared.b().speed)
+        assertEquals(3 * SEC, TimelineMath.durationUs(cleared.b()))
+    }
+
+    @Test
+    fun `hero and bullet time slow down around the playhead, clear of the clip's ends`() {
+        val clip = video("v", 10)
+        val one = project(clip)
+        val hero = ClipKeyEdits.applySpeedRamp(one, "v", SpeedRampPreset.HERO, 6 * SEC)
+        assertEquals(
+            listOf(Key(5_100_000L, 1f), Key(5_600_000L, 0.3f), Key(6_400_000L, 0.3f), Key(6_900_000L, 1f)),
+            hero.clips[0].keyframes.speed,
+        )
+        assertTrue(TimelineMath.durationUs(hero.clips[0]) > 11 * SEC)
+        // Too near the start, the slow-down moves clear of it.
+        val early = ClipKeyEdits.applySpeedRamp(one, "v", SpeedRampPreset.HERO, 200_000)
+        assertEquals(0L, early.clips[0].keyframes.speed.first().atUs)
+        // With the playhead on another clip, around the middle.
+        val two = project(clip, video("w", 4))
+        val middle = ClipKeyEdits.applySpeedRamp(two, "v", SpeedRampPreset.HERO, 12 * SEC)
+        assertEquals(listOf(4_100_000L, 4_600_000L, 5_400_000L, 5_900_000L), middle.clips[0].keyframes.speed.map { it.atUs })
+
+        val bullet = ClipKeyEdits.applySpeedRamp(one, "v", SpeedRampPreset.BULLET, 6 * SEC)
+        assertEquals(
+            listOf(Key(5_400_000L, 2.5f), Key(5_700_000L, 0.2f), Key(6_300_000L, 0.2f), Key(6_600_000L, 2.5f)),
+            bullet.clips[0].keyframes.speed,
+        )
+        // A preset takes the place of the speed keyframes there were.
+        val again = ClipKeyEdits.applySpeedRamp(bullet, "v", SpeedRampPreset.HERO, 6 * SEC)
+        assertEquals(listOf(1f, 0.3f, 0.3f, 1f), again.clips[0].keyframes.speed.map { it.value })
+    }
+
+    @Test
+    fun `the other ramps follow the clip's ends`() {
+        val one = project(video("v", 10))
+        fun keys(preset: SpeedRampPreset) = ClipKeyEdits.applySpeedRamp(one, "v", preset, 0).clips[0].keyframes.speed
+        assertEquals(listOf(Key(0L, 3f), Key(SEC, 1f)), keys(SpeedRampPreset.FAST_START))
+        assertEquals(listOf(Key(9 * SEC, 1f), Key(10 * SEC, 3f)), keys(SpeedRampPreset.FAST_END))
+        assertEquals(listOf(Key(8_500_000L, 1f), Key(9_500_000L, 0.3f)), keys(SpeedRampPreset.SLOW_FINISH))
+        assertEquals(
+            listOf(Key(0L, 2f), Key(2_500_000L, 0.5f), Key(5 * SEC, 2f), Key(7_500_000L, 0.5f), Key(10 * SEC, 2f)),
+            keys(SpeedRampPreset.MONTAGE),
+        )
+        // A keyframe at the very end shows just before it: within the rounding of the ramp's spans.
+        val end = ClipKeyEdits.applySpeedRamp(one, "v", SpeedRampPreset.FAST_END, 0)
+        val endUs = TimelineMath.durationUs(end.clips[0])
+        assertTrue(endUs - ClipKeyEdits.keyframeTimes(end, "v", ClipProperty.SPEED).last() in 1L..50L)
+    }
+
+    @Test
+    fun `a ramped video split in two lasts as long, a replay plays at its own speed, and trims allow for its fastest`() {
+        val ramped = video("v", 10).copy(keyframes = ClipKeyframes(speed = listOf(Key(2 * SEC, 1f), Key(4 * SEC, 0.25f))))
+        val whole = TimelineMath.durationUs(ramped)
+        val split = VideoEdits.splitAt(project(ramped), 3 * SEC, "v2")
+        assertTrue(abs(split.durationUs - whole) <= 2)
+        assertEquals(listOf(ramped.keyframes.speed, ramped.keyframes.speed), split.clips.map { it.keyframes.speed })
+        // The cut is at the moment the playhead showed.
+        assertEquals(ClipMotion.sourceUs(ramped, 3 * SEC), split.clips[1].trimStartUs)
+
+        val replayed = VideoEdits.insertReplay(project(ramped), 3 * SEC, replayId = "r", splitId = "v2")
+        val replay = replayed.clips.single { it.id == "r" }
+        assertTrue(replay.keyframes.speed.isEmpty())
+        assertEquals(VideoEdits.DEFAULT_REPLAY_SPEED, replay.speed)
+
+        val fast = video("f", 10).copy(keyframes = ClipKeyframes(speed = listOf(Key(0, 4f))))
+        val trimmed = VideoEdits.trimClip(project(fast), "f", 0, 100_000)
+        assertEquals(400_000L, trimmed.clips[0].trimEndUs)
+        assertTrue(TimelineMath.durationUs(trimmed.clips[0]) >= VideoEdits.MIN_CLIP_DURATION_US)
     }
 }

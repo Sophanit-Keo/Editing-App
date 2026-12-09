@@ -22,7 +22,6 @@ import io.github.sophanitkeo.editingapp.core.render.ClipMotion
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToLong
 
 /**
  * Every edit to a [VideoProject], as a pure function that returns the updated project.
@@ -96,7 +95,7 @@ object VideoEdits {
         val trimmed = if (clip.isImage) {
             clip.copy(trimStartUs = 0, trimEndUs = (endUs - startUs).coerceIn(MIN_CLIP_DURATION_US, MAX_IMAGE_DURATION_US))
         } else {
-            val minLength = minSourceLengthUs(clip.speed)
+            val minLength = minSourceLengthUs(fastestSpeed(clip))
             if (clip.sourceDurationUs < minLength) return project
             val start = startUs.coerceIn(0, clip.sourceDurationUs - minLength)
             val end = endUs.coerceIn(start + minLength, clip.sourceDurationUs)
@@ -237,7 +236,11 @@ object VideoEdits {
             badge = Badge.REPLAY,
             volume = if (muteAudio) 0f else clip.volume,
             transition = null,
-            keyframes = if (muteAudio) clip.keyframes.copy(volume = emptyList()) else clip.keyframes,
+            // A replay plays at its own speed, all the way through.
+            keyframes = clip.keyframes.copy(
+                volume = if (muteAudio) emptyList() else clip.keyframes.volume,
+                speed = emptyList(),
+            ),
         )
         val remainingUs = TimelineMath.durationUs(clip) - location.offsetUs
         return if (remainingUs >= MIN_CLIP_DURATION_US) {
@@ -416,12 +419,16 @@ object VideoEdits {
     /** Source length that lasts at least [MIN_CLIP_DURATION_US] on the timeline at [speed]. */
     internal fun minSourceLengthUs(speed: Float): Long = ceil(MIN_CLIP_DURATION_US * speed.toDouble()).toLong()
 
+    /** The fastest [clip] plays anywhere: its speed, or its fastest speed keyframe. */
+    internal fun fastestSpeed(clip: Clip): Float =
+        clip.keyframes.speed.maxOfOrNull { it.value }?.takeUnless { clip.isImage }?.coerceIn(MIN_SPEED, MAX_SPEED) ?: clip.speed
+
     private fun relinked(clip: Clip, file: Clip): Clip {
         val moved = clip.copy(uri = file.uri, media = file.media, recordedAtEpochMs = file.recordedAtEpochMs)
         if (clip.isImage) return moved
         val durationUs = file.sourceDurationUs
         val end = clip.trimEndUs.coerceAtMost(durationUs)
-        val start = clip.trimStartUs.coerceAtMost(max(0, end - minSourceLengthUs(clip.speed)))
+        val start = clip.trimStartUs.coerceAtMost(max(0, end - minSourceLengthUs(fastestSpeed(clip))))
         return moved.copy(sourceDurationUs = durationUs, trimStartUs = start, trimEndUs = max(end, start + 1))
     }
 
@@ -445,8 +452,7 @@ object VideoEdits {
                 keyframes = clip.keyframes.shifted(-offsetUs),
             )
         } else {
-            splitSourceUs = (clip.trimStartUs + (offsetUs * clip.speed.toDouble()).roundToLong())
-                .coerceIn(clip.trimStartUs + 1, clip.trimEndUs - 1)
+            splitSourceUs = ClipMotion.sourceUs(clip, offsetUs).coerceIn(clip.trimStartUs + 1, clip.trimEndUs - 1)
             first = clip.copy(trimEndUs = splitSourceUs, transition = null)
             second = clip.copy(id = newId, trimStartUs = splitSourceUs)
         }

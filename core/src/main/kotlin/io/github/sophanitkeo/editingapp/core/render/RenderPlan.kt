@@ -86,12 +86,19 @@ data class RenderSegment(
      * decide.
      */
     val volumeKeys: List<Key<Float>> = emptyList(),
+    /** Keyframes for the speed of a video: when there are some, [ramp] plays it, not [speed]. */
+    val speedKeys: List<Key<Float>> = emptyList(),
 ) {
+    /** How a video with speed keyframes plays its source; null at one [speed]. */
+    val ramp: SpeedRamp? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (kind == MediaKind.IMAGE || speedKeys.isEmpty()) null else SpeedRamp.of(clipStartUs, clipEndUs, speedKeys)
+    }
+
     /** Whether the clip's sound is silent all the way through. */
     val removeAudio: Boolean get() = if (volumeKeys.isEmpty()) volume <= 0f else volumeKeys.all { it.value <= 0f }
 
     /** The moment of the source the segment shows [offsetUs] after it starts. */
-    fun sourceUs(offsetUs: Long): Long = ClipMotion.sourceUs(clipStartUs, speed, offsetUs)
+    fun sourceUs(offsetUs: Long): Long = ramp?.sourceUs(offsetUs) ?: ClipMotion.sourceUs(clipStartUs, speed, offsetUs)
 }
 
 /** Background music laid under the whole timeline. */
@@ -206,6 +213,7 @@ object RenderPlanner {
                 volumeKeys = clip.keyframes.volume
                     .map { it.copy(value = (it.value * project.clipAudioLevel).coerceIn(0f, 1f)) }
                     .sortedBy { it.atUs },
+                speedKeys = if (clip.isImage) emptyList() else clip.keyframes.speed.sortedBy { it.atUs },
             ).also { timelineUs += duration }
         }
         val total = timelineUs

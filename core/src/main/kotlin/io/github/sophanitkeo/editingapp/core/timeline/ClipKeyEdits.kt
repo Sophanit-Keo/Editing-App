@@ -33,11 +33,36 @@ enum class FramingPreset {
 }
 
 /**
- * Edits to how clips change while they play: their keyframes for the framing (zoom and pan), the look and the volume,
- * and the settings those hold. Like [VideoEdits], each returns the project unchanged when it can't apply.
+ * One-tap speed ramps over a clip, as speed keyframes that ease from one to the next. [HERO] and [BULLET] slow down
+ * around a moment of the clip; the rest follow its ends.
+ */
+enum class SpeedRampPreset {
+    /** Slows to under a third around the moment, at normal speed before and after. */
+    HERO,
+
+    /** Races up to the moment, nearly stops through it, and races on. */
+    BULLET,
+
+    /** Starts three times as fast and settles to normal speed. */
+    FAST_START,
+
+    /** Normal speed, speeding up to three times as fast at the end. */
+    FAST_END,
+
+    /** Normal speed, slowing right down into the end. */
+    SLOW_FINISH,
+
+    /** Fast and slow by turns. */
+    MONTAGE,
+}
+
+/**
+ * Edits to how clips change while they play: their keyframes for the framing (zoom and pan), the look, the volume and
+ * the speed, and the settings those hold. Like [VideoEdits], each returns the project unchanged when it can't apply.
  *
  * Times here are the timeline's; keyframes keep theirs in the clip's source (see [Key]). A clip's keyframes can be
- * added and changed at the moments it shows, from its start to just before its end.
+ * added and changed at the moments it shows, from its start to just before its end. Speed is a video's only, and
+ * changing it changes how long the clip lasts: it never gets shorter than [VideoEdits.MIN_CLIP_DURATION_US].
  */
 object ClipKeyEdits {
     /** A moment this close to a keyframe, on the timeline, is at it: closer than a frame at 30 frames a second. */
@@ -51,6 +76,23 @@ object ClipKeyEdits {
 
     /** The furthest the pans travel, in frame widths or heights. */
     const val PRESET_PAN_TRAVEL: Float = 0.5f
+
+    /** How slow [SpeedRampPreset.HERO] goes at its moment. */
+    const val HERO_SPEED: Float = 0.3f
+
+    /** How slow [SpeedRampPreset.BULLET] goes at its moment, and how fast around it. */
+    const val BULLET_SLOW_SPEED: Float = 0.2f
+    const val BULLET_FAST_SPEED: Float = 2.5f
+
+    /** How fast [SpeedRampPreset.FAST_START] starts and [SpeedRampPreset.FAST_END] ends. */
+    const val RAMP_FAST_SPEED: Float = 3f
+
+    /** How slow [SpeedRampPreset.SLOW_FINISH] ends. */
+    const val SLOW_FINISH_SPEED: Float = 0.3f
+
+    /** The two speeds [SpeedRampPreset.MONTAGE] takes turns at. */
+    const val MONTAGE_FAST_SPEED: Float = 2f
+    const val MONTAGE_SLOW_SPEED: Float = 0.5f
 
     /** Whether [timelineUs] is one of the moments [clipId] shows: its keyframes can be added and changed then. */
     fun covers(project: VideoProject, clipId: String, timelineUs: Long): Boolean =
@@ -89,18 +131,22 @@ object ClipKeyEdits {
     fun volumeAt(project: VideoProject, clipId: String, timelineUs: Long): Float? =
         project.place(clipId)?.let { ClipMotion.volumeAt(it.clip, it.sourceUs(timelineUs)) }
 
+    /** How fast [clipId] plays at [timelineUs]. */
+    fun speedAt(project: VideoProject, clipId: String, timelineUs: Long): Float? =
+        project.place(clipId)?.let { ClipMotion.speedAt(it.clip, it.sourceUs(timelineUs)) }
+
     /**
      * Adds a [property] keyframe to [clipId] at [timelineUs], holding the value it has then. Nothing changes when it
      * has one there already, or doesn't show then.
      */
     fun addKeyframe(project: VideoProject, clipId: String, property: ClipProperty, timelineUs: Long): VideoProject {
-        val place = project.place(clipId)?.takeIf { it.covers(timelineUs) } ?: return project
+        val place = project.place(clipId)?.takeIf { it.covers(timelineUs) && it.has(property) } ?: return project
         val track = track(property)
         val keys = track.keys(place.clip)
         if (keyIndex(place, keys, timelineUs) != null) return project
         val sourceUs = place.sourceUs(timelineUs)
         val key = newKey(keys, sourceUs, track.valueAt(place.clip, sourceUs))
-        return project.replaceClip(track.withKeys(place.clip, inserted(keys, key)))
+        return checked(project, project.replaceClip(track.withKeys(place.clip, inserted(keys, key))), property, clipId)
     }
 
     /**
@@ -108,22 +154,23 @@ object ClipKeyEdits {
      * held.
      */
     fun removeKeyframe(project: VideoProject, clipId: String, property: ClipProperty, timelineUs: Long): VideoProject {
-        val place = project.place(clipId)?.takeIf { it.covers(timelineUs) } ?: return project
+        val place = project.place(clipId)?.takeIf { it.covers(timelineUs) && it.has(property) } ?: return project
         val track = track(property)
         val keys = track.keys(place.clip)
         val index = keyIndex(place, keys, timelineUs) ?: return project
         val rest = keys.filterIndexed { i, _ -> i != index }
         val clip = if (rest.isEmpty()) track.withBase(place.clip, keys[index].value) else place.clip
-        return project.replaceClip(track.withKeys(clip, rest))
+        return checked(project, project.replaceClip(track.withKeys(clip, rest)), property, clipId)
     }
 
     /** Removes all [clipId]'s [property] keyframes. It keeps the value they gave it at [timelineUs]. */
     fun clearKeyframes(project: VideoProject, clipId: String, property: ClipProperty, timelineUs: Long): VideoProject {
-        val place = project.place(clipId) ?: return project
+        val place = project.place(clipId)?.takeIf { it.has(property) } ?: return project
         val track = track(property)
         if (track.keys(place.clip).isEmpty()) return project
         val value = track.valueAt(place.clip, place.sourceUs(timelineUs))
-        return project.replaceClip(track.withKeys(track.withBase(place.clip, value), emptyList()))
+        val cleared = project.replaceClip(track.withKeys(track.withBase(place.clip, value), emptyList()))
+        return checked(project, cleared, property, clipId)
     }
 
     /** How [clipId]'s [property] goes from its keyframe at [timelineUs] to the next one. */
@@ -134,13 +181,13 @@ object ClipKeyEdits {
         timelineUs: Long,
         easing: Easing,
     ): VideoProject {
-        val place = project.place(clipId)?.takeIf { it.covers(timelineUs) } ?: return project
+        val place = project.place(clipId)?.takeIf { it.covers(timelineUs) && it.has(property) } ?: return project
         val track = track(property)
         val keys = track.keys(place.clip)
         val index = keyIndex(place, keys, timelineUs) ?: return project
         if (keys[index].easing == easing) return project
         val changed = keys.mapIndexed { i, key -> if (i == index) key.copy(easing = easing) else key }
-        return project.replaceClip(track.withKeys(place.clip, changed))
+        return checked(project, project.replaceClip(track.withKeys(place.clip, changed)), property, clipId)
     }
 
     /**
@@ -166,6 +213,32 @@ object ClipKeyEdits {
      */
     fun setVolume(project: VideoProject, clipId: String, timelineUs: Long, volume: Float): VideoProject =
         setValue(project, clipId, Tracks.volume, timelineUs, volume.coerceIn(0f, 1f))
+
+    /**
+     * How fast [clipId] plays at [timelineUs], from [VideoEdits.MIN_SPEED] to [VideoEdits.MAX_SPEED]: with speed
+     * keyframes, at the keyframe there, added if it has none; without, all the time, but never so fast the clip gets
+     * shorter than [VideoEdits.MIN_CLIP_DURATION_US]. Photos have no speed.
+     */
+    fun setSpeed(project: VideoProject, clipId: String, timelineUs: Long, speed: Float): VideoProject {
+        val clip = project.clip(clipId)?.takeUnless { it.isImage } ?: return project
+        if (clip.keyframes.speed.isEmpty()) return VideoEdits.setSpeed(project, clipId, speed)
+        val changed = setValue(project, clipId, Tracks.speed, timelineUs, speed.coerceIn(VideoEdits.MIN_SPEED, VideoEdits.MAX_SPEED))
+        return checked(project, changed, ClipProperty.SPEED, clipId)
+    }
+
+    /**
+     * Ramps [clipId]'s speed as [preset] says: its speed keyframes make way for the preset's. [HERO][SpeedRampPreset.HERO]
+     * and [BULLET][SpeedRampPreset.BULLET] slow down around the moment at [timelineUs] when the clip shows it, else
+     * around its middle, keeping clear of its ends.
+     */
+    fun applySpeedRamp(project: VideoProject, clipId: String, preset: SpeedRampPreset, timelineUs: Long): VideoProject {
+        val place = project.place(clipId)?.takeUnless { it.clip.isImage } ?: return project
+        val clip = place.clip
+        val momentUs = if (place.covers(timelineUs)) place.sourceUs(timelineUs) else (clip.trimStartUs + clip.trimEndUs) / 2
+        val keys = rampKeys(preset, clip.trimStartUs, clip.trimEndUs, momentUs)
+        val ramped = project.replaceClip(clip.copy(keyframes = clip.keyframes.copy(speed = keys)))
+        return checked(project, ramped, ClipProperty.SPEED, clipId)
+    }
 
     /**
      * Gives every clip but [clipId] the look [clipId] has at [timelineUs], all the way through: their look keyframes
@@ -217,6 +290,55 @@ object ClipKeyEdits {
         Size(project.canvas.aspect.width, project.canvas.aspect.height),
         project.canvas.fit,
     )
+
+    /** The speed keyframes of [preset] over a clip playing its source from [startUs] to [endUs], around [momentUs]. */
+    private fun rampKeys(preset: SpeedRampPreset, startUs: Long, endUs: Long, momentUs: Long): List<Key<Float>> {
+        val lengthUs = endUs - startUs
+
+        // Slow at the moment, held a little either side of it, eased into from [fast] and back out.
+        fun around(slow: Float, fast: Float, rampUs: Long, holdUs: Long): List<Key<Float>> {
+            val ramp = min(rampUs, lengthUs / 4)
+            val hold = min(holdUs, lengthUs / 8)
+            val moment = momentUs.coerceIn(startUs + ramp + hold, endUs - ramp - hold)
+            return listOf(
+                Key(moment - hold - ramp, fast),
+                Key(moment - hold, slow),
+                Key(moment + hold, slow),
+                Key(moment + hold + ramp, fast),
+            )
+        }
+        return when (preset) {
+            SpeedRampPreset.HERO -> around(HERO_SPEED, 1f, rampUs = 500_000, holdUs = 400_000)
+            SpeedRampPreset.BULLET -> around(BULLET_SLOW_SPEED, BULLET_FAST_SPEED, rampUs = 300_000, holdUs = 300_000)
+            SpeedRampPreset.FAST_START -> listOf(
+                Key(startUs, RAMP_FAST_SPEED),
+                Key(startUs + min(RAMP_SETTLE_US, lengthUs / 3), 1f),
+            )
+            SpeedRampPreset.FAST_END -> listOf(
+                Key(endUs - min(RAMP_SETTLE_US, lengthUs / 3), 1f),
+                Key(endUs, RAMP_FAST_SPEED),
+            )
+            SpeedRampPreset.SLOW_FINISH -> {
+                val hold = min(SLOW_FINISH_HOLD_US, lengthUs / 6)
+                val ramp = min(RAMP_SETTLE_US, lengthUs / 3)
+                listOf(Key(endUs - hold - ramp, 1f), Key(endUs - hold, SLOW_FINISH_SPEED))
+            }
+            SpeedRampPreset.MONTAGE -> (0..MONTAGE_TURNS).map { i ->
+                Key(startUs + lengthUs * i / MONTAGE_TURNS, if (i % 2 == 0) MONTAGE_FAST_SPEED else MONTAGE_SLOW_SPEED)
+            }
+        }
+    }
+
+    /**
+     * [after], an edit of [clipId]'s [property]; for its speed, as long as the clip doesn't get too short, else
+     * [before], with overlays kept within a timeline that may now be shorter.
+     */
+    private fun checked(before: VideoProject, after: VideoProject, property: ClipProperty, clipId: String): VideoProject {
+        if (property != ClipProperty.SPEED || after == before) return after
+        val clip = after.clip(clipId) ?: return before
+        if (TimelineMath.durationUs(clip) < VideoEdits.MIN_CLIP_DURATION_US) return before
+        return VideoEdits.clampOverlays(after)
+    }
 
     /**
      * Where a pan along a side of the picture shown [shown] frames long starts and ends, as focus points: around
@@ -281,6 +403,9 @@ object ClipKeyEdits {
     /** Where a clip is on the timeline: it shows from [startUs] to just before [endUs]. */
     private class Place(val clip: Clip, val startUs: Long, val endUs: Long) {
         fun covers(timelineUs: Long): Boolean = timelineUs in startUs until endUs
+
+        /** Whether the clip has [property]: everything but a photo's speed. */
+        fun has(property: ClipProperty): Boolean = !(clip.isImage && property == ClipProperty.SPEED)
 
         /** Whether [sourceUs] is a moment of the source the clip shows, its very end included. */
         fun shows(sourceUs: Long): Boolean = sourceUs in clip.trimStartUs..clip.trimEndUs
@@ -348,6 +473,17 @@ object ClipKeyEdits {
 
             override fun withBase(clip: Clip, value: Float) = clip.copy(volume = value)
         }
+
+        val speed = object : Track<Float> {
+            override fun keys(clip: Clip) = clip.keyframes.speed
+
+            override fun withKeys(clip: Clip, keys: List<Key<Float>>) =
+                clip.copy(keyframes = clip.keyframes.copy(speed = keys))
+
+            override fun valueAt(clip: Clip, sourceUs: Long) = ClipMotion.speedAt(clip, sourceUs)
+
+            override fun withBase(clip: Clip, value: Float) = clip.copy(speed = value)
+        }
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -355,5 +491,15 @@ object ClipKeyEdits {
         ClipProperty.FRAMING -> Tracks.framing
         ClipProperty.LOOK -> Tracks.look
         ClipProperty.VOLUME -> Tracks.volume
+        ClipProperty.SPEED -> Tracks.speed
     } as Track<Any?>
+
+    /** How long [SpeedRampPreset.FAST_START] takes to settle, and [SpeedRampPreset.FAST_END] to speed up. */
+    private const val RAMP_SETTLE_US = 1_000_000L
+
+    /** How long [SpeedRampPreset.SLOW_FINISH] stays slow at the end, of the source. */
+    private const val SLOW_FINISH_HOLD_US = 500_000L
+
+    /** How many times [SpeedRampPreset.MONTAGE] changes speed. */
+    private const val MONTAGE_TURNS = 4
 }

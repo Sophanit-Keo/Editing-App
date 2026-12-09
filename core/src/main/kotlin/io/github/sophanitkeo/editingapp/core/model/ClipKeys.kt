@@ -42,6 +42,9 @@ enum class ClipProperty {
     FRAMING,
     LOOK,
     VOLUME,
+
+    /** How fast a video plays: see `render.SpeedRamp`. Photos have none. */
+    SPEED,
 }
 
 /**
@@ -54,14 +57,17 @@ data class ClipKeyframes(
     val look: List<Key<Look>> = emptyList(),
     /** From 0, silent, to 1, as loud as the clip's sound is. */
     val volume: List<Key<Float>> = emptyList(),
+    /** How many times faster than filmed, as `Clip.speed`; a video's only. */
+    val speed: List<Key<Float>> = emptyList(),
 ) {
-    val isEmpty: Boolean get() = framing.isEmpty() && look.isEmpty() && volume.isEmpty()
+    val isEmpty: Boolean get() = framing.isEmpty() && look.isEmpty() && volume.isEmpty() && speed.isEmpty()
 
     /** The times of [property]'s keyframes, in order. */
     fun timesOf(property: ClipProperty): List<Long> = when (property) {
         ClipProperty.FRAMING -> framing.map { it.atUs }
         ClipProperty.LOOK -> look.map { it.atUs }
         ClipProperty.VOLUME -> volume.map { it.atUs }
+        ClipProperty.SPEED -> speed.map { it.atUs }
     }
 
     /** These keyframes [shiftUs] later in the source: for a photo cut in two, the second part's. */
@@ -71,6 +77,7 @@ data class ClipKeyframes(
             framing = framing.map { it.copy(atUs = it.atUs + shiftUs) },
             look = look.map { it.copy(atUs = it.atUs + shiftUs) },
             volume = volume.map { it.copy(atUs = it.atUs + shiftUs) },
+            speed = speed.map { it.copy(atUs = it.atUs + shiftUs) },
         )
     }
 

@@ -72,6 +72,28 @@ class RenderPlannerTest {
     }
 
     @Test
+    fun `a video with speed keyframes plays through its ramp, and a photo's are left out`() {
+        val keys = listOf(Key(2 * SEC, 0.25f), Key(SEC, 1f))
+        val ramped = p.copy(clips = listOf(p.clips[0].copy(keyframes = ClipKeyframes(speed = keys)), p.clips[2]))
+        val (a, c) = RenderPlanner.plan(ramped).segments
+        // In time order, and the segment as long as its ramp makes it.
+        assertEquals(listOf(SEC, 2 * SEC), a.speedKeys.map { it.atUs })
+        val ramp = assertNotNull(a.ramp)
+        assertEquals(ramp.durationUs, a.timelineDurationUs)
+        assertEquals(a.timelineDurationUs, c.timelineStartUs)
+        // Normal speed for its first second, then slower and slower.
+        assertEquals(SEC / 2, a.sourceUs(SEC / 2))
+        assertEquals(ramp.sourceUs(5 * SEC), a.sourceUs(5 * SEC))
+        assertTrue(a.sourceUs(5 * SEC) < 3 * SEC)
+
+        val photo = p.clips[2].copy(keyframes = ClipKeyframes(speed = keys))
+        val still = RenderPlanner.plan(p.copy(clips = listOf(photo))).segments.single()
+        assertTrue(still.speedKeys.isEmpty())
+        assertNull(still.ramp)
+        assertEquals(3 * SEC, still.timelineDurationUs)
+    }
+
+    @Test
     fun `a clip with volume keyframes is silent only where they all are`() {
         val rising = p.clips[0].copy(volume = 0f, keyframes = ClipKeyframes(volume = listOf(Key(0, 0f), Key(SEC, 0.5f))))
         assertFalse(RenderPlanner.plan(p.copy(clips = listOf(rising))).segments[0].removeAudio)
