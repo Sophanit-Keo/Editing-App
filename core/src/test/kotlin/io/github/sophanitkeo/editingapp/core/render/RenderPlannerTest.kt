@@ -6,11 +6,14 @@ import io.github.sophanitkeo.editingapp.core.look.LookMatrix
 import io.github.sophanitkeo.editingapp.core.model.AspectRatio
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.CanvasSpec
+import io.github.sophanitkeo.editingapp.core.model.ClipKeyframes
 import io.github.sophanitkeo.editingapp.core.model.ClipTime
 import io.github.sophanitkeo.editingapp.core.model.ExportSettings
 import io.github.sophanitkeo.editingapp.core.model.FilterId
 import io.github.sophanitkeo.editingapp.core.model.FitMode
 import io.github.sophanitkeo.editingapp.core.model.FrameRateCap
+import io.github.sophanitkeo.editingapp.core.model.Framing
+import io.github.sophanitkeo.editingapp.core.model.Key
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
 import io.github.sophanitkeo.editingapp.core.model.MediaKind
@@ -26,9 +29,11 @@ import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
 import io.github.sophanitkeo.editingapp.core.model.Size
 import io.github.sophanitkeo.editingapp.core.model.TextOverlay
 import io.github.sophanitkeo.editingapp.core.model.VideoCodec
+import io.github.sophanitkeo.editingapp.core.photoLayer
 import io.github.sophanitkeo.editingapp.core.project
 import io.github.sophanitkeo.editingapp.core.timeline.VideoEdits
 import io.github.sophanitkeo.editingapp.core.video
+import io.github.sophanitkeo.editingapp.core.videoLayer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -47,6 +52,56 @@ class RenderPlannerTest {
         video("b", 4).copy(speed = 0.5f, look = vivid, badge = Badge.SLOW_MO),
         image("c", 3),
     ).copy(clipAudioLevel = 0.8f, music = music)
+
+    @Test
+    fun `segments carry the clips' framing and keyframes, with volumes at the clip audio level`() {
+        val keys = ClipKeyframes(
+            framing = listOf(Key(2 * SEC, Framing(2f)), Key(0, Framing.NONE)),
+            look = listOf(Key(0, vivid)),
+            volume = listOf(Key(0, 1f), Key(SEC, 0.5f)),
+        )
+        val keyed = p.copy(clips = listOf(p.clips[0].copy(framing = Framing(1.5f), keyframes = keys)) + p.clips.drop(1))
+        val (a, b) = RenderPlanner.plan(keyed).segments
+        assertEquals(Framing(1.5f), a.framing)
+        // In time order.
+        assertEquals(listOf(0L, 2 * SEC), a.framingKeys.map { it.atUs })
+        assertEquals(listOf(Key(0, vivid)), a.lookKeys)
+        assertEquals(listOf(0.8f, 0.4f), a.volumeKeys.map { it.value })
+        assertEquals(Framing.NONE, b.framing)
+        assertTrue(b.framingKeys.isEmpty() && b.lookKeys.isEmpty() && b.volumeKeys.isEmpty())
+        // b plays its source at half speed.
+        assertEquals(SEC, b.sourceUs(2 * SEC))
+    }
+
+    @Test
+    fun `a video with speed keyframes plays through its ramp, and a photo's are left out`() {
+        val keys = listOf(Key(2 * SEC, 0.25f), Key(SEC, 1f))
+        val ramped = p.copy(clips = listOf(p.clips[0].copy(keyframes = ClipKeyframes(speed = keys)), p.clips[2]))
+        val (a, c) = RenderPlanner.plan(ramped).segments
+        // In time order, and the segment as long as its ramp makes it.
+        assertEquals(listOf(SEC, 2 * SEC), a.speedKeys.map { it.atUs })
+        val ramp = assertNotNull(a.ramp)
+        assertEquals(ramp.durationUs, a.timelineDurationUs)
+        assertEquals(a.timelineDurationUs, c.timelineStartUs)
+        // Normal speed for its first second, then slower and slower.
+        assertEquals(SEC / 2, a.sourceUs(SEC / 2))
+        assertEquals(ramp.sourceUs(5 * SEC), a.sourceUs(5 * SEC))
+        assertTrue(a.sourceUs(5 * SEC) < 3 * SEC)
+
+        val photo = p.clips[2].copy(keyframes = ClipKeyframes(speed = keys))
+        val still = RenderPlanner.plan(p.copy(clips = listOf(photo))).segments.single()
+        assertTrue(still.speedKeys.isEmpty())
+        assertNull(still.ramp)
+        assertEquals(3 * SEC, still.timelineDurationUs)
+    }
+
+    @Test
+    fun `a clip with volume keyframes is silent only where they all are`() {
+        val rising = p.clips[0].copy(volume = 0f, keyframes = ClipKeyframes(volume = listOf(Key(0, 0f), Key(SEC, 0.5f))))
+        assertFalse(RenderPlanner.plan(p.copy(clips = listOf(rising))).segments[0].removeAudio)
+        val silent = rising.copy(volume = 1f, keyframes = ClipKeyframes(volume = listOf(Key(0, 0f))))
+        assertTrue(RenderPlanner.plan(p.copy(clips = listOf(silent))).segments[0].removeAudio)
+    }
 
     @Test
     fun `segments follow the timeline`() {
@@ -107,7 +162,7 @@ class RenderPlannerTest {
     }
 
     @Test
-    fun `overlays are not part of the plan, so editing them never reloads the player`() {
+    fun `overlays drawn over the video are not part of the plan, so editing them never reloads the player`() {
         val withOverlays = p.copy(
             overlays = listOf(
                 TextOverlay("t", 0, 2 * SEC, text = "GO"),
@@ -117,6 +172,25 @@ class RenderPlannerTest {
         )
 
         assertEquals(RenderPlanner.plan(p), RenderPlanner.plan(withOverlays))
+    }
+
+    @Test
+    fun `videos and photos layered over the video are part of the plan, bottom to top`() {
+        val layered = p.copy(
+            overlays = listOf(
+                videoLayer(id = "under"),
+                TextOverlay("t", 0, 2 * SEC, text = "GO"),
+                photoLayer(id = "over"),
+                // Past the end of the 21 s timeline.
+                videoLayer(id = "late").copy(startUs = 30 * SEC, endUs = 32 * SEC),
+            ),
+        )
+        val plan = RenderPlanner.plan(layered)
+        assertEquals(listOf("under", "over"), plan.layers.map { it.overlay.id })
+        assertEquals(RenderPlanner.plan(p), plan.copy(layers = emptyList()))
+        // Sized for the plan's canvas.
+        assertEquals(minOf(plan.width, plan.height) / 2f, plan.layers.first().frame.width, 1e-3f)
+        assertTrue(RenderPlanner.plan(p).layers.isEmpty())
     }
 
     @Test

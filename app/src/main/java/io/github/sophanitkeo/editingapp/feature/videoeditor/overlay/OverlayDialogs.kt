@@ -219,20 +219,23 @@ fun StatDialog(
     onConfirm: (StatField) -> Unit,
     onRemove: (() -> Unit)?,
     onDismiss: () -> Unit,
+    /** False when the value comes from elsewhere, such as a watch activity: only the label is typed. */
+    valueEditable: Boolean = true,
 ) {
     val formatter = StatFormatter(units, sport)
     val custom = field.stat == StatType.CUSTOM
+    val typed = valueEditable || custom
     var label by remember { mutableStateOf(fieldValue(field.label.orEmpty())) }
     var value by remember { mutableStateOf(fieldValue(StatInput.text(field, units), selectAll = true)) }
     val text = value.text.trim()
-    val parsed = if (custom || text.isEmpty()) null else StatInput.parse(field.stat, text, units)
-    val invalid = !custom && text.isNotEmpty() && parsed == null
+    val parsed = if (custom || !typed || text.isEmpty()) null else StatInput.parse(field.stat, text, units)
+    val invalid = typed && !custom && text.isNotEmpty() && parsed == null
     val result = {
         val newLabel = label.text.trim().takeIf { it.isNotEmpty() }
-        if (custom) {
-            field.copy(label = newLabel, text = text.takeIf { it.isNotEmpty() }, value = null)
-        } else {
-            field.copy(label = newLabel, value = parsed)
+        when {
+            custom -> field.copy(label = newLabel, text = text.takeIf { it.isNotEmpty() }, value = null)
+            typed -> field.copy(label = newLabel, value = parsed)
+            else -> field.copy(label = newLabel)
         }
     }
     val defaultLabel = if (custom) "" else stringResource(OverlayStrings.statRes(field.stat))
@@ -241,21 +244,29 @@ fun StatDialog(
         title = { Text(defaultLabel.ifEmpty { stringResource(R.string.overlay_stat_custom) }) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                DialogTextField(
-                    value = value,
-                    onValueChange = { value = it },
-                    label = stringResource(R.string.dialog_stat_value),
-                    placeholder = StatHints.example(field.stat, units),
-                    supportingText = stringResource(
-                        if (invalid) R.string.dialog_invalid_value else R.string.dialog_stat_value_hint,
-                    ),
-                    suffix = formatter.unitOf(field.stat).takeIf { it.isNotEmpty() },
-                    isError = invalid,
-                    keyboardOptions = KeyboardOptions(keyboardType = StatHints.keyboard(field.stat)),
-                    onDone = { if (!invalid) onConfirm(result()) },
-                    focus = true,
-                    maxLength = MAX_LABEL_LENGTH,
-                )
+                if (typed) {
+                    DialogTextField(
+                        value = value,
+                        onValueChange = { value = it },
+                        label = stringResource(R.string.dialog_stat_value),
+                        placeholder = StatHints.example(field.stat, units),
+                        supportingText = stringResource(
+                            if (invalid) R.string.dialog_invalid_value else R.string.dialog_stat_value_hint,
+                        ),
+                        suffix = formatter.unitOf(field.stat).takeIf { it.isNotEmpty() },
+                        isError = invalid,
+                        keyboardOptions = KeyboardOptions(keyboardType = StatHints.keyboard(field.stat)),
+                        onDone = { if (!invalid) onConfirm(result()) },
+                        focus = true,
+                        maxLength = MAX_LABEL_LENGTH,
+                    )
+                } else {
+                    Text(
+                        stringResource(R.string.dialog_stat_from_watch),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 DialogTextField(
                     value = label,
                     onValueChange = { label = it },
@@ -263,6 +274,7 @@ fun StatDialog(
                     placeholder = defaultLabel.takeIf { it.isNotEmpty() },
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                     onDone = { if (!invalid) onConfirm(result()) },
+                    focus = !typed,
                     maxLength = MAX_LABEL_LENGTH,
                 )
             }

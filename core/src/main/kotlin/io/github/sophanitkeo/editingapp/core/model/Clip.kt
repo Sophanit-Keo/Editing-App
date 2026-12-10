@@ -1,5 +1,9 @@
+@file:OptIn(ExperimentalSerializationApi::class)
+
 package io.github.sophanitkeo.editingapp.core.model
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -39,10 +43,12 @@ data class FrozenFrame(
 /**
  * One item on the main track: a trimmed piece of a video, or a still image shown for a while.
  *
- * - Video: [trimStartUs]..[trimEndUs] is the part of the source that plays, at [speed].
+ * - Video: [trimStartUs]..[trimEndUs] is the part of the source that plays, at [speed], or as fast as its speed
+ *   keyframes say (see `render.SpeedRamp`).
  * - Image: [trimStartUs] is always 0 and [trimEndUs] is how long the image is shown; [speed] stays 1.
  *
- * Its length on the timeline is `(trimEndUs - trimStartUs) / speed`.
+ * Its length on the timeline is `(trimEndUs - trimStartUs) / speed`, or what its speed ramp makes of it
+ * (`timeline.TimelineMath.durationUs`).
  */
 @Serializable
 data class Clip(
@@ -65,6 +71,13 @@ data class Clip(
     val media: MediaInfo = MediaInfo(),
     /** How this clip hands over to the next one; null for a plain cut. The last clip has none. */
     val transition: Transition? = null,
+    /** How the picture fills the frame, unless framing keyframes say. Not written while it's just as it fits. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val framing: Framing = Framing.NONE,
+    /**
+     * How the framing, the look, the volume and the speed change while the clip plays. A track with keyframes
+     * overrides [framing], [look], [volume] or [speed]. Not written while there are none.
+     */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val keyframes: ClipKeyframes = ClipKeyframes.NONE,
 ) {
     init {
         require(trimStartUs >= 0) { "trimStartUs must be >= 0 but was $trimStartUs" }

@@ -1,5 +1,9 @@
+@file:OptIn(ExperimentalSerializationApi::class)
+
 package io.github.sophanitkeo.editingapp.core.model
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -68,11 +72,20 @@ sealed interface OverlayItem {
     val endUs: Long
     val transform: Transform
 
+    /**
+     * How it moves and fades while it shows on a video. Its keyframes, if any, place it instead of [transform].
+     * Photos don't use it.
+     */
+    val motion: Motion
+
     fun isVisibleAt(timelineUs: Long): Boolean = timelineUs in startUs until endUs
 
+    /** The same overlay showing from [startUs] to [endUs]; its keyframes follow as [Motion.retimed] says. */
     fun withTiming(startUs: Long, endUs: Long): OverlayItem
 
     fun withTransform(transform: Transform): OverlayItem
+
+    fun withMotion(motion: Motion): OverlayItem
 }
 
 @Serializable
@@ -84,9 +97,12 @@ data class TextOverlay(
     override val transform: Transform = Transform(),
     val text: String,
     val style: TextStyle = TextStyle(),
+    @EncodeDefault(EncodeDefault.Mode.NEVER) override val motion: Motion = Motion.NONE,
 ) : OverlayItem {
-    override fun withTiming(startUs: Long, endUs: Long) = copy(startUs = startUs, endUs = endUs)
+    override fun withTiming(startUs: Long, endUs: Long) =
+        copy(startUs = startUs, endUs = endUs, motion = motion.retimed(this.startUs, this.endUs, startUs, endUs))
     override fun withTransform(transform: Transform) = copy(transform = transform)
+    override fun withMotion(motion: Motion) = copy(motion = motion)
 }
 
 @Serializable
@@ -98,9 +114,12 @@ data class BadgeOverlay(
     override val transform: Transform = Transform(centerX = 0.82f, centerY = 0.12f),
     val badge: Badge,
     val color: Rgba = Rgba.VOLT,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) override val motion: Motion = Motion.NONE,
 ) : OverlayItem {
-    override fun withTiming(startUs: Long, endUs: Long) = copy(startUs = startUs, endUs = endUs)
+    override fun withTiming(startUs: Long, endUs: Long) =
+        copy(startUs = startUs, endUs = endUs, motion = motion.retimed(this.startUs, this.endUs, startUs, endUs))
     override fun withTransform(transform: Transform) = copy(transform = transform)
+    override fun withMotion(motion: Motion) = copy(motion = motion)
 }
 
 @Serializable
@@ -112,9 +131,12 @@ data class StickerOverlay(
     override val transform: Transform = Transform(),
     val icon: SportIcon,
     val color: Rgba = Rgba.WHITE,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) override val motion: Motion = Motion.NONE,
 ) : OverlayItem {
-    override fun withTiming(startUs: Long, endUs: Long) = copy(startUs = startUs, endUs = endUs)
+    override fun withTiming(startUs: Long, endUs: Long) =
+        copy(startUs = startUs, endUs = endUs, motion = motion.retimed(this.startUs, this.endUs, startUs, endUs))
     override fun withTransform(transform: Transform) = copy(transform = transform)
+    override fun withMotion(motion: Motion) = copy(motion = motion)
 }
 
 /**
@@ -131,12 +153,18 @@ data class ScoreboardOverlay(
     val config: ScoreboardConfig = ScoreboardConfig(),
     /** The final score, typed in by hand: photos have no footage to record points on. Unused on videos. */
     val result: MatchResult? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) override val motion: Motion = Motion.NONE,
 ) : OverlayItem {
-    override fun withTiming(startUs: Long, endUs: Long) = copy(startUs = startUs, endUs = endUs)
+    override fun withTiming(startUs: Long, endUs: Long) =
+        copy(startUs = startUs, endUs = endUs, motion = motion.retimed(this.startUs, this.endUs, startUs, endUs))
     override fun withTransform(transform: Transform) = copy(transform = transform)
+    override fun withMotion(motion: Motion) = copy(motion = motion)
 }
 
-/** A card or bar of activity stats such as distance, time and pace. */
+/**
+ * A card or bar of activity stats such as distance, time and pace: the values typed in, or, with
+ * [StatsSource.ACTIVITY], the linked watch activity's values at the moment on screen.
+ */
 @Serializable
 @SerialName("stats")
 data class StatsOverlay(
@@ -149,9 +177,197 @@ data class StatsOverlay(
     val units: UnitSystem = UnitSystem.METRIC,
     val accent: Rgba = Rgba.VOLT,
     val title: String? = null,
+    val source: StatsSource = StatsSource.TYPED,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) override val motion: Motion = Motion.NONE,
 ) : OverlayItem {
-    override fun withTiming(startUs: Long, endUs: Long) = copy(startUs = startUs, endUs = endUs)
+    override fun withTiming(startUs: Long, endUs: Long) =
+        copy(startUs = startUs, endUs = endUs, motion = motion.retimed(this.startUs, this.endUs, startUs, endUs))
     override fun withTransform(transform: Transform) = copy(transform = transform)
+    override fun withMotion(motion: Motion) = copy(motion = motion)
+}
+
+/** A linked watch activity's route or elevation profile, with a dot where the athlete is at the moment shown. */
+@Serializable
+@SerialName("route")
+data class RouteOverlay(
+    override val id: String,
+    override val startUs: Long,
+    override val endUs: Long,
+    override val transform: Transform = Transform(centerX = 0.8f, centerY = 0.2f),
+    val style: RouteStyle = RouteStyle.MAP,
+    val color: Rgba = Rgba.WHITE,
+    val accent: Rgba = Rgba.VOLT,
+    /** Marks where the athlete is and draws the way behind them in [accent]. */
+    val showProgress: Boolean = true,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) override val motion: Motion = Motion.NONE,
+) : OverlayItem {
+    override fun withTiming(startUs: Long, endUs: Long) =
+        copy(startUs = startUs, endUs = endUs, motion = motion.retimed(this.startUs, this.endUs, startUs, endUs))
+    override fun withTransform(transform: Transform) = copy(transform = transform)
+    override fun withMotion(motion: Motion) = copy(motion = motion)
+}
+
+/**
+ * A linked watch activity's route with its stats under it, as running apps share them: thin lines and text in one
+ * color, with nothing behind them. The stats hold the activity's totals, filled in when the sticker is added.
+ */
+@Serializable
+@SerialName("route_sticker")
+data class RouteStickerOverlay(
+    override val id: String,
+    override val startUs: Long,
+    override val endUs: Long,
+    override val transform: Transform = Transform(centerX = 0.5f, centerY = 0.62f),
+    /** At most [MAX_FIELDS], side by side under the route. */
+    val fields: List<StatField>,
+    val units: UnitSystem = UnitSystem.METRIC,
+    val color: Rgba = Rgba.WHITE,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) override val motion: Motion = Motion.NONE,
+) : OverlayItem {
+    override fun withTiming(startUs: Long, endUs: Long) =
+        copy(startUs = startUs, endUs = endUs, motion = motion.retimed(this.startUs, this.endUs, startUs, endUs))
+    override fun withTransform(transform: Transform) = copy(transform = transform)
+    override fun withMotion(motion: Motion) = copy(motion = motion)
+
+    companion object {
+        /** More would make the sticker wider than it's tall: three or four is what fits under a route. */
+        const val MAX_FIELDS: Int = 4
+    }
+}
+
+/**
+ * Another photo on the photo, as a layer: cropped, framed or cut out around the person in it, and as see-through as
+ * wanted. At scale 1 its long edge is half the canvas's short edge, border included.
+ */
+@Serializable
+@SerialName("image")
+data class ImageOverlay(
+    override val id: String,
+    override val startUs: Long,
+    override val endUs: Long,
+    override val transform: Transform = Transform(),
+    /** The photo, as the photo picker gave it. Never changed. */
+    val sourceUri: String,
+    /** Its size upright, as its camera's orientation tag turns it. */
+    val sourceWidth: Int,
+    val sourceHeight: Int,
+    /** The part of the upright photo shown. */
+    val crop: CropSpec = CropSpec(),
+    /** Only the person in the photo, found on the phone, without the background. */
+    val cutOut: Boolean = false,
+    /**
+     * Where the person is in the upright photo, found when the photo was cut out: a cut-out shows only this part of
+     * its crop, so its frame fits the person.
+     */
+    val personBounds: NormalizedRect? = null,
+    /** The frame's shape. A cut-out person has their own. */
+    val shape: ImageShape = ImageShape.RECTANGLE,
+    /**
+     * A border around the photo, or an outline around a cut-out person, as a share of the shown photo's short edge:
+     * 0 for none, up to [MAX_BORDER].
+     */
+    val border: Float = 0f,
+    val borderColor: Rgba = Rgba.WHITE,
+    /** A soft shadow under it, so it stands off the photo. */
+    val shadow: Boolean = false,
+    /** From 0, invisible, to 1, solid. */
+    val opacity: Float = 1f,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) override val motion: Motion = Motion.NONE,
+) : OverlayItem {
+    override fun withTiming(startUs: Long, endUs: Long) =
+        copy(startUs = startUs, endUs = endUs, motion = motion.retimed(this.startUs, this.endUs, startUs, endUs))
+    override fun withTransform(transform: Transform) = copy(transform = transform)
+    override fun withMotion(motion: Motion) = copy(motion = motion)
+
+    companion object {
+        /** The widest border: about a twelfth of the photo's short edge, like a print's white margin. */
+        const val MAX_BORDER: Float = 0.08f
+    }
+}
+
+/**
+ * A video or photo over the main video, picture-in-picture. It moves, turns, fades and animates like any overlay, and
+ * is shaped and bordered like a photo layer. A video plays its file from [trimStartUs] for as long as it shows, with
+ * its sound at [volume]. A photo shows for as long as it's on.
+ *
+ * At scale 1, its long edge, border included, is half the canvas's short edge (see `render.MediaLayers`). It goes on
+ * videos only: other photos on a photo are [ImageOverlay]s.
+ */
+@Serializable
+@SerialName("media")
+data class MediaOverlay(
+    override val id: String,
+    override val startUs: Long,
+    override val endUs: Long,
+    override val transform: Transform = Transform(),
+    val uri: String,
+    val kind: MediaKind,
+    /** Facts about the file: its size, how it's turned upright, and whether it has sound. */
+    val media: MediaInfo,
+    /** The video's full length. 0 for a photo. */
+    val sourceDurationUs: Long = 0,
+    /** Where in the video it starts playing. 0 for a photo. */
+    val trimStartUs: Long = 0,
+    /** The volume of its sound, from 0, muted, to 1. */
+    val volume: Float = 1f,
+    /** Its frame's shape. A circle shows the middle square of the picture. */
+    val shape: ImageShape = ImageShape.RECTANGLE,
+    /** A border around it, as a share of the picture's short edge: 0 for none, up to [ImageOverlay.MAX_BORDER]. */
+    val border: Float = 0f,
+    val borderColor: Rgba = Rgba.WHITE,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) override val motion: Motion = Motion.NONE,
+) : OverlayItem {
+    val isVideo: Boolean get() = kind == MediaKind.VIDEO
+
+    /** Whether its sound plays: a video with sound, not muted. */
+    val hasSound: Boolean get() = isVideo && media.hasAudio && volume > 0f
+
+    /** The longest it can show for: the rest of its video after [trimStartUs], or any length for a photo. */
+    val maxLengthUs: Long get() = if (isVideo) (sourceDurationUs - trimStartUs).coerceAtLeast(0) else Long.MAX_VALUE
+
+    /** The moment of its video that shows at [timelineUs]. */
+    fun sourceUs(timelineUs: Long): Long = trimStartUs + (timelineUs - startUs)
+
+    /**
+     * Shows it from [startUs] to [endUs]. Moved as a whole, it plays the same footage. When its start is dragged, the
+     * footage stays where it is in the video: it starts later in its file, or earlier. Its keyframes follow as
+     * [Motion.retimed] says.
+     */
+    override fun withTiming(startUs: Long, endUs: Long): MediaOverlay {
+        val startDragged = endUs == this.endUs && startUs != this.startUs
+        val trim = if (isVideo && startDragged) (trimStartUs + startUs - this.startUs).coerceAtLeast(0) else trimStartUs
+        return copy(
+            startUs = startUs,
+            endUs = endUs,
+            trimStartUs = trim,
+            motion = motion.retimed(this.startUs, this.endUs, startUs, endUs),
+        )
+    }
+
+    override fun withTransform(transform: Transform) = copy(transform = transform)
+    override fun withMotion(motion: Motion) = copy(motion = motion)
+}
+
+/** How a photo layer is framed. */
+@Serializable
+enum class ImageShape {
+    /** Square corners. */
+    RECTANGLE,
+
+    /** Softly rounded corners. */
+    ROUNDED,
+
+    /** A circle, from the middle of the photo as cropped. */
+    CIRCLE,
+}
+
+@Serializable
+enum class RouteStyle {
+    /** The route seen from above, north up. */
+    MAP,
+
+    /** Height along the way. */
+    ELEVATION,
 }
 
 /** A running race clock that shows real race time, even during slow motion and freeze frames. */
@@ -163,9 +379,12 @@ data class RaceClockOverlay(
     override val endUs: Long,
     override val transform: Transform = Transform(centerX = 0.8f, centerY = 0.08f),
     val clock: RaceClockConfig = RaceClockConfig(),
+    @EncodeDefault(EncodeDefault.Mode.NEVER) override val motion: Motion = Motion.NONE,
 ) : OverlayItem {
-    override fun withTiming(startUs: Long, endUs: Long) = copy(startUs = startUs, endUs = endUs)
+    override fun withTiming(startUs: Long, endUs: Long) =
+        copy(startUs = startUs, endUs = endUs, motion = motion.retimed(this.startUs, this.endUs, startUs, endUs))
     override fun withTransform(transform: Transform) = copy(transform = transform)
+    override fun withMotion(motion: Motion) = copy(motion = motion)
 }
 
 // ---- Scoreboard ---------------------------------------------------------------------------------
@@ -279,6 +498,19 @@ enum class StatType {
 
     /** Free text, for example a race name or a placing. */
     CUSTOM,
+}
+
+/** Where a stats overlay's values come from. */
+@Serializable
+enum class StatsSource {
+    /** The values typed in. */
+    TYPED,
+
+    /**
+     * The project's linked watch activity, at the moment of the footage on screen: the distance so far, the pace
+     * then, the heart rate then. Videos only; on a photo the activity's values are typed in for it.
+     */
+    ACTIVITY,
 }
 
 @Serializable

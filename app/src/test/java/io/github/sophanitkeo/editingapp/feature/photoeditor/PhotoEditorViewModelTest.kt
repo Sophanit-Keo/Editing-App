@@ -1,12 +1,15 @@
 package io.github.sophanitkeo.editingapp.feature.photoeditor
 
 import android.graphics.Bitmap
+import android.graphics.RectF
 import android.net.Uri
+import androidx.core.graphics.createBitmap
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.sophanitkeo.editingapp.core.activity.TestFit
 import io.github.sophanitkeo.editingapp.core.model.Adjustments
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.CropAspect
@@ -14,6 +17,10 @@ import io.github.sophanitkeo.editingapp.core.model.CropSpec
 import io.github.sophanitkeo.editingapp.core.model.FilterId
 import io.github.sophanitkeo.editingapp.core.model.FocusEffect
 import io.github.sophanitkeo.editingapp.core.model.FocusMode
+import io.github.sophanitkeo.editingapp.core.model.GifSettings
+import io.github.sophanitkeo.editingapp.core.model.GifStyle
+import io.github.sophanitkeo.editingapp.core.model.ImageOverlay
+import io.github.sophanitkeo.editingapp.core.model.ImageShape
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
 import io.github.sophanitkeo.editingapp.core.model.MediaKind
@@ -22,34 +29,51 @@ import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.PhotoExportSettings
 import io.github.sophanitkeo.editingapp.core.model.PhotoFormat
 import io.github.sophanitkeo.editingapp.core.model.PhotoProject
+import io.github.sophanitkeo.editingapp.core.model.RouteOverlay
+import io.github.sophanitkeo.editingapp.core.model.RouteStickerOverlay
+import io.github.sophanitkeo.editingapp.core.model.RouteStyle
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardKind
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
 import io.github.sophanitkeo.editingapp.core.model.Sport
 import io.github.sophanitkeo.editingapp.core.model.SportIcon
+import io.github.sophanitkeo.editingapp.core.model.StatType
 import io.github.sophanitkeo.editingapp.core.model.StatsOverlay
 import io.github.sophanitkeo.editingapp.core.model.TextOverlay
 import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
+import io.github.sophanitkeo.editingapp.core.photo.ImageLayers
 import io.github.sophanitkeo.editingapp.core.photo.PhotoGeometry
+import io.github.sophanitkeo.editingapp.core.photo.PhotoGif
 import io.github.sophanitkeo.editingapp.core.photo.PhotoTemplate
 import io.github.sophanitkeo.editingapp.core.photo.PhotoTemplates
 import io.github.sophanitkeo.editingapp.core.photo.TemplateWords
 import io.github.sophanitkeo.editingapp.core.store.ProjectStore
+import io.github.sophanitkeo.editingapp.data.ActivityStore
 import io.github.sophanitkeo.editingapp.data.ProbedMedia
 import io.github.sophanitkeo.editingapp.data.ProjectFactory
 import io.github.sophanitkeo.editingapp.data.ProjectRepository
 import io.github.sophanitkeo.editingapp.export.SavedPhoto
+import io.github.sophanitkeo.editingapp.feature.activity.ActivityPicker
+import io.github.sophanitkeo.editingapp.feature.activity.ActivityServices
+import io.github.sophanitkeo.editingapp.garmin.GarminActivity
+import io.github.sophanitkeo.editingapp.garmin.GarminException
+import io.github.sophanitkeo.editingapp.garmin.GarminProblem
+import io.github.sophanitkeo.editingapp.garmin.GarminSource
 import io.github.sophanitkeo.editingapp.photo.DecodedPhoto
+import io.github.sophanitkeo.editingapp.photo.LayerMasks
+import io.github.sophanitkeo.editingapp.photo.LayerPictures
 import io.github.sophanitkeo.editingapp.photo.PhotoExportException
 import io.github.sophanitkeo.editingapp.photo.PhotoExportFailure
 import io.github.sophanitkeo.editingapp.photo.SubjectMask
 import io.github.sophanitkeo.editingapp.photo.SubjectMasker
+import io.github.sophanitkeo.editingapp.render.LayerPicture
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -74,6 +98,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.io.File
+import java.time.LocalDate
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -148,6 +173,13 @@ class PhotoEditorViewModelTest {
             exported += project to mask
             savedPhoto
         },
+        activities: ActivityServices? = null,
+        exportGif: suspend (PhotoProject, Bitmap?, UnitSystem, (Int, Int) -> Unit) -> SavedPhoto = { project, mask, gifUnits, _ ->
+            gifs += Triple(project, mask, gifUnits)
+            savedGif
+        },
+        layerMasker: SubjectMasker = SubjectMasker { SubjectMask.Unsupported },
+        makeLayerPicture: (suspend (ImageOverlay, Int) -> LayerPicture?)? = null,
     ): PhotoEditorViewModel {
         if (saved != null) projects.save(saved)
         val factory = viewModelFactory {
@@ -172,8 +204,17 @@ class PhotoEditorViewModelTest {
                     templateWords = { words },
                     masker = masker,
                     workDispatcher = dispatcher,
+                    // Each look at a layer's photo reads it afresh, as the decoder does: it's let go after.
+                    layerMasks = LayerMasks(
+                        layerMasker,
+                        decode = { uri, _ -> if (uri in gone) null else DecodedPhoto(createBitmap(40, 30), NormalizedRect.FULL) },
+                        io = dispatcher,
+                    ),
+                    makeLayerPicture = makeLayerPicture,
                     exportPhoto = exportPhoto,
+                    exportGif = exportGif,
                     now = { 5_000L },
+                    activities = activities,
                 )
             }
         }
@@ -194,6 +235,10 @@ class PhotoEditorViewModelTest {
     /** What was exported, with the athlete's mask it was given. */
     private val exported = mutableListOf<Pair<PhotoProject, Bitmap?>>()
     private val savedPhoto = SavedPhoto("content://media/external/images/media/7", "Finish line.jpg", "image/jpeg")
+
+    /** The GIFs made, with the athlete's mask and the units they were given. */
+    private val gifs = mutableListOf<Triple<PhotoProject, Bitmap?, UnitSystem>>()
+    private val savedGif = SavedPhoto("content://media/external/images/media/8", "Finish line.gif", "image/gif")
 
     private val PhotoEditorViewModel.exportStatus: PhotoExportStatus get() = exportState.value.status
 
@@ -590,6 +635,263 @@ class PhotoEditorViewModelTest {
     }
 
     @Test
+    fun `layers are drawn in another order, hidden and locked, each an undo step`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.addText("Bottom")
+        vm.addText("Top")
+        val (bottom, top) = vm.overlays.map { it.id }
+
+        vm.openLayers()
+        assertEquals(PhotoPanel.LAYERS, vm.uiState.value.panel)
+        assertNull(vm.uiState.value.selectedOverlayId)
+
+        vm.reorderLayer(bottom, 1)
+        assertEquals(listOf(top, bottom), vm.overlays.map { it.id })
+        vm.undo()
+        assertEquals(listOf(bottom, top), vm.overlays.map { it.id })
+        vm.redo()
+        assertEquals(listOf(top, bottom), vm.overlays.map { it.id })
+
+        // A hidden layer can't be picked, and stops being edited.
+        vm.selectOverlay(top)
+        vm.setLayerHidden(top, true)
+        assertEquals(setOf(top), vm.project.hiddenOverlayIds)
+        assertNull(vm.uiState.value.selectedOverlayId)
+        vm.selectOverlay(top)
+        assertNull(vm.uiState.value.selectedOverlayId)
+        vm.setLayerHidden(top, false)
+        vm.selectOverlay(top)
+        assertEquals(top, vm.uiState.value.selectedOverlayId)
+
+        // A locked layer stays where it is, but can still be changed in its panel.
+        vm.setLayerLocked(top, true)
+        val before = vm.overlays.first { it.id == top }.transform
+        vm.transformOverlay(top, Transform(centerX = 0.1f, centerY = 0.1f))
+        assertEquals(before, vm.overlays.first { it.id == top }.transform)
+        vm.undo()
+        assertTrue(vm.project.lockedOverlayIds.isEmpty())
+        vm.transformOverlay(top, Transform(centerX = 0.1f, centerY = 0.1f))
+        assertEquals(0.1f, vm.overlays.first { it.id == top }.transform.centerX)
+    }
+
+    // ---- Photo layers ---------------------------------------------------------------------------
+
+    /** Adds the photo at [uri], [width]×[height], as a layer, which is selected. */
+    private fun TestScope.addLayer(vm: PhotoEditorViewModel, uri: String, width: Int = 3000, height: Int = 2000): ImageOverlay {
+        probed[uri] = image(uri, width, height)
+        vm.addPhotos(listOf(Uri.parse(uri)))
+        advanceUntilIdle()
+        return vm.overlays.last() as ImageOverlay
+    }
+
+    private val PhotoEditorViewModel.topLayer: ImageOverlay get() = overlays.last() as ImageOverlay
+
+    @Test
+    fun `photos picked are added on top as layers, in one undo step, the top one selected`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.addText("Under")
+        val wide = "content://media/wide"
+        val tall = "content://media/tall"
+        val clip = "content://media/clip"
+        probed[wide] = image(wide, 3000, 2000)
+        probed[tall] = image(tall, 1000, 1500)
+        probed[clip] = ProbedMedia(clip, MediaKind.VIDEO, 5_000_000, MediaInfo(width = 1920, height = 1080), null)
+
+        vm.addPhotos(listOf(wide, clip, tall, "content://media/unknown").map(Uri::parse))
+        assertTrue(vm.uiState.value.addingPhotos)
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.addingPhotos)
+        // Two of the four aren't photos this phone can read: a message says so.
+        assertEquals(PhotoMessage.PhotosSkipped(2), vm.messageFlow.first())
+        val layers = vm.overlays.drop(1).map { it as ImageOverlay }
+        assertEquals(listOf(wide, tall), layers.map { it.sourceUri })
+        assertEquals(listOf(3000 to 2000, 1000 to 1500), layers.map { it.sourceWidth to it.sourceHeight })
+        assertEquals(listOf(wide, tall), kept)
+        // Each is placed on the photo, and the top one is selected, to edit.
+        assertTrue(placed.containsAll(layers.map { it.id }))
+        assertEquals(layers.last().id, vm.uiState.value.selectedOverlayId)
+        // All in one step.
+        vm.undo()
+        assertEquals(listOf("Under"), vm.overlays.map { (it as TextOverlay).text })
+        vm.redo()
+        assertEquals(layers, vm.overlays.drop(1))
+
+        // Nothing readable: nothing added.
+        vm.addPhotos(listOf(Uri.parse(clip)))
+        advanceUntilIdle()
+        assertEquals(PhotoMessage.PhotosSkipped(1), vm.messageFlow.first())
+        assertEquals(3, vm.overlays.size)
+    }
+
+    @Test
+    fun `the person is cut out of a photo layer once found, in one undo step, and it can be whole again`() = runTest(dispatcher) {
+        val runner = SamplePhoto.runnerMask(40, 30)
+        val vm = editor(layerMasker = segmenter(SubjectMask.NotReady, SubjectMask.Found(runner)))
+        val layer = addLayer(vm, "content://media/runner")
+        assertTrue(looked.isEmpty())
+
+        vm.setLayerCutOut(true)
+        runCurrent()
+        // Google Play services is getting ready: the editor looks again in a moment.
+        assertEquals(LayerCutOut(layer.id, SubjectStatus.PREPARING), vm.uiState.value.cutOut)
+        assertEquals(layer, vm.topLayer)
+        advanceUntilIdle()
+
+        assertEquals(LayerCutOut(layer.id, SubjectStatus.FOUND), vm.uiState.value.cutOut)
+        assertEquals(2, looked.size)
+        val bounds = checkNotNull(LayerPictures.personBounds(runner))
+        assertEquals(ImageLayers.setCutOut(layer, bounds), vm.topLayer)
+        vm.undo()
+        assertEquals(layer, vm.topLayer)
+        vm.redo()
+        assertTrue(vm.topLayer.cutOut)
+
+        // The whole photo again, another step; cutting it out again needs no new look: the person is kept.
+        vm.setLayerCutOut(false)
+        assertEquals(layer, vm.topLayer)
+        assertNull(vm.uiState.value.cutOut)
+        vm.setLayerCutOut(true)
+        advanceUntilIdle()
+        assertTrue(vm.topLayer.cutOut)
+        assertEquals(2, looked.size)
+    }
+
+    @Test
+    fun `a photo layer without a person, or that can't be looked at, keeps the whole photo`() = runTest(dispatcher) {
+        val vm = editor(layerMasker = segmenter(SubjectMask.NoSubject, SubjectMask.Failed))
+        val layer = addLayer(vm, "content://media/sunset")
+
+        vm.setLayerCutOut(true)
+        advanceUntilIdle()
+
+        assertEquals(LayerCutOut(layer.id, SubjectStatus.NO_SUBJECT), vm.uiState.value.cutOut)
+        assertEquals(layer, vm.topLayer)
+        // Trying again looks again.
+        vm.setLayerCutOut(true)
+        advanceUntilIdle()
+        assertEquals(LayerCutOut(layer.id, SubjectStatus.FAILED), vm.uiState.value.cutOut)
+        assertEquals(2, looked.size)
+        assertEquals(layer, vm.topLayer)
+        // Adding the photo was the only step.
+        vm.undo()
+        assertTrue(vm.overlays.isEmpty())
+        assertFalse(vm.uiState.value.canUndo)
+    }
+
+    @Test
+    fun `a photo layer is cropped on its whole photo, each change an undo step`() = runTest(dispatcher) {
+        val vm = editor()
+        val uri = "content://media/wide"
+        bitmaps[uri] = copyBitmap
+        val layer = addLayer(vm, uri, 3000, 2000)
+
+        vm.openLayerCrop()
+        assertEquals(PhotoPanel.LAYER_CROP, vm.uiState.value.panel)
+        assertEquals(layer.id, vm.uiState.value.selectedOverlayId)
+        advanceUntilIdle()
+        assertSame(copyBitmap, (vm.layerCropPhoto.value as PhotoPreviewState.Ready).photo.bitmap)
+        assertEquals(uri to PhotoEditorViewModel.LAYER_CROP_LONG_EDGE, decoded.last())
+
+        vm.setLayerCropAspect(CropAspect.RATIO_1_1)
+        val square = ImageLayers.setCropAspect(layer, CropAspect.RATIO_1_1)
+        assertEquals(square, vm.topLayer)
+
+        // Dragging the box is one step.
+        vm.changeLayerCrop(NormalizedRect(0f, 0f, 0.5f, 0.75f))
+        vm.changeLayerCrop(NormalizedRect(0.1f, 0f, 0.6f, 0.75f))
+        vm.finishContinuousEdit()
+        assertEquals(NormalizedRect(0.1f, 0f, 0.6f, 0.75f), vm.topLayer.crop.rect)
+        vm.undo()
+        assertEquals(square, vm.topLayer)
+
+        vm.resetLayerCrop()
+        assertEquals(ImageLayers.resetCrop(square), vm.topLayer)
+
+        // Picking nothing closes the crop, and lets its photo go.
+        vm.selectOverlay(null)
+        assertNull(vm.uiState.value.panel)
+        assertEquals(PhotoPreviewState.Loading, vm.layerCropPhoto.value)
+        // Undoing the layer away closes it too.
+        vm.selectOverlay(layer.id)
+        vm.openLayerCrop()
+        advanceUntilIdle()
+        repeat(3) { vm.undo() }
+        assertTrue(vm.overlays.isEmpty())
+        assertNull(vm.uiState.value.panel)
+        assertEquals(PhotoPreviewState.Loading, vm.layerCropPhoto.value)
+    }
+
+    @Test
+    fun `a layer's photo can be replaced, keeping its place and frame`() = runTest(dispatcher) {
+        val vm = editor()
+        val layer = addLayer(vm, "content://media/first", 3000, 2000)
+        vm.updateOverlay(ImageLayers.setShape(layer.copy(border = 0.05f), ImageShape.ROUNDED))
+        val framed = vm.topLayer
+        val second = "content://media/second"
+        probed[second] = image(second, 2000, 3000)
+
+        vm.replaceLayerPhoto(Uri.parse(second))
+        advanceUntilIdle()
+
+        assertEquals(ImageLayers.replace(framed, second, 2000, 3000), vm.topLayer)
+        assertEquals(framed.transform, vm.topLayer.transform)
+        assertEquals(ImageShape.ROUNDED, vm.topLayer.shape)
+        assertEquals(listOf("content://media/first", second), kept)
+        vm.undo()
+        assertEquals(framed, vm.topLayer)
+
+        // A file that isn't a photo can't take its place.
+        vm.replaceLayerPhoto(Uri.parse("content://media/unknown"))
+        advanceUntilIdle()
+        assertEquals(PhotoMessage.RelinkFailed, vm.messageFlow.first())
+        assertEquals(framed, vm.topLayer)
+    }
+
+    @Test
+    fun `photo layers whose photos can't be read are told of together, once, and tried again as the app comes back`() =
+        runTest(dispatcher) {
+            val uris = listOf("content://media/a", "content://media/b", "content://media/c")
+            val layers = uris.mapIndexed { i, uri -> ImageLayers.create("layer$i", uri, 3000, 2000, i, uris.size) }
+            // Two of the photos were deleted since the project was last open.
+            gone += uris.take(2)
+            val made = mutableListOf<String>()
+            val vm = editor(
+                saved = photo.copy(overlays = layers),
+                makeLayerPicture = { layer, _ ->
+                    made += layer.sourceUri
+                    if (layer.sourceUri in gone) null else LayerPicture(createBitmap(20, 10), RectF(0f, 0f, 20f, 10f))
+                },
+            )
+
+            assertEquals(setOf("layer0", "layer1"), vm.layerPictures.unreadable.value)
+            assertNotNull(vm.layerPictures.picture(vm.topLayer))
+            assertEquals(PhotoMessage.LayersUnreadable(2), vm.messageFlow.first())
+            // Edits don't say it again, nor try the photos again.
+            vm.transformOverlay("layer0", Transform(centerX = 0.3f, centerY = 0.3f))
+            vm.finishContinuousEdit()
+            advanceUntilIdle()
+            assertEquals(3, made.size)
+
+            // Back from the gallery, one of them is there again.
+            gone.remove(uris[0])
+            vm.checkPhoto()
+            advanceUntilIdle()
+            assertEquals(setOf("layer1"), vm.layerPictures.unreadable.value)
+            assertNotNull(vm.layerPictures.picture(vm.overlays[0] as ImageOverlay))
+            assertEquals(5, made.size)
+
+            // Another one was deleted while the app was away: it's told of, and shows only where it goes, as it would
+            // in the saved photo.
+            gone += uris[2]
+            vm.checkPhoto()
+            advanceUntilIdle()
+            assertEquals(setOf("layer1", "layer2"), vm.layerPictures.unreadable.value)
+            assertNull(vm.layerPictures.picture(vm.topLayer))
+            assertEquals(PhotoMessage.LayersUnreadable(1), vm.messageFlow.first())
+        }
+
+    @Test
     fun `changes are saved after a pause and when the editor closes`() = runTest(dispatcher) {
         val vm = editor()
 
@@ -842,5 +1144,221 @@ class PhotoEditorViewModelTest {
         assertFalse(vm.uiState.value.canUndo)
         advanceUntilIdle()
         assertEquals(png, (projects.load("p1") as PhotoProject).export)
+    }
+
+    // ---- Watch activity -------------------------------------------------------------------------
+
+    /** Garmin Connect, not connected: activities come from files here. */
+    private class NoGarmin : GarminSource {
+        override val connected = MutableStateFlow(false)
+
+        override suspend fun connect(key: String) = throw GarminException(GarminProblem.KEY_REJECTED)
+
+        override suspend fun disconnect() = Unit
+
+        override suspend fun activities(start: Int, limit: Int, from: LocalDate?, to: LocalDate?): List<GarminActivity> = emptyList()
+
+        override suspend fun download(id: Long): ByteArray = throw GarminException(GarminProblem.NOT_FOUND)
+    }
+
+    /** Links the test run, picked as a file. */
+    private fun activityServices() = ActivityServices(
+        garmin = NoGarmin(),
+        store = ActivityStore({ File(tmp.root, "projects/$it") }, dispatcher),
+        readFile = { ActivityPicker.PickedFile("Morning run.fit", TestFit.run()) },
+    )
+
+    private suspend fun TestScope.linked(saved: PhotoProject): PhotoEditorViewModel {
+        val vm = editor(saved = saved, activities = activityServices())
+        vm.openActivity()
+        assertTrue(vm.activityPicker!!.state.value.open)
+        vm.pickActivityFile(Uri.parse("content://files/run"))
+        advanceUntilIdle()
+        return vm
+    }
+
+    private fun StatsOverlay.values(): List<Double?> = fields.map { it.value }
+
+    @Test
+    fun linksAWatchActivityAndAddsItsTotalsTheMomentAndTheRoute() = runTest(dispatcher) {
+        // Taken 2:05 into the run.
+        val vm = linked(photo.copy(takenAtEpochMs = TestFit.START_MS + 125_000))
+
+        assertEquals("Morning run", vm.project.activity!!.name)
+        assertEquals(PhotoPanel.ACTIVITY, vm.uiState.value.panel)
+        assertNotNull(vm.uiState.value.activityTrack)
+        assertEquals(PhotoMessage.ActivityLinked, vm.messageFlow.first())
+        assertEquals(125_000L, vm.activityTimerAtPhoto())
+
+        vm.addActivityTotals()
+        val totals = vm.overlays.last() as StatsOverlay
+        assertEquals("Morning run", totals.title)
+        assertEquals(listOf(StatType.DISTANCE, StatType.TIME, StatType.PACE, StatType.HEART_RATE), totals.fields.map { it.stat })
+        listOf(1620.0, 540.0, 1000.0 / 3, 144.0).zip(totals.values()).forEach { (expected, value) ->
+            assertEquals(expected, value!!, 1e-6)
+        }
+
+        vm.addActivityMoment()
+        val momentStats = vm.overlays.last() as StatsOverlay
+        val moment = momentStats.values()
+        assertEquals(375.0, moment[0]!!, 0.5)
+        assertEquals(125.0, moment[1]!!, 0.5)
+        assertEquals(1000.0 / 3, moment[2]!!, 1.0)
+        assertEquals(142.0, moment[3]!!, 0.5)
+
+        vm.addActivityRoute(RouteStyle.MAP)
+        assertEquals(RouteStyle.MAP, (vm.overlays.last() as RouteOverlay).style)
+        assertEquals(3, placed.size)
+
+        // The stats were filled in for the photo and stay; the route goes with the activity.
+        vm.unlinkActivity()
+        assertNull(vm.project.activity)
+        assertEquals(listOf(totals.id, momentStats.id), vm.overlays.map { it.id })
+        assertTrue(vm.overlays.none { it is RouteOverlay })
+        assertNull(vm.uiState.value.panel)
+        assertNull(vm.uiState.value.activityTrack)
+    }
+
+    @Test
+    fun placesThePhotoByTheWatchTimer() = runTest(dispatcher) {
+        val vm = linked(photo.copy(takenAtEpochMs = TestFit.START_MS + 125_000))
+
+        vm.syncActivityAt(timerMs = 200_000)
+        assertEquals(200_000L, vm.activityTimerAtPhoto())
+
+        vm.resetActivitySync()
+        assertEquals(125_000L, vm.activityTimerAtPhoto())
+
+        vm.setActivityOffset(-5_000)
+        assertEquals(120_000L, vm.activityTimerAtPhoto())
+
+        vm.undo()
+        vm.undo()
+        assertEquals(200_000L, vm.activityTimerAtPhoto())
+    }
+
+    @Test
+    fun aPhotoWithoutATimeCanBePlacedByTheWatchTimer() = runTest(dispatcher) {
+        val vm = linked(photo)
+        assertNull(vm.activityTimerAtPhoto())
+        vm.addActivityMoment()
+        assertTrue(vm.overlays.isEmpty())
+
+        vm.syncActivityAt(timerMs = 100_000)
+
+        assertEquals(100_000L, vm.activityTimerAtPhoto())
+        vm.addActivityMoment()
+        assertEquals(300.0, (vm.overlays.single() as StatsOverlay).values()[0]!!, 0.5)
+    }
+
+    @Test
+    fun saysWhenTheWatchTimerNeverShowedATime() = runTest(dispatcher) {
+        val vm = linked(photo.copy(takenAtEpochMs = TestFit.START_MS + 125_000))
+        assertEquals(PhotoMessage.ActivityLinked, vm.messageFlow.first())
+
+        vm.syncActivityAt(timerMs = 60 * 60_000)
+
+        assertEquals(PhotoMessage.ActivityTimeNotFound, vm.messageFlow.first())
+        assertEquals(125_000L, vm.activityTimerAtPhoto())
+    }
+
+    @Test
+    fun aRouteStickerShowsTheRunsDistancePaceAndTime() = runTest(dispatcher) {
+        val vm = linked(photo.copy(takenAtEpochMs = TestFit.START_MS + 125_000))
+        assertTrue(vm.project.activity!!.hasRoute)
+
+        vm.addActivityRouteSticker()
+
+        val sticker = vm.overlays.single() as RouteStickerOverlay
+        assertEquals(listOf(StatType.DISTANCE, StatType.PACE, StatType.TIME), sticker.fields.map { it.stat })
+        listOf(1620.0, 1000.0 / 3, 540.0).zip(sticker.fields).forEach { (expected, field) ->
+            assertEquals(expected, field.value!!, 1e-6)
+        }
+        assertEquals(UnitSystem.METRIC, sticker.units)
+        assertEquals(listOf(sticker.id), placed)
+        assertEquals(sticker.id, vm.uiState.value.selectedOverlayId)
+
+        // It goes with the activity.
+        vm.unlinkActivity()
+        assertTrue(vm.overlays.isEmpty())
+    }
+
+    @Test
+    fun savesTheRouteAsAGifAndSaysHowFarItHasGot() = runTest(dispatcher) {
+        val drawing = CompletableDeferred<Unit>()
+        val vm = editor(
+            saved = photo.copy(takenAtEpochMs = TestFit.START_MS + 125_000),
+            units = UnitSystem.IMPERIAL,
+            activities = activityServices(),
+            exportGif = { project, mask, units, onFrame ->
+                onFrame(30, PhotoGif.FRAMES)
+                drawing.await()
+                gifs += Triple(project, mask, units)
+                savedGif
+            },
+        )
+        // Not without an activity.
+        vm.openGifExport()
+        assertFalse(vm.exportState.value.sheetOpen)
+        vm.openActivity()
+        vm.pickActivityFile(Uri.parse("content://files/run"))
+        advanceUntilIdle()
+        vm.addActivityRouteSticker()
+
+        vm.openGifExport()
+        assertTrue(vm.exportState.value.sheetOpen)
+        assertEquals(PhotoFormat.GIF, vm.project.export.format)
+        vm.startExport()
+        assertEquals(PhotoExportStatus.Drawing(0, PhotoGif.FRAMES), vm.exportStatus)
+        assertTrue(vm.exportStatus.isBusy)
+        runCurrent()
+        assertEquals(PhotoExportStatus.Drawing(30, PhotoGif.FRAMES), vm.exportStatus)
+        // Closed and opened again while it's drawn, the sheet still shows how far it has got.
+        vm.closeExport()
+        vm.openExport()
+        assertEquals(PhotoExportStatus.Drawing(30, PhotoGif.FRAMES), vm.exportStatus)
+
+        drawing.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(PhotoExportStatus.Done(savedGif), vm.exportStatus)
+        assertEquals(listOf(Triple(vm.project, null, UnitSystem.IMPERIAL)), gifs)
+        assertTrue(exported.isEmpty())
+    }
+
+    @Test
+    fun aGifOfTheStickerAloneDoesNotWaitForTheAthlete() = runTest(dispatcher) {
+        val vm = editor(
+            saved = photo.copy(focus = FocusEffect(FocusMode.SPOTLIGHT)),
+            masker = SubjectMasker { CompletableDeferred<SubjectMask>().await() },
+            activities = activityServices(),
+        )
+        vm.openActivity()
+        vm.pickActivityFile(Uri.parse("content://files/run"))
+        advanceUntilIdle()
+        vm.setExportSettings(vm.project.export.copy(format = PhotoFormat.GIF, gif = GifSettings(GifStyle.SEE_THROUGH)))
+
+        vm.openExport()
+        vm.startExport()
+        advanceUntilIdle()
+
+        assertEquals(PhotoExportStatus.Done(savedGif), vm.exportStatus)
+        assertNull(gifs.single().second)
+    }
+
+    @Test
+    fun aGifChosenBeforeTheActivityWentIsSavedAsAPhoto() = runTest(dispatcher) {
+        val vm = linked(photo)
+        vm.openGifExport()
+        vm.closeExport()
+        vm.unlinkActivity()
+        assertEquals(PhotoFormat.GIF, vm.project.export.format)
+
+        vm.openExport()
+        vm.startExport()
+        assertEquals(PhotoExportStatus.Saving, vm.exportStatus)
+        advanceUntilIdle()
+
+        assertEquals(PhotoExportStatus.Done(savedPhoto), vm.exportStatus)
+        assertTrue(gifs.isEmpty())
     }
 }

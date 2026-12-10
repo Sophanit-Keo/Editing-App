@@ -2,17 +2,20 @@ package io.github.sophanitkeo.editingapp.core.timeline
 
 import io.github.sophanitkeo.editingapp.core.model.Clip
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import io.github.sophanitkeo.editingapp.core.render.ClipMotion
+import io.github.sophanitkeo.editingapp.core.render.SpeedRamp
 import kotlin.math.roundToLong
 
 /**
  * Conversions between timeline time (what the viewer sees) and source time (a position inside a
  * clip's media file). Clips play back to back on the main track, each lasting
- * `(trimEndUs - trimStartUs) / speed`.
+ * `(trimEndUs - trimStartUs) / speed`, or as long as its speed ramp makes it (see [SpeedRamp]).
  */
 object TimelineMath {
 
     /** How long [clip] lasts on the timeline. */
-    fun durationUs(clip: Clip): Long = (clip.sourceLengthUs / clip.speed.toDouble()).roundToLong()
+    fun durationUs(clip: Clip): Long =
+        SpeedRamp.of(clip)?.durationUs ?: (clip.sourceLengthUs / clip.speed.toDouble()).roundToLong()
 
     fun totalDurationUs(clips: List<Clip>): Long = clips.sumOf { durationUs(it) }
 
@@ -47,8 +50,7 @@ object TimelineMath {
     ) {
         /** The matching position in the clip's source (for images: time since the image appeared). */
         val sourceUs: Long
-            get() = (clip.trimStartUs + (offsetUs * clip.speed.toDouble()).roundToLong())
-                .coerceIn(clip.trimStartUs, clip.trimEndUs)
+            get() = ClipMotion.sourceUs(clip, offsetUs).coerceIn(clip.trimStartUs, clip.trimEndUs)
     }
 
     /**
@@ -85,7 +87,7 @@ object TimelineMath {
         for (clip in clips) {
             if (clip.id == clipId) {
                 val clamped = sourceUs.coerceIn(clip.trimStartUs, clip.trimEndUs)
-                return start + ((clamped - clip.trimStartUs) / clip.speed.toDouble()).roundToLong()
+                return start + ClipMotion.offsetUs(clip, clamped)
             }
             start += durationUs(clip)
         }

@@ -65,6 +65,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -81,7 +82,9 @@ import coil3.video.videoFrameMicros
 import io.github.sophanitkeo.editingapp.R
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.Clip
+import io.github.sophanitkeo.editingapp.core.render.SpeedRamp
 import io.github.sophanitkeo.editingapp.core.sports.DurationFormat
+import io.github.sophanitkeo.editingapp.core.timeline.MotionEdits
 import io.github.sophanitkeo.editingapp.feature.videoeditor.TrimEdge
 import io.github.sophanitkeo.editingapp.ui.theme.BrandColors
 import kotlinx.coroutines.CoroutineScope
@@ -138,9 +141,13 @@ private const val DEFAULT_DP_PER_SECOND = 48f
 private const val MIN_DP_PER_SECOND = 2f
 private const val MAX_DP_PER_SECOND = 800f
 
+/** Ruler labels kept measured: more than fit across a wide screen at [MinLabelSpacing], with room to scroll. */
+private const val RULER_LABEL_CACHE = 32
+
 /**
  * The editor's timeline: a strip of clip thumbnails under a fixed playhead in the middle, below it a lane or more of
- * overlay bars, and at the bottom the music lane.
+ * overlay bars, then the music lane, and at the bottom the voice-over lane while there are voice-overs or one is
+ * being recorded.
  *
  * - Drag to scrub (with fling), pinch to zoom, tap the ruler to jump there.
  * - Tap a clip or an overlay to select it; tap empty space to deselect.
@@ -148,8 +155,8 @@ private const val MAX_DP_PER_SECOND = 800f
  *   of the clips it plays on.
  * - Drag the handles of the selected clip to trim it, or of the selected overlay to change when it shows. Overlay
  *   ends snap to the playhead.
- * - Long-press a clip, then drag, to move it; long-press an overlay, then drag, to move it in time.
- * - Tap the music lane to edit the song, or to choose one.
+ * - Long-press a clip, then drag, to move it; long-press an overlay or a voice-over, then drag, to move it in time.
+ * - Tap the music lane to edit the song, or to choose one. Tap a voice-over to select it.
  *
  * Clips whose file is in [missingMedia] show as striped gaps marked "missing". The cut after the clip
  * [selectedCutClipId] is ringed: the transition panel is open on it.
@@ -180,13 +187,21 @@ fun Timeline(
     musicSelected: Boolean = false,
     musicActions: MusicLaneActions = MusicLaneActions(),
     missingMedia: Set<String> = emptySet(),
+    /** When the selected clip's keyframes are, in order: diamonds along its strip. */
+    selectedClipKeyframes: List<Long> = emptyList(),
+    voices: List<VoiceBar> = emptyList(),
+    selectedVoiceId: String? = null,
+    voiceActions: VoiceLaneActions = VoiceLaneActions(),
+    /** Where the voice-over being recorded started, while one is: a bar grows from there to the playhead. */
+    recordingFromUs: Long? = null,
 ) {
     val density = LocalDensity.current
     var dpPerSecond by rememberSaveable { mutableFloatStateOf(DEFAULT_DP_PER_SECOND) }
     var reorder by remember { mutableStateOf<ReorderLayout?>(null) }
     val description = stringResource(R.string.timeline_description)
     val laneCount = remember(overlayBars) { overlayBars.maxOfOrNull { it.lane + 1 } ?: 0 }
-    val height by animateDpAsState(timelineHeight(laneCount), label = "timeline height")
+    val voiceLane = voices.isNotEmpty() || recordingFromUs != null
+    val height by animateDpAsState(timelineHeight(laneCount, voiceLane), label = "timeline height")
     val lanes = remember(laneCount, density) {
         with(density) {
             val pitch = lanePitch(laneCount)
@@ -197,6 +212,7 @@ fun Timeline(
     val musicTop by animateDpAsState(musicLaneTop(laneCount), label = "music lane")
     val musicTopPx = with(density) { musicTop.toPx() }
     val musicBarPx = with(density) { (LanePitch - LaneGap).toPx() }
+    val voiceTopPx = musicTopPx + with(density) { LanePitch.toPx() }
 
     BoxWithConstraints(
         modifier
@@ -226,10 +242,14 @@ fun Timeline(
             bars = overlayBars,
             lanes = lanes,
             selectedOverlayId = selectedOverlayId,
+            selectedClipKeyframes = selectedClipKeyframes,
             overlayActions = overlayActions,
             musicTopPx = musicTopPx,
             hasMusic = music != null,
             musicActions = musicActions,
+            voiceTopPx = voiceTopPx.takeIf { voiceLane },
+            voices = voices,
+            voiceActions = voiceActions,
         )
 
         Box(
@@ -243,9 +263,10 @@ fun Timeline(
             TimelineBackground(geometry, playheadUs, showClips = reorderNow == null, missingMedia)
             if (reorderNow == null) {
                 ThumbnailStrip(geometry, playheadUs, missingMedia)
-                TimelineForeground(geometry, playheadUs, selectedClipId, selectedCutClipId, missingMedia)
+                TimelineForeground(geometry, playheadUs, selectedClipId, selectedCutClipId, missingMedia, selectedClipKeyframes)
                 if (lanes.count > 0) OverlayLanes(geometry, overlayBars, lanes, playheadUs, selectedOverlayId)
                 MusicLane(geometry, music, musicSelected, musicTopPx, musicBarPx, playheadUs)
+                if (voiceLane) VoiceLane(geometry, voices, selectedVoiceId, recordingFromUs, voiceTopPx, musicBarPx, playheadUs)
             } else {
                 ReorderStrip(clips, reorderNow)
             }
@@ -271,8 +292,12 @@ private fun lanePitch(count: Int): Dp = if (count <= 0) LanePitch else minOf(Lan
 /** Where the music lane starts: under [laneCount] overlay lanes. */
 private fun musicLaneTop(laneCount: Int): Dp = LanesTop + lanePitch(laneCount) * laneCount
 
-/** Height of the timeline with [laneCount] overlay lanes: ruler, clip strip, overlay lanes and the music lane. */
-fun timelineHeight(laneCount: Int): Dp = musicLaneTop(laneCount) + LanePitch + LanesBottomPadding
+/**
+ * Height of the timeline with [laneCount] overlay lanes: ruler, clip strip, overlay lanes, the music lane and, with
+ * [voiceLane], the voice-over lane.
+ */
+fun timelineHeight(laneCount: Int, voiceLane: Boolean = false): Dp =
+    musicLaneTop(laneCount) + LanePitch * (if (voiceLane) 2 else 1) + LanesBottomPadding
 
 // ---- Drawing --------------------------------------------------------------------------------------
 
@@ -283,7 +308,8 @@ private fun TimelineBackground(
     showClips: Boolean,
     missingMedia: Set<String>,
 ) {
-    val textMeasurer = rememberTextMeasurer()
+    // Room for every label in view, so playback measures each label once rather than at every frame.
+    val textMeasurer = rememberTextMeasurer(cacheSize = RULER_LABEL_CACHE)
     val tickColor = MaterialTheme.colorScheme.onSurfaceVariant
     val clipColor = MaterialTheme.colorScheme.surfaceVariant
     val missingColor = MaterialTheme.colorScheme.errorContainer
@@ -336,7 +362,10 @@ private fun DrawScope.drawRuler(
         val x = geometry.xOf(t, playheadUs)
         drawLine(tickColor, Offset(x, baseline - 6.dp.toPx()), Offset(x, baseline), strokeWidth = 1.dp.toPx())
         val label = DurationFormat.formatUs(t, showTenths = step < 1_000_000)
-        drawText(textMeasurer, label, Offset(x + 3.dp.toPx(), 2.dp.toPx()), labelStyle)
+        // Measured for no width in particular: limited to the room left at its place, a label would be measured anew
+        // at every frame as it moves, and wrap at the right edge.
+        val layout = textMeasurer.measure(label, labelStyle, softWrap = false, maxLines = 1)
+        drawText(layout, topLeft = Offset(x + 3.dp.toPx(), 2.dp.toPx()))
         // A dot halfway to the next label.
         val mid = geometry.xOf(t + step / 2, playheadUs)
         if (t + step / 2 <= geometry.totalUs) {
@@ -393,8 +422,8 @@ private fun ThumbnailImage(tile: ThumbnailTile, geometry: TimelineGeometry, play
 }
 
 /**
- * Transitions, speed and badge labels, the mute and missing marks, the selected clip's frame and trim handles, and
- * the cuts' buttons.
+ * Transitions, speed and badge labels, the mute and missing marks, the selected clip's frame, trim handles and
+ * keyframes, and the cuts' buttons.
  */
 @Composable
 private fun TimelineForeground(
@@ -403,6 +432,7 @@ private fun TimelineForeground(
     selectedClipId: String?,
     selectedCutClipId: String?,
     missingMedia: Set<String>,
+    selectedClipKeyframes: List<Long>,
 ) {
     val textMeasurer = rememberTextMeasurer()
     val mutedIcon = rememberVectorPainter(Icons.AutoMirrored.Filled.VolumeOff)
@@ -413,6 +443,13 @@ private fun TimelineForeground(
     val labelStyle = TextStyle(color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
     val missingLabel = stringResource(R.string.timeline_clip_missing)
     val missingStyle = TextStyle(color = onMissing, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+    // Measured when the clips change, not at every frame of playback: each clip's label, by its index, and the
+    // missing mark's.
+    val labels = remember(geometry.clips, labelStyle, textMeasurer) {
+        val measured = HashMap<String, TextLayoutResult>()
+        geometry.clips.map { clip -> clipLabel(clip)?.let { measured.getOrPut(it) { textMeasurer.measure(it, labelStyle) } } }
+    }
+    val missingText = remember(missingLabel, missingStyle, textMeasurer) { textMeasurer.measure(missingLabel, missingStyle) }
     Canvas(Modifier.fillMaxSize()) {
         val playhead = playheadUs()
         val top = TrackTop.toPx()
@@ -431,16 +468,14 @@ private fun TimelineForeground(
                     translate(x, top + (height - iconSize) / 2) {
                         with(missingIcon) { draw(Size(iconSize, iconSize), colorFilter = ColorFilter.tint(onMissing)) }
                     }
-                    val text = textMeasurer.measure(missingLabel, missingStyle)
                     val textX = x + iconSize + pad
-                    if (minOf(right, size.width) - textX > text.size.width + pad) {
-                        drawText(text, topLeft = Offset(textX, top + (height - text.size.height) / 2))
+                    if (minOf(right, size.width) - textX > missingText.size.width + pad) {
+                        drawText(missingText, topLeft = Offset(textX, top + (height - missingText.size.height) / 2))
                     }
                 }
             }
-            val label = clipLabel(clip)
-            if (label != null) {
-                val layout = textMeasurer.measure(label, labelStyle)
+            val layout = labels[index]
+            if (layout != null) {
                 val boxWidth = layout.size.width + 2 * pad
                 if (right - left > boxWidth + 2 * pad) {
                     val x = maxOf(left, 0f) + pad
@@ -473,6 +508,17 @@ private fun TimelineForeground(
             val grip = 16.dp.toPx()
             listOf(left - handle / 2, right + handle / 2).forEach { x ->
                 drawLine(onAccent, Offset(x, top + (height - grip) / 2), Offset(x, top + (height + grip) / 2), 2.dp.toPx())
+            }
+            // Its keyframes are diamonds along its bottom edge; the one at the playhead is lit.
+            val half = 5.dp.toPx()
+            val middle = top + height - half - 3.dp.toPx()
+            val outline = 1.dp.toPx()
+            selectedClipKeyframes.forEach { atUs ->
+                val x = geometry.xOf(atUs, playhead)
+                if (x < -half || x > size.width + half) return@forEach
+                val diamond = diamond(x, middle, half)
+                drawPath(diamond, if (abs(atUs - playhead) <= MotionEdits.KEYFRAME_REACH_US) accent else Color.White)
+                drawPath(diamond, KeyframeInk, style = Stroke(outline))
             }
         }
         drawCuts(geometry, playhead, selectedIndex.takeIf { it >= 0 }, selectedCutClipId, accent)
@@ -555,6 +601,18 @@ private fun transitionMark(center: Offset, halfWidth: Float, halfHeight: Float, 
 
 private val CutInk = Color(0xFF121212)
 
+/** The outline of keyframe diamonds, so they read on any bar color. */
+private val KeyframeInk = Color(0xCC000000)
+
+/** A keyframe: a diamond around [x], [y], [half] across and down from its middle to its corners. */
+private fun diamond(x: Float, y: Float, half: Float): Path = Path().apply {
+    moveTo(x, y - half)
+    lineTo(x + half, y)
+    lineTo(x, y + half)
+    lineTo(x - half, y)
+    close()
+}
+
 /** The overlay bars: faint lanes along the video, a bar per overlay, and the selected one's frame and handles. */
 @Composable
 private fun OverlayLanes(
@@ -585,6 +643,8 @@ private fun OverlayLanes(
             }
         }
         val pad = 4.dp.toPx()
+        // Half a keyframe diamond's height, and width.
+        val half = barHeight * 0.32f
         val shown = bars.filter { bar ->
             bar.lane < lanes.count &&
                 geometry.xOf(bar.endUs, playhead) >= 0 &&
@@ -600,10 +660,14 @@ private fun OverlayLanes(
             drawRoundRect(bar.color, Offset(left, top), Size(width, barHeight), radius, style = Stroke(1.dp.toPx()))
             val label = labels[bar.id]
             if (label != null && label.size.height <= barHeight) {
-                // The label stays in view while the bar's start scrolls off to the left.
+                // The label stays in view while the bar's start scrolls off to the left. A keyframe at the start
+                // comes first.
                 val visibleLeft = maxOf(left, 0f)
+                val key = bar.keyframes.firstOrNull()?.let { geometry.xOf(it, playhead) }
+                val keyAtStart = key != null && key - half <= visibleLeft + pad && key + half > visibleLeft
+                val labelLeft = if (keyAtStart) key + half + pad / 2 else visibleLeft + pad
                 clipRect(visibleLeft, top, minOf(right, size.width), top + barHeight) {
-                    drawText(label, topLeft = Offset(visibleLeft + pad, top + (barHeight - label.size.height) / 2))
+                    drawText(label, topLeft = Offset(labelLeft, top + (barHeight - label.size.height) / 2))
                 }
             }
         }
@@ -619,6 +683,21 @@ private fun OverlayLanes(
             val grip = barHeight / 2
             listOf(left - handle / 2, right + handle / 2).forEach { x ->
                 drawLine(onAccent, Offset(x, top + (barHeight - grip) / 2), Offset(x, top + (barHeight + grip) / 2), 1.5.dp.toPx())
+            }
+        }
+        // Keyframes are diamonds across the middle of their bar; the selected overlay's one at the playhead is lit.
+        val outline = 1.dp.toPx()
+        shown.forEach { bar ->
+            if (bar.keyframes.isEmpty()) return@forEach
+            val middle = lanes.top(bar.lane) + barHeight / 2
+            val lit = bar.id == selectedOverlayId
+            bar.keyframes.forEach { atUs ->
+                val x = geometry.xOf(atUs, playhead)
+                if (x < -half || x > size.width + half) return@forEach
+                val here = lit && abs(atUs - playhead) <= MotionEdits.KEYFRAME_REACH_US
+                val diamond = diamond(x, middle, half)
+                drawPath(diamond, if (here) accent else Color.White)
+                drawPath(diamond, KeyframeInk, style = Stroke(outline))
             }
         }
         // Points sit on the bottom edge of their bar, under its label and into the gap below, on top of everything:
@@ -641,9 +720,20 @@ private fun OverlayLanes(
 private fun clipLabel(clip: Clip): String? {
     val parts = buildList {
         clip.badge?.let { add(badgeLabel(it)) }
-        if (!clip.isImage && clip.speed != 1f) add(speedLabel(clip.speed))
+        speedRangeLabel(clip)?.let(::add)
     }
     return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+}
+
+/** `2×` for a clip at one speed but normal, `0.3×–2×` for a ramp, from its slowest to its fastest; else null. */
+internal fun speedRangeLabel(clip: Clip): String? {
+    if (clip.isImage) return null
+    val ramp = SpeedRamp.of(clip) ?: return if (clip.speed != 1f) speedLabel(clip.speed) else null
+    return when {
+        ramp.slowest != ramp.fastest -> "${speedLabel(ramp.slowest)}–${speedLabel(ramp.fastest)}"
+        ramp.slowest != 1f -> speedLabel(ramp.slowest)
+        else -> null
+    }
 }
 
 private fun badgeLabel(badge: Badge): String = when (badge) {
@@ -722,7 +812,7 @@ private fun ReorderStrip(clips: List<Clip>, layout: ReorderLayout) {
 private enum class GestureKind { TAP, LONG_PRESS, DRAG }
 
 /** The parts of the timeline, top to bottom. */
-private enum class Region { RULER, CLIPS, LANES, MUSIC }
+private enum class Region { RULER, CLIPS, LANES, MUSIC, VOICES }
 
 @Composable
 private fun rememberTimelineGestures(
@@ -742,10 +832,14 @@ private fun rememberTimelineGestures(
     bars: List<OverlayBar>,
     lanes: LaneLayout,
     selectedOverlayId: String?,
+    selectedClipKeyframes: List<Long>,
     overlayActions: OverlayBarActions,
     musicTopPx: Float,
     hasMusic: Boolean,
     musicActions: MusicLaneActions,
+    voiceTopPx: Float?,
+    voices: List<VoiceBar>,
+    voiceActions: VoiceLaneActions,
 ): TimelineGestures {
     val scope = rememberCoroutineScope()
     val decay = rememberSplineBasedDecay<Float>()
@@ -769,11 +863,15 @@ private fun rememberTimelineGestures(
         bars = bars,
         lanes = lanes,
         selectedOverlayId = selectedOverlayId,
+        selectedClipKeyframes = selectedClipKeyframes,
         overlay = overlayActions,
         onSnap = { haptics.performHapticFeedback(HapticFeedbackType.SegmentTick) },
         musicTopPx = musicTopPx,
         hasMusic = hasMusic,
         music = musicActions,
+        voiceTopPx = voiceTopPx,
+        voices = voices,
+        voice = voiceActions,
     )
     val latest by rememberUpdatedState(state)
     return remember(scope, decay, density) {
@@ -800,12 +898,21 @@ private class TimelineGestureState(
     val bars: List<OverlayBar>,
     val lanes: LaneLayout,
     val selectedOverlayId: String?,
+    val selectedClipKeyframes: List<Long>,
     val overlay: OverlayBarActions,
     val onSnap: () -> Unit,
     val musicTopPx: Float,
     val hasMusic: Boolean,
     val music: MusicLaneActions,
-)
+    /** Where the voice-over lane starts; null while there's none. */
+    val voiceTopPx: Float?,
+    val voices: List<VoiceBar>,
+    val voice: VoiceLaneActions,
+) {
+    /** When the selected overlay's keyframes are, or the selected clip's. */
+    fun selectedKeyframes(): List<Long> =
+        if (selectedOverlayId != null) bars.firstOrNull { it.id == selectedOverlayId }?.keyframes.orEmpty() else selectedClipKeyframes
+}
 
 /**
  * One gesture handler for the whole timeline, so a touch is exactly one of: trim, tap, reorder, move an overlay or
@@ -832,6 +939,7 @@ private class TimelineGestures(
         val playhead = state.playheadUs()
         val (x, y) = down.position
         val region = when {
+            state.voiceTopPx != null && y >= state.voiceTopPx - LaneGap.px() -> Region.VOICES
             y >= state.musicTopPx - LaneGap.px() -> Region.MUSIC
             state.lanes.laneAt(y) != null -> Region.LANES
             y >= TrackTop.px() - HandleSlop.px() -> Region.CLIPS
@@ -863,6 +971,7 @@ private class TimelineGestures(
         } else {
             null
         }
+        val voice = if (region == Region.VOICES) voiceBarAt(state.voices, geometry, x, playhead, MinBarTouchWidth.px()) else null
         when (awaitGestureKind(down)) {
             GestureKind.TAP -> {
                 endScrub()
@@ -884,6 +993,12 @@ private class TimelineGestures(
                     }
                     Region.LANES -> if (bar != null) {
                         state.overlay.onSelect(bar.id)
+                    } else {
+                        state.overlay.onSelect(null)
+                        state.onSelectClip(null)
+                    }
+                    Region.VOICES -> if (voice != null) {
+                        state.voice.onSelect(voice.id)
                     } else {
                         state.overlay.onSelect(null)
                         state.onSelectClip(null)
@@ -915,6 +1030,10 @@ private class TimelineGestures(
                     bar != null -> {
                         endScrub()
                         moveBar(down, bar, geometry, playhead)
+                    }
+                    voice != null -> {
+                        endScrub()
+                        moveVoice(down, voice, geometry, playhead)
                     }
                     else -> scrubAndZoom(down)
                 }
@@ -950,7 +1069,7 @@ private class TimelineGestures(
             val event = awaitPointerEvent()
             val change = event.changes.firstOrNull { it.id == down.id }
             if (change == null || !change.pressed) break
-            val deltaUs = ((change.position.x - down.position.x) / pxPerUs * clip.speed).roundToLong()
+            val deltaUs = trimDeltaUs(clip, edge, (change.position.x - down.position.x) / pxPerUs)
             if (deltaUs != lastDeltaUs) {
                 lastDeltaUs = deltaUs
                 when (edge) {
@@ -1005,31 +1124,63 @@ private class TimelineGestures(
         current().onLongPress()
         current().overlay.onGrab(bar.id)
         val length = bar.endUs - bar.startUs
-        val latestStart = (geometry.totalUs - length).coerceAtLeast(0)
+        dragInTime(down, bar.startUs, length, geometry, playheadUs) { start ->
+            current().overlay.onTiming(bar.id, start, start + length)
+        }
+        current().overlay.onTimingEnd()
+    }
+
+    /** Moves a voice-over in time. Either end snaps to the playhead. */
+    private suspend fun AwaitPointerEventScope.moveVoice(
+        down: PointerInputChange,
+        voice: VoiceBar,
+        geometry: TimelineGeometry,
+        playheadUs: Long,
+    ) {
+        current().onLongPress()
+        current().voice.onGrab(voice.id)
+        dragInTime(down, voice.startUs, voice.endUs - voice.startUs, geometry, playheadUs) { start ->
+            current().voice.onMove(voice.id, start)
+        }
+        current().voice.onMoveEnd()
+    }
+
+    /**
+     * Follows the finger from [down], moving something [lengthUs] long that started at [startUs]: [onMove] gets each
+     * new start, as far as it stays in the video. Either end snaps to the playhead.
+     */
+    private suspend fun AwaitPointerEventScope.dragInTime(
+        down: PointerInputChange,
+        startUs: Long,
+        lengthUs: Long,
+        geometry: TimelineGeometry,
+        playheadUs: Long,
+        onMove: (Long) -> Unit,
+    ) {
+        val latestStart = (geometry.totalUs - lengthUs).coerceAtLeast(0)
         val snapUs = (SnapDistance.px() / geometry.pxPerUs).roundToLong()
         var snapped = false
-        var last = bar.startUs
+        var last = startUs
         while (true) {
             val event = awaitPointerEvent()
             val change = event.changes.firstOrNull { it.id == down.id }
             if (change == null || !change.pressed) break
             val deltaUs = ((change.position.x - down.position.x) / geometry.pxPerUs).roundToLong()
-            val moved = bar.startUs + deltaUs
+            val moved = startUs + deltaUs
             val start = when {
                 abs(moved - playheadUs) <= snapUs -> playheadUs
-                abs(moved + length - playheadUs) <= snapUs -> playheadUs - length
+                abs(moved + lengthUs - playheadUs) <= snapUs -> playheadUs - lengthUs
                 else -> moved
             }.coerceIn(0, latestStart)
-            val snapNow = start == playheadUs || start + length == playheadUs
+            val snapNow = start == playheadUs || start + lengthUs == playheadUs
             if (snapNow && !snapped) current().onSnap()
             snapped = snapNow
             if (start != last) {
                 last = start
-                current().overlay.onTiming(bar.id, start, start + length)
+                onMove(start)
             }
             change.consume()
         }
-        current().overlay.onTimingEnd()
     }
 
     private suspend fun AwaitPointerEventScope.reorder(down: PointerInputChange, index: Int, geometry: TimelineGeometry) {
@@ -1060,6 +1211,8 @@ private class TimelineGestures(
         var pointerId = down.id
         // The gesture keeps its own playhead: the screen's copy may lag behind fast events.
         var target = current().playheadUs()
+        // The selected overlay's or clip's keyframes catch the playhead as it passes, so it lands right on them.
+        var caught: Long? = null
         while (true) {
             val event = awaitPointerEvent()
             val pressed = event.changes.filter { it.pressed }
@@ -1070,7 +1223,11 @@ private class TimelineGestures(
             val panX = event.calculatePan().x
             if (panX != 0f) {
                 target = (target - (panX / geometry.pxPerUs).roundToLong()).coerceIn(0, geometry.totalUs)
-                current().onScrub(target)
+                val reachUs = (SnapDistance.px() / geometry.pxPerUs).roundToLong()
+                val keyframe = current().selectedKeyframes().minByOrNull { abs(it - target) }?.takeIf { abs(it - target) <= reachUs }
+                if (keyframe != null && keyframe != caught) current().onSnap()
+                caught = keyframe
+                current().onScrub(keyframe ?: target)
             }
             val primary = pressed.firstOrNull { it.id == pointerId } ?: pressed.first().also {
                 pointerId = it.id

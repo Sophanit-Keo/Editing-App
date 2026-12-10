@@ -6,7 +6,11 @@ import io.github.sophanitkeo.editingapp.core.model.AspectRatio
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.ExportSettings
 import io.github.sophanitkeo.editingapp.core.model.FitMode
+import io.github.sophanitkeo.editingapp.core.model.Framing
+import io.github.sophanitkeo.editingapp.core.model.Key
+import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.MediaKind
+import io.github.sophanitkeo.editingapp.core.model.MediaOverlay
 import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
 import io.github.sophanitkeo.editingapp.core.model.Quality
 import io.github.sophanitkeo.editingapp.core.model.RectF
@@ -38,6 +42,13 @@ data class RenderPlan(
     val maxFrameRate: Int,
     val videoBitrateBps: Int,
     val codec: VideoCodec,
+    /** Videos and photos over the main video, picture-in-picture, bottom to top. */
+    val layers: List<LayerPlan> = emptyList(),
+    /**
+     * The voice-overs, packed into tracks that each play one at a time (see [VoiceMix.tracks]), in the order they
+     * start.
+     */
+    val voiceTracks: List<List<VoicePlan>> = emptyList(),
 )
 
 /** One clip of the main track. */
@@ -69,8 +80,33 @@ data class RenderSegment(
      * [TransitionMath.effective]). Null for a plain cut, and on the last segment.
      */
     val transitionOut: Transition? = null,
+    /** How the picture fills the frame, unless [framingKeys] say. */
+    val framing: Framing = Framing.NONE,
+    /** Keyframes for the framing, at moments of the source like [clipStartUs]. */
+    val framingKeys: List<Key<Framing>> = emptyList(),
+    /**
+     * Keyframes for the look: when there are some, they decide the colors and the vignette, not [colorMatrix] and
+     * [vignette].
+     */
+    val lookKeys: List<Key<Look>> = emptyList(),
+    /**
+     * Keyframes for the volume, which like [volume] include the project's clip audio level. When there are some, they
+     * decide.
+     */
+    val volumeKeys: List<Key<Float>> = emptyList(),
+    /** Keyframes for the speed of a video: when there are some, [ramp] plays it, not [speed]. */
+    val speedKeys: List<Key<Float>> = emptyList(),
 ) {
-    val removeAudio: Boolean get() = volume <= 0f
+    /** How a video with speed keyframes plays its source; null at one [speed]. */
+    val ramp: SpeedRamp? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (kind == MediaKind.IMAGE || speedKeys.isEmpty()) null else SpeedRamp.of(clipStartUs, clipEndUs, speedKeys)
+    }
+
+    /** Whether the clip's sound is silent all the way through. */
+    val removeAudio: Boolean get() = if (volumeKeys.isEmpty()) volume <= 0f else volumeKeys.all { it.value <= 0f }
+
+    /** The moment of the source the segment shows [offsetUs] after it starts. */
+    fun sourceUs(offsetUs: Long): Long = ramp?.sourceUs(offsetUs) ?: ClipMotion.sourceUs(clipStartUs, speed, offsetUs)
 }
 
 /** Background music laid under the whole timeline. */
@@ -85,6 +121,11 @@ data class MusicPlan(
     val loop: Boolean,
     /** How long the music must cover (the full timeline). */
     val durationUs: Long,
+    /**
+     * Where voice-overs play, to lower the music under them (see [VoiceMix.duckAt]): in order, and far enough apart
+     * that the music comes back up between them. Empty when the music stays up.
+     */
+    val ducks: List<TimeSpan> = emptyList(),
 ) {
     /**
      * The stretches of the song to play back to back from the start of the timeline: one when the song is long
@@ -96,7 +137,7 @@ data class MusicPlan(
     /** How much of the timeline has music: all of it, unless a song that doesn't loop runs out first. */
     val playedUs: Long get() = pieces.lastOrNull()?.let { it.timelineStartUs + it.durationUs } ?: 0L
 
-    /** The music's volume at a moment of the timeline, fades included. */
+    /** The music's volume at a moment of the timeline, fades and voice-overs included. */
     fun gainAt(timelineUs: Long): Float {
         val end = playedUs
         var gain = volume
@@ -106,6 +147,7 @@ data class MusicPlan(
         if (fadeOutUs > 0 && timelineUs > end - fadeOutUs) {
             gain *= (end - timelineUs).coerceAtLeast(0L).toFloat() / fadeOutUs
         }
+        if (ducks.isNotEmpty()) gain *= VoiceMix.duckAt(ducks, timelineUs)
         return gain.coerceIn(0f, 1f)
     }
 
@@ -117,7 +159,29 @@ data class MusicPlan(
     fun unityUntilUs(timelineUs: Long): Long? {
         if (gainAt(timelineUs) != 1f) return null
         val fadeOutStart = playedUs - fadeOutUs
-        return if (fadeOutUs > 0 && timelineUs <= fadeOutStart) fadeOutStart + 1 else Long.MAX_VALUE
+        val fadeOut = if (fadeOutUs > 0 && timelineUs <= fadeOutStart) fadeOutStart + 1 else Long.MAX_VALUE
+        val duck = VoiceMix.nextDuckUs(ducks, timelineUs)?.let { it + 1 } ?: Long.MAX_VALUE
+        return min(fadeOut, duck)
+    }
+
+    /**
+     * The music's volume along the timeline, for drawing it: its volume where it bends, from the start to where it
+     * stops, at the ends of its fades and of the dips under voice-overs. Straight lines between the points follow it
+     * closely.
+     */
+    fun levels(): List<GainPoint> {
+        val end = playedUs
+        if (end <= 0) return emptyList()
+        val times = sortedSetOf(0L, end)
+        if (fadeInUs > 0) times += fadeInUs
+        if (fadeOutUs > 0) times += end - fadeOutUs
+        ducks.forEach { span ->
+            times += span.startUs - VoiceMix.DUCK_RAMP_US
+            times += span.startUs
+            times += span.endUs
+            times += span.endUs + VoiceMix.DUCK_RAMP_US
+        }
+        return times.filter { it in 0..end }.map { GainPoint(it, gainAt(it)) }
     }
 
     private fun computePieces(): List<MusicPiece> {
@@ -179,28 +243,43 @@ object RenderPlanner {
                 timelineDurationUs = duration,
                 badge = clip.badge,
                 transitionOut = TransitionMath.effective(clip, project.clips.getOrNull(i + 1)),
+                framing = clip.framing,
+                framingKeys = clip.keyframes.framing.sortedBy { it.atUs },
+                lookKeys = clip.keyframes.look.sortedBy { it.atUs },
+                volumeKeys = clip.keyframes.volume
+                    .map { it.copy(value = (it.value * project.clipAudioLevel).coerceIn(0f, 1f)) }
+                    .sortedBy { it.atUs },
+                speedKeys = if (clip.isImage) emptyList() else clip.keyframes.speed.sortedBy { it.atUs },
             ).also { timelineUs += duration }
         }
         val total = timelineUs
+        val voices = VoiceMix.voices(project.voiceOvers, total)
         return RenderPlan(
             width = size.width,
             height = size.height,
             fit = fit,
             background = project.canvas.background,
             segments = segments,
-            music = music(project, total),
+            music = music(project, total, voices),
             durationUs = total,
             maxFrameRate = settings.frameRate.fps,
             videoBitrateBps = ExportMath.videoBitrateBps(size, settings.frameRate.fps, settings.quality, settings.codec),
             codec = settings.codec,
+            layers = project.overlays.filterIsInstance<MediaOverlay>().mapNotNull { LayerPlan.of(it, size, total) },
+            voiceTracks = VoiceMix.tracks(voices),
         )
     }
 
     /**
      * The music under [project], whose clips last [totalUs]: null when it has none, or when none of the song would
-     * play. Fades are at most half the video each.
+     * play. Fades are at most half the video each. Unless the song is set not to, it goes down under [voices], the
+     * project's voice-overs as they play.
      */
-    fun music(project: VideoProject, totalUs: Long = TimelineMath.totalDurationUs(project.clips)): MusicPlan? =
+    fun music(
+        project: VideoProject,
+        totalUs: Long = TimelineMath.totalDurationUs(project.clips),
+        voices: List<VoicePlan> = VoiceMix.voices(project.voiceOvers, totalUs),
+    ): MusicPlan? =
         project.music
             ?.takeIf { totalUs > 0 && it.sourceDurationUs > it.startOffsetUs }
             ?.let {
@@ -213,6 +292,7 @@ object RenderPlanner {
                     fadeOutUs = min(it.fadeOutUs, totalUs / 2),
                     loop = it.loop,
                     durationUs = totalUs,
+                    ducks = if (it.duckUnderVoice) VoiceMix.spans(voices) else emptyList(),
                 )
             }
 }

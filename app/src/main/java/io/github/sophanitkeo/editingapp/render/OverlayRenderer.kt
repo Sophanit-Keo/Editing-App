@@ -8,8 +8,13 @@ import androidx.core.graphics.withSave
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
 import io.github.sophanitkeo.editingapp.core.model.FontId
+import io.github.sophanitkeo.editingapp.core.model.ImageOverlay
+import io.github.sophanitkeo.editingapp.core.model.MediaOverlay
+import io.github.sophanitkeo.editingapp.core.model.Motion
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
 import io.github.sophanitkeo.editingapp.core.model.Rgba
+import io.github.sophanitkeo.editingapp.core.model.RouteOverlay
+import io.github.sophanitkeo.editingapp.core.model.RouteStickerOverlay
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
 import io.github.sophanitkeo.editingapp.core.model.Sport
 import io.github.sophanitkeo.editingapp.core.model.StatsOverlay
@@ -17,20 +22,23 @@ import io.github.sophanitkeo.editingapp.core.model.StickerOverlay
 import io.github.sophanitkeo.editingapp.core.model.TextOverlay
 import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.render.OverlayPlacement
+import io.github.sophanitkeo.editingapp.core.render.OverlayPose
 import io.github.sophanitkeo.editingapp.core.render.OverlayScene
 import io.github.sophanitkeo.editingapp.core.render.SceneItem
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
  * The canvas overlays are drawn on: [width]×[height] pixels. With [placeholders], overlays that have nothing to show
  * yet, such as a race clock that hasn't been set or stats without numbers, appear faded so they can be found and
- * edited; videos and saved photos leave them out.
+ * edited; videos and saved photos leave them out. Without [shadows], graphics that can do without soft shadows leave
+ * them out, for pictures whose see-through pixels can't be partly see-through, as in a GIF.
  */
-data class OverlayTarget(val width: Int, val height: Int, val placeholders: Boolean = false) {
+data class OverlayTarget(val width: Int, val height: Int, val placeholders: Boolean = false, val shadows: Boolean = true) {
     /** 1% of the short edge: graphics are measured in it, so they look the same at every size and shape. */
     val unit: Float get() = min(width, height) / 100f
 }
@@ -41,16 +49,21 @@ internal interface ItemLayout {
     val boxHeight: Float
 
     fun draw(canvas: Canvas)
+
+    /** Draws the part of it that has appeared, [reveal] from 0 to 1: text types itself in; the rest shows whole. */
+    fun draw(canvas: Canvas, reveal: Float) = draw(canvas)
 }
 
 /** [layout] at half strength: an overlay with nothing to show yet, drawn only where it can be found and edited. */
 internal class FadedLayout(private val layout: ItemLayout, private val unit: Float) : ItemLayout by layout {
-    override fun draw(canvas: Canvas) {
+    override fun draw(canvas: Canvas) = draw(canvas, 1f)
+
+    override fun draw(canvas: Canvas, reveal: Float) {
         // A little room around the box, for shadows.
         val right = layout.boxWidth / 2f + 2 * unit
         val bottom = layout.boxHeight / 2f + 2 * unit
         val save = canvas.saveLayerAlpha(-right, -bottom, right, bottom, ALPHA)
-        layout.draw(canvas)
+        layout.draw(canvas, reveal)
         canvas.restoreToCount(save)
     }
 
@@ -69,6 +82,8 @@ class OverlayRenderer(
     private val fonts: OverlayFonts,
     private val strings: OverlayStrings,
     private val locale: Locale = Locale.getDefault(),
+    /** The pictures of photo layers; without them, photo layers are only shown where they go, in the editor. */
+    private val images: LayerImages? = null,
 ) {
     private val layouts = object : LinkedHashMap<LayoutKey, ItemLayout?>(MAX_LAYOUTS, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<LayoutKey, ItemLayout?>?): Boolean =
@@ -84,7 +99,11 @@ class OverlayRenderer(
             drawAt(canvas, layout, clipBadgeTransform(layout, target), target)
         }
         scene.items.forEach { item ->
-            layout(item, scene.sport, target)?.let { drawAt(canvas, it, item.overlay.transform, target) }
+            val pose = item.pose
+            // Animations can take an overlay down to nothing: there's nothing to draw then.
+            if (pose.opacity <= 0f || pose.transform.scale <= 0f) return@forEach
+            // Video and photo layers are drawn under the overlays, by the player or the export's compositor.
+            layout(item, scene.sport, target)?.takeUnless { it is MediaLayout }?.let { drawAt(canvas, it, pose, target) }
         }
     }
 
@@ -93,12 +112,12 @@ class OverlayRenderer(
         layout(item, sport, target)?.let { ItemSize(it.boxWidth, it.boxHeight) }
 
     /**
-     * The four corners of [item] on the canvas, after scaling and turning, as x, y pairs in pixels: top-left,
-     * top-right, bottom-right, bottom-left. Null when it draws nothing.
+     * The four corners of [item] on the canvas, where it's drawn after scaling and turning, as x, y pairs in pixels:
+     * top-left, top-right, bottom-right, bottom-left. Null when it draws nothing.
      */
     fun corners(item: SceneItem, sport: Sport, target: OverlayTarget): FloatArray? {
         val size = measure(item, sport, target) ?: return null
-        val t = item.overlay.transform
+        val t = item.pose.transform
         val cx = t.centerX * target.width
         val cy = t.centerY * target.height
         val radians = Math.toRadians(t.rotationDegrees.toDouble())
@@ -114,10 +133,11 @@ class OverlayRenderer(
         }
     }
 
-    /** Whether the canvas point ([x], [y]) is on [item], or within [slop] pixels of it. */
+    /** Whether the canvas point ([x], [y]) is on [item], where it's drawn, or within [slop] pixels of it. */
     fun hitTest(item: SceneItem, sport: Sport, target: OverlayTarget, x: Float, y: Float, slop: Float): Boolean {
         val size = measure(item, sport, target) ?: return false
-        val t = item.overlay.transform
+        val t = item.pose.transform
+        if (t.scale <= 0f) return false
         val dx = x - t.centerX * target.width
         val dy = y - t.centerY * target.height
         val radians = Math.toRadians(-t.rotationDegrees.toDouble())
@@ -129,18 +149,35 @@ class OverlayRenderer(
         return abs(localX) <= size.width / 2f + reach && abs(localY) <= size.height / 2f + reach
     }
 
-    private fun drawAt(canvas: Canvas, layout: ItemLayout, transform: Transform, target: OverlayTarget) {
+    private fun drawAt(canvas: Canvas, layout: ItemLayout, transform: Transform, target: OverlayTarget) =
+        drawAt(canvas, layout, OverlayPose(transform), target)
+
+    private fun drawAt(canvas: Canvas, layout: ItemLayout, pose: OverlayPose, target: OverlayTarget) {
+        val transform = pose.transform
         canvas.withSave {
             translate(transform.centerX * target.width, transform.centerY * target.height)
             rotate(transform.rotationDegrees)
             scale(transform.scale, transform.scale)
-            layout.draw(this)
+            if (pose.opacity >= 1f) {
+                layout.draw(this, pose.reveal)
+            } else {
+                // Some room around the box, for shadows.
+                val right = layout.boxWidth / 2f + LAYER_MARGIN * target.unit
+                val bottom = layout.boxHeight / 2f + LAYER_MARGIN * target.unit
+                val save = saveLayerAlpha(-right, -bottom, right, bottom, (pose.opacity * 255).roundToInt())
+                layout.draw(this, pose.reveal)
+                restoreToCount(save)
+            }
         }
     }
 
     private fun layout(item: SceneItem, sport: Sport, target: OverlayTarget): ItemLayout? {
-        val key = LayoutKey(item, sport, target)
-        if (layouts.containsKey(key)) return layouts[key]
+        // Where an overlay is drawn, and how it moves, don't change its layout: one serves every frame of a move.
+        val unplaced = item.overlay.withTransform(UNPLACED).withMotion(Motion.NONE)
+        val key = LayoutKey(item.copy(overlay = unplaced, pose = UNPLACED_POSE), sport, target)
+        // One look-up for the usual case; overlays that draw nothing are kept as null, and need a second.
+        val kept = layouts[key]
+        if (kept != null || layouts.containsKey(key)) return kept
         val overlay = item.overlay
         val kit = LayoutKit(target, fonts, locale)
         val layout = when (overlay) {
@@ -148,8 +185,12 @@ class OverlayRenderer(
             is BadgeOverlay -> BadgeLayout(overlay.badge, overlay.color, strings, kit)
             is StickerOverlay -> StickerLayout(overlay, kit)
             is ScoreboardOverlay -> ScoreboardLayout.of(overlay, item.score, strings, kit)
-            is StatsOverlay -> StatsLayout.of(overlay, sport, strings, kit)
+            is StatsOverlay -> StatsLayout.of(overlay, item.stats ?: overlay.fields, sport, strings, kit)
             is RaceClockOverlay -> ClockLayout.of(overlay, item.clockText, kit)
+            is RouteOverlay -> RouteLayout.of(overlay, item.route, kit)
+            is RouteStickerOverlay -> RouteStickerLayout.of(overlay, item.route, item.stats, sport, strings, kit)
+            is ImageOverlay -> ImageLayout(overlay, images, kit)
+            is MediaOverlay -> MediaLayout(overlay, kit)
         }
         layouts[key] = layout
         return layout
@@ -171,6 +212,11 @@ class OverlayRenderer(
 
     private companion object {
         const val MAX_LAYOUTS = 48
+
+        /** Room around an overlay faded by its motion, in units, for its shadows. */
+        const val LAYER_MARGIN = 4
+        val UNPLACED = Transform()
+        val UNPLACED_POSE = OverlayPose(UNPLACED)
         const val CLIP_BADGE_CENTER_Y = 0.17f
         val CLIP_BADGE_COLOR = Rgba.VOLT
     }

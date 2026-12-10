@@ -7,30 +7,46 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.media3.common.Player
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.sophanitkeo.editingapp.core.activity.TestFit
 import io.github.sophanitkeo.editingapp.core.model.Adjustments
+import io.github.sophanitkeo.editingapp.core.model.Animation
+import io.github.sophanitkeo.editingapp.core.model.AnimationKind
 import io.github.sophanitkeo.editingapp.core.model.AspectRatio
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
 import io.github.sophanitkeo.editingapp.core.model.CanvasSpec
 import io.github.sophanitkeo.editingapp.core.model.Clip
+import io.github.sophanitkeo.editingapp.core.model.ClipKeyframes
+import io.github.sophanitkeo.editingapp.core.model.ClipProperty
 import io.github.sophanitkeo.editingapp.core.model.ClipTime
+import io.github.sophanitkeo.editingapp.core.model.Easing
 import io.github.sophanitkeo.editingapp.core.model.ExportSettings
 import io.github.sophanitkeo.editingapp.core.model.FilterId
 import io.github.sophanitkeo.editingapp.core.model.FitMode
 import io.github.sophanitkeo.editingapp.core.model.FrameRateCap
+import io.github.sophanitkeo.editingapp.core.model.Framing
+import io.github.sophanitkeo.editingapp.core.model.Keyframe
 import io.github.sophanitkeo.editingapp.core.model.Look
+import io.github.sophanitkeo.editingapp.core.model.LoopAnimation
+import io.github.sophanitkeo.editingapp.core.model.LoopKind
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
 import io.github.sophanitkeo.editingapp.core.model.MediaKind
+import io.github.sophanitkeo.editingapp.core.model.MediaOverlay
+import io.github.sophanitkeo.editingapp.core.model.Motion
 import io.github.sophanitkeo.editingapp.core.model.MusicTrack
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.Player as Side
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
 import io.github.sophanitkeo.editingapp.core.model.Resolution
 import io.github.sophanitkeo.editingapp.core.model.Rgba
+import io.github.sophanitkeo.editingapp.core.model.RouteOverlay
+import io.github.sophanitkeo.editingapp.core.model.RouteStyle
 import io.github.sophanitkeo.editingapp.core.model.ScoreEvent
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
 import io.github.sophanitkeo.editingapp.core.model.SportIcon
+import io.github.sophanitkeo.editingapp.core.model.StatType
 import io.github.sophanitkeo.editingapp.core.model.StatsOverlay
+import io.github.sophanitkeo.editingapp.core.model.StatsSource
 import io.github.sophanitkeo.editingapp.core.model.StickerOverlay
 import io.github.sophanitkeo.editingapp.core.model.TextOverlay
 import io.github.sophanitkeo.editingapp.core.model.Transform
@@ -39,12 +55,18 @@ import io.github.sophanitkeo.editingapp.core.model.TransitionType
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.model.VideoCodec
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import io.github.sophanitkeo.editingapp.core.model.VoiceOver
 import io.github.sophanitkeo.editingapp.core.music.MusicLibrary
 import io.github.sophanitkeo.editingapp.core.render.OverlayPlacement
 import io.github.sophanitkeo.editingapp.core.render.RenderPlan
 import io.github.sophanitkeo.editingapp.core.render.RenderPlanner
 import io.github.sophanitkeo.editingapp.core.store.ProjectStore
+import io.github.sophanitkeo.editingapp.core.timeline.ClipKeyEdits
+import io.github.sophanitkeo.editingapp.core.timeline.FramingPreset
 import io.github.sophanitkeo.editingapp.core.timeline.MissingMedia
+import io.github.sophanitkeo.editingapp.core.timeline.SpeedRampPreset
+import io.github.sophanitkeo.editingapp.core.timeline.TimelineMath
+import io.github.sophanitkeo.editingapp.data.ActivityStore
 import io.github.sophanitkeo.editingapp.data.ProbedAudio
 import io.github.sophanitkeo.editingapp.data.ProbedMedia
 import io.github.sophanitkeo.editingapp.data.ProjectFactory
@@ -55,10 +77,17 @@ import io.github.sophanitkeo.editingapp.export.ExportQueue
 import io.github.sophanitkeo.editingapp.export.ExportRun
 import io.github.sophanitkeo.editingapp.export.ExportStatus
 import io.github.sophanitkeo.editingapp.export.SavedVideo
+import io.github.sophanitkeo.editingapp.feature.activity.ActivityPicker
+import io.github.sophanitkeo.editingapp.feature.activity.ActivityServices
+import io.github.sophanitkeo.editingapp.garmin.GarminActivity
+import io.github.sophanitkeo.editingapp.garmin.GarminException
+import io.github.sophanitkeo.editingapp.garmin.GarminProblem
+import io.github.sophanitkeo.editingapp.garmin.GarminSource
 import io.github.sophanitkeo.editingapp.media.PreviewChange
 import io.github.sophanitkeo.editingapp.media.PreviewProblem
 import io.github.sophanitkeo.editingapp.media.PreviewState
 import io.github.sophanitkeo.editingapp.media.ProjectPreview
+import io.github.sophanitkeo.editingapp.media.audio.VoiceRecorder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -79,6 +108,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -88,10 +118,12 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import java.io.File
 import java.io.IOException
+import java.time.LocalDate
+import kotlin.math.abs
 
 /** Stands in for the Media3 preview: records what the editor asks of it. */
 private class FakePreview : ProjectPreview {
-    override val player: Player? = null
+    override val player: StateFlow<Player?> = MutableStateFlow(null)
     val mutableState = MutableStateFlow(PreviewState(isReady = true))
     override val state: StateFlow<PreviewState> = mutableState
     override var positionUs: Long = 0
@@ -103,6 +135,12 @@ private class FakePreview : ProjectPreview {
     var scrubModeOn = false
     var stopped = false
     var released = false
+
+    /** Whether the editor turned the sound off. */
+    var silent = false
+
+    /** Whether [play] gets the video going; when false, it waits to play, as a player that can't start does. */
+    var startsPlaying = true
 
     /** The files the editor said were missing, at the last [show]. */
     var missing: Set<String> = emptySet()
@@ -145,7 +183,7 @@ private class FakePreview : ProjectPreview {
         }
     }
 
-    override fun play() = mutableState.update { it.copy(isPlaying = true, playWhenReady = true, hasEnded = false) }
+    override fun play() = mutableState.update { it.copy(isPlaying = startsPlaying, playWhenReady = true, hasEnded = false) }
 
     override fun pause() = mutableState.update { it.copy(isPlaying = false, playWhenReady = false) }
 
@@ -158,6 +196,10 @@ private class FakePreview : ProjectPreview {
         scrubModeOn = scrubbing
     }
 
+    override fun setMuted(muted: Boolean) {
+        silent = muted
+    }
+
     override fun stop() {
         stopped = true
         onScreen = null
@@ -166,6 +208,34 @@ private class FakePreview : ProjectPreview {
     override fun release() {
         released = true
     }
+}
+
+/** Stands in for the microphone: a recording is a file of a few bytes, as long as the test says. */
+private class FakeRecorder : VoiceRecorder {
+    /** The file being recorded into, while recording. */
+    var file: File? = null
+
+    /** How long [stop] says the recording is; null for one with nothing to keep. */
+    var lengthUs: Long? = 3_000_000
+
+    /** Thrown by [start], as when another app has the microphone. */
+    var startFailure: IOException? = null
+    var level = 0.5f
+
+    override suspend fun start(file: File) {
+        startFailure?.let { throw it }
+        file.parentFile?.mkdirs()
+        file.writeBytes(byteArrayOf(1, 2, 3))
+        this.file = file
+    }
+
+    override suspend fun stop(): Long? {
+        val recorded = file ?: return null
+        file = null
+        return lengthUs.also { if (it == null) recorded.delete() }
+    }
+
+    override fun level(): Float = if (file != null) level else 0f
 }
 
 /** Stands in for WorkManager: exports run only when a test moves them along. */
@@ -207,6 +277,7 @@ class VideoEditorViewModelTest {
     private var songs: Map<Uri, ProbedAudio> = emptyMap()
     private val exportQueue = FakeExportQueue()
     private var choices = ExportChoices()
+    private val recorder = FakeRecorder()
 
     /** Files that can't be read: deleted, or no longer shared with the app. */
     private val gone = mutableSetOf<String>()
@@ -240,6 +311,7 @@ class VideoEditorViewModelTest {
         saved: VideoProject? = project,
         placeNew: (VideoProject, OverlayItem) -> OverlayItem = { _, overlay -> overlay },
         statsUnits: UnitSystem = UnitSystem.METRIC,
+        activities: ActivityServices? = null,
     ): VideoEditorViewModel {
         if (saved != null) projects.save(saved)
         val factory = viewModelFactory {
@@ -265,6 +337,8 @@ class VideoEditorViewModelTest {
                     probeAudio = { songs[it] },
                     canRead = { it !in gone },
                     now = { 5_000L },
+                    activities = activities,
+                    recorder = recorder,
                 )
             }
         }
@@ -404,6 +478,73 @@ class VideoEditorViewModelTest {
         vm.undo()
         assertEquals(1f, vm.clip("b").speed)
         assertFalse(vm.uiState.value.canUndo)
+    }
+
+    @Test
+    fun `speed changes keep the playhead on its frame, and with keyframes change the speed there`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.selectClip("a")
+        vm.openPanel(EditorPanel.SPEED)
+        assertEquals(ClipProperty.SPEED, vm.uiState.value.keyedProperty)
+        // 4 s into "a" shows 4 s of its file; at 2x that's 2 s in, and everything after it comes 5 s sooner.
+        vm.moveTo(4_000_000)
+        vm.setSpeed(2f, final = true)
+        assertEquals(2f, vm.clip("a").speed)
+        assertEquals(2_000_000L, vm.playheadUs.value)
+        assertEquals(12_000_000L, vm.uiState.value.durationUs)
+
+        // A keyframe there, then down to half speed at 6 s of the file as a slider moves: one more keyframe.
+        vm.addKeyframe()
+        vm.moveTo(3_000_000)
+        vm.setSpeed(1f)
+        vm.setSpeed(0.5f)
+        vm.finishContinuousEdit()
+        val keys = vm.clip("a").keyframes.speed
+        assertEquals(listOf(4_000_000L to 2f, 6_000_000L to 0.5f), keys.map { it.atUs to it.value })
+        // The playhead stayed on 6 s of the file, which now plays later.
+        assertEquals(TimelineMath.toTimelineUs(vm.clips, "a", 6_000_000), vm.playheadUs.value)
+        assertTrue(abs(TimelineMath.locate(vm.clips, vm.playheadUs.value)!!.sourceUs - 6_000_000) < 10)
+        assertEquals(TimelineMath.totalDurationUs(vm.clips), vm.uiState.value.durationUs)
+        assertEquals(0.5f, ClipKeyEdits.speedAt(vm.uiState.value.project!!, "a", vm.playheadUs.value))
+
+        // The slider's moves were one step.
+        vm.undo()
+        assertEquals(listOf(2f), vm.clip("a").keyframes.speed.map { it.value })
+    }
+
+    @Test
+    fun `a ramp slows down around the playhead and plays the clip, and reset brings back normal speed`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.selectClip("a")
+        vm.openPanel(EditorPanel.SPEED)
+        vm.moveTo(5_000_000)
+        vm.applySpeedRamp(SpeedRampPreset.HERO)
+        val keys = vm.clip("a").keyframes.speed
+        assertEquals(listOf(1f, 0.3f, 0.3f, 1f), keys.map { it.value })
+        assertEquals(5_000_000L, (keys[1].atUs + keys[2].atUs) / 2)
+        assertTrue(vm.uiState.value.durationUs > 17_000_000L)
+        // It plays "a" from its start.
+        assertEquals(0L, vm.playheadUs.value)
+        assertTrue(preview.state.value.playWhenReady)
+        vm.pause()
+
+        // Reset at 3 s of the file: no ramp, 1x, and the playhead still on that frame.
+        vm.moveTo(TimelineMath.toTimelineUs(vm.clips, "a", 3_000_000)!!)
+        vm.resetSpeed()
+        assertTrue(vm.clip("a").keyframes.speed.isEmpty())
+        assertEquals(1f, vm.clip("a").speed)
+        assertEquals(17_000_000L, vm.uiState.value.durationUs)
+        assertTrue(abs(vm.playheadUs.value - 3_000_000) < 10)
+        vm.undo()
+        assertEquals(keys, vm.clip("a").keyframes.speed)
+
+        // A photo has no speed: the panel doesn't follow the selection to one.
+        vm.selectClip("c")
+        assertNull(vm.uiState.value.panel)
+        vm.selectClip("b")
+        vm.openPanel(EditorPanel.SPEED)
+        vm.selectClip("a")
+        assertEquals(EditorPanel.SPEED, vm.uiState.value.panel)
     }
 
     @Test
@@ -948,6 +1089,112 @@ class VideoEditorViewModelTest {
         assertEquals(listOf("p1"), exportQueue.started)
     }
 
+    // ---- Picture-in-picture layers ---------------------------------------------------------------
+
+    @Test
+    fun `a picked video becomes a layer from the playhead, for as long as it plays, and is selected`() = runTest(dispatcher) {
+        val v = Uri.parse("content://media/v")
+        probed = mapOf(v to ProbedMedia(v.toString(), MediaKind.VIDEO, 5_000_000, MediaInfo(1280, 720, hasAudio = true), null))
+        val placed = mutableListOf<String>()
+        val vm = editor(placeNew = { _, overlay -> overlay.also { placed += it.id } })
+        vm.selectClip("a")
+        vm.moveTo(2_000_000)
+
+        vm.addLayer(v)
+        advanceUntilIdle()
+
+        val layer = vm.overlays.single() as MediaOverlay
+        assertEquals(v.toString(), layer.uri)
+        assertTrue(layer.isVideo)
+        assertEquals(2_000_000L to 7_000_000L, layer.timing())
+        assertEquals(5_000_000L, layer.sourceDurationUs)
+        assertEquals(MediaInfo(1280, 720, hasAudio = true), layer.media)
+        assertEquals(listOf(layer.id), placed)
+        assertEquals(layer.id, vm.uiState.value.selectedOverlayId)
+        assertNull(vm.uiState.value.selectedClipId)
+        assertEquals(listOf(v), kept)
+        assertNull(vm.uiState.value.work)
+
+        vm.undo()
+        assertTrue(vm.overlays.isEmpty())
+    }
+
+    @Test
+    fun `a picked photo shows as a layer for the usual time`() = runTest(dispatcher) {
+        val photo = Uri.parse("content://media/photo")
+        probed = mapOf(photo to ProbedMedia(photo.toString(), MediaKind.IMAGE, 0, MediaInfo(4000, 3000), null))
+        val vm = editor()
+        vm.moveTo(15_000_000)
+
+        vm.addLayer(photo)
+        advanceUntilIdle()
+
+        val layer = vm.overlays.single() as MediaOverlay
+        assertFalse(layer.isVideo)
+        // Moved back so all of it fits before the end, at 17 s.
+        assertEquals(14_000_000L to 17_000_000L, layer.timing())
+    }
+
+    @Test
+    fun `a file that can't be read adds no layer, and says so`() = runTest(dispatcher) {
+        val vm = editor()
+
+        vm.addLayer(Uri.parse("content://media/broken"))
+        advanceUntilIdle()
+
+        assertTrue(vm.overlays.isEmpty())
+        assertTrue(kept.isEmpty())
+        assertEquals(EditorMessage.AddFailed, vm.messageFlow.first())
+        assertNull(vm.uiState.value.work)
+    }
+
+    @Test
+    fun `a layer's sliders change it as they move, in one undo step`() = runTest(dispatcher) {
+        val layer = MediaOverlay(
+            id = "l",
+            startUs = 0,
+            endUs = 4_000_000,
+            uri = "content://media/l",
+            kind = MediaKind.VIDEO,
+            media = MediaInfo(1280, 720, hasAudio = true),
+            sourceDurationUs = 4_000_000,
+        )
+        val vm = editor(saved = project.copy(overlays = listOf(layer)))
+        vm.selectOverlay("l")
+
+        vm.changeOverlay(layer.copy(volume = 0.8f))
+        vm.changeOverlay(layer.copy(volume = 0.4f))
+        assertEquals(0.4f, (vm.overlays.single() as MediaOverlay).volume)
+        // Mid-gesture, the preview waits for the finger to lift.
+        val shownBefore = preview.shown.size
+        assertFalse(vm.uiState.value.canUndo)
+        vm.finishContinuousEdit()
+        advanceUntilIdle()
+        assertEquals(shownBefore + 1, preview.shown.size)
+
+        vm.undo()
+        assertEquals(1f, (vm.overlays.single() as MediaOverlay).volume)
+    }
+
+    @Test
+    fun `a layer whose file is missing is marked, left out of the preview, and keeps the video from exporting`() =
+        runTest(dispatcher) {
+            val layer = MediaOverlay(
+                id = "l",
+                startUs = 0,
+                endUs = 3_000_000,
+                uri = "content://media/gone-layer",
+                kind = MediaKind.IMAGE,
+                media = MediaInfo(4000, 3000),
+            )
+            gone += layer.uri
+            val vm = editor(saved = project.copy(overlays = listOf(layer)))
+
+            assertEquals(setOf(layer.uri), vm.uiState.value.missingMedia)
+            assertEquals(setOf(layer.uri), preview.missing)
+            assertEquals(EditorMessage.MediaMissing(1), vm.messageFlow.first())
+        }
+
     // ---- Overlays -------------------------------------------------------------------------------
 
     @Test
@@ -1188,6 +1435,8 @@ class VideoEditorViewModelTest {
 
         vm.selectClip("c")
         assertEquals(EditorPanel.LOOK, vm.uiState.value.panel)
+        // The preview shows the clip the panel now changes.
+        assertEquals(14_000_000L, vm.playheadUs.value)
 
         vm.openPanel(EditorPanel.CANVAS)
         assertNull(vm.uiState.value.selectedClipId)
@@ -1463,5 +1712,796 @@ class VideoEditorViewModelTest {
         assertTrue(kept.isEmpty())
         assertNull(vm.uiState.value.work)
         assertFalse(vm.uiState.value.canUndo)
+    }
+
+    // ---- Keyframes and animations ---------------------------------------------------------------
+
+    @Test
+    fun `keyframes are added, eased and taken away at the playhead, one undo step each`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.moveTo(2_000_000)
+        vm.addText("Go")
+        val id = vm.overlays.single().id
+
+        // The first one holds the text where it stands.
+        vm.addKeyframe()
+        assertEquals(listOf(Keyframe(0, Transform())), vm.overlays.single().motion.keyframes)
+        // There's one there already.
+        vm.addKeyframe()
+        assertEquals(1, vm.overlays.single().motion.keyframes.size)
+
+        // With keyframes, a finger moves the text at the playhead: at a new keyframe there, in one step.
+        vm.moveTo(4_000_000)
+        vm.transformOverlay(id, Transform(centerX = 0.8f))
+        vm.transformOverlay(id, Transform(centerX = 0.9f))
+        vm.finishContinuousEdit()
+        val text = vm.overlays.single()
+        assertEquals(Transform(), text.transform)
+        assertEquals(listOf(Transform(), Transform(centerX = 0.9f)), text.motion.keyframes.map { it.transform })
+        assertEquals(listOf(0L, 2_000_000L), text.motion.keyframes.map { it.atUs })
+
+        vm.moveTo(2_000_000)
+        vm.setKeyframeEasing(Easing.EASE_OUT)
+        assertEquals(Easing.EASE_OUT, vm.overlays.single().motion.keyframes[0].easing)
+
+        vm.removeKeyframe()
+        assertEquals(listOf(2_000_000L), vm.overlays.single().motion.keyframes.map { it.atUs })
+        // Without its last keyframe, the text stays where that one held it.
+        vm.moveTo(4_000_000)
+        vm.removeKeyframe()
+        assertEquals(Motion.NONE, vm.overlays.single().motion)
+        assertEquals(Transform(centerX = 0.9f), vm.overlays.single().transform)
+
+        repeat(2) { vm.undo() }
+        assertEquals(Easing.EASE_OUT, vm.overlays.single().motion.keyframes[0].easing)
+        repeat(2) { vm.undo() }
+        assertEquals(listOf(Keyframe(0, Transform())), vm.overlays.single().motion.keyframes)
+        vm.undo()
+        assertEquals(Motion.NONE, vm.overlays.single().motion)
+    }
+
+    @Test
+    fun `the playhead steps from keyframe to keyframe, and clearing them leaves the overlay where it is`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.moveTo(2_000_000)
+        vm.addText("Go")
+        val id = vm.overlays.single().id
+        vm.addKeyframe()
+        vm.moveTo(4_000_000)
+        vm.transformOverlay(id, Transform(centerX = 0.9f))
+        vm.finishContinuousEdit()
+
+        vm.previousKeyframe()
+        assertEquals(2_000_000L, vm.playheadUs.value)
+        assertEquals(2_000_000L, preview.positionUs)
+        // There's none before the first, or after the last.
+        vm.previousKeyframe()
+        assertEquals(2_000_000L, vm.playheadUs.value)
+        vm.nextKeyframe()
+        assertEquals(4_000_000L, vm.playheadUs.value)
+        assertEquals(4_000_000L, preview.positionUs)
+        vm.nextKeyframe()
+        assertEquals(4_000_000L, vm.playheadUs.value)
+
+        // Halfway between them, the text is halfway across.
+        vm.moveTo(3_000_000)
+        vm.clearKeyframes()
+        val text = vm.overlays.single()
+        assertTrue(text.motion.keyframes.isEmpty())
+        assertEquals(0.7f, text.transform.centerX, 0.0001f)
+        vm.undo()
+        assertEquals(2, vm.overlays.single().motion.keyframes.size)
+
+        // Keyframes belong to the selected overlay: with none, there's nothing to change.
+        vm.selectOverlay(null)
+        vm.moveTo(2_500_000)
+        vm.addKeyframe()
+        vm.clearKeyframes()
+        assertEquals(2, vm.overlays.single().motion.keyframes.size)
+    }
+
+    @Test
+    fun `the opacity slider is one undo step, setting it throughout or, with keyframes, at the playhead`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.moveTo(2_000_000)
+        vm.addText("Go")
+
+        vm.setOverlayOpacity(0.8f)
+        vm.setOverlayOpacity(0.4f)
+        vm.finishContinuousEdit()
+        assertEquals(0.4f, vm.overlays.single().motion.opacity)
+
+        // The first keyframe holds it as solid as it is.
+        vm.addKeyframe()
+        vm.moveTo(4_000_000)
+        vm.setOverlayOpacity(-1f)
+        vm.finishContinuousEdit()
+        assertEquals(listOf(0.4f, 0f), vm.overlays.single().motion.keyframes.map { it.opacity })
+
+        vm.undo()
+        assertEquals(listOf(0.4f), vm.overlays.single().motion.keyframes.map { it.opacity })
+        repeat(2) { vm.undo() }
+        assertEquals(Motion.NONE, vm.overlays.single().motion)
+    }
+
+    // ---- Clip keyframes: zoom and pan, look, volume ---------------------------------------------
+
+    @Test
+    fun `fingers on the preview zoom and move a clip's picture, one undo step per gesture`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.selectClip("c")
+        vm.openPanel(EditorPanel.FRAMING)
+        // The playhead comes onto the photo, for the preview to show it.
+        assertEquals(14_000_000L, vm.playheadUs.value)
+        assertEquals(ClipProperty.FRAMING, vm.uiState.value.keyedProperty)
+        advanceUntilIdle()
+        val shows = preview.shown.size
+
+        // Pinched twice as large around the middle of the frame, in two moves.
+        vm.frameClip(FramingGesture(dx = 0f, dy = 0f, zoom = 1.5f, centerX = 0.5f, centerY = 0.5f))
+        vm.frameClip(FramingGesture(dx = 0f, dy = 0f, zoom = 4f / 3f, centerX = 0.5f, centerY = 0.5f))
+        assertFalse("undo waits for the fingers to lift", vm.uiState.value.canUndo)
+        vm.finishContinuousEdit()
+        advanceUntilIdle()
+        // Without keyframes, the whole photo is framed that way.
+        assertEquals(2f, vm.clip("c").framing.zoom, 1e-4f)
+        assertEquals(0.5f, vm.clip("c").framing.focusX, 1e-4f)
+        assertEquals(shows, preview.shown.size)
+        assertEquals(vm.clip("c").framing, preview.liveUpdates.last().clips[2].framing)
+
+        // The 4:3 photo fills the 9:16 frame 2.37 frames wide, so twice as large it's 4.74: dragged half a frame to
+        // the right, the frame's middle is 0.105 further left on it.
+        vm.frameClip(FramingGesture(dx = 0.5f, dy = 0f, zoom = 1f, centerX = 0.5f, centerY = 0.5f))
+        vm.finishContinuousEdit()
+        assertEquals(0.5f - 0.5f / (2 * (4f / 3f) / (9f / 16f)), vm.clip("c").framing.focusX, 1e-4f)
+        // It can't be dragged past its edge.
+        vm.frameClip(FramingGesture(dx = 5f, dy = 5f, zoom = 1f, centerX = 0.5f, centerY = 0.5f))
+        vm.finishContinuousEdit()
+        val edge = vm.clip("c").framing
+        assertEquals(0.5f / (2 * (4f / 3f) / (9f / 16f)), edge.focusX, 1e-4f)
+        assertEquals(0.25f, edge.focusY, 1e-4f)
+
+        repeat(2) { vm.undo() }
+        assertEquals(2f, vm.clip("c").framing.zoom, 1e-4f)
+        assertEquals(0.5f, vm.clip("c").framing.focusX, 1e-4f)
+        vm.undo()
+        assertEquals(Framing.NONE, vm.clip("c").framing)
+    }
+
+    @Test
+    fun `with framing keyframes, the picture is framed at the playhead, and the slider zooms it there`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.moveTo(15_000_000)
+        vm.openPanel(EditorPanel.FRAMING)
+        assertEquals("c", vm.uiState.value.selectedClipId)
+
+        vm.addKeyframe()
+        vm.moveTo(16_000_000)
+        vm.setZoom(3f)
+        vm.finishContinuousEdit()
+        // A photo's keyframes are at times since it started.
+        val keys = vm.clip("c").keyframes.framing
+        assertEquals(listOf(1_000_000L, 2_000_000L), keys.map { it.atUs })
+        assertEquals(listOf(1f, 3f), keys.map { it.value.zoom })
+        assertEquals(Framing.NONE, vm.clip("c").framing)
+
+        // Moved a second time at the same keyframe: no new one.
+        vm.frameClip(FramingGesture(dx = 0f, dy = 0f, zoom = 0.5f, centerX = 0.5f, centerY = 0.5f))
+        vm.finishContinuousEdit()
+        assertEquals(listOf(1f, 1.5f), vm.clip("c").keyframes.framing.map { it.value.zoom })
+        assertEquals(1.25f, ClipKeyEdits.framingAt(vm.uiState.value.project!!, "c", 15_500_000)!!.zoom, 0.1f)
+    }
+
+    @Test
+    fun `a camera move over the whole clip plays as it's picked, and reset takes the framing away`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.selectClip("b")
+        vm.openPanel(EditorPanel.FRAMING)
+        assertEquals(10_000_000L, vm.playheadUs.value)
+
+        vm.applyFramingPreset(FramingPreset.ZOOM_IN)
+        advanceUntilIdle()
+        val keys = vm.clip("b").keyframes.framing
+        assertEquals(listOf(0L, 4_000_000L), keys.map { it.atUs })
+        assertEquals(listOf(1f, ClipKeyEdits.PRESET_ZOOM), keys.map { it.value.zoom })
+        assertTrue(preview.state.value.isPlaying)
+        assertEquals(10_000_000L, preview.seeks.last())
+        // Once the clip has played, it goes back to its start.
+        preview.positionUs = 14_000_000
+        vm.onPlaybackFrame()
+        advanceUntilIdle()
+        assertFalse(preview.state.value.isPlaying)
+        assertEquals(10_000_000L, vm.playheadUs.value)
+
+        vm.moveTo(12_000_000)
+        vm.resetFraming()
+        assertEquals(ClipKeyframes.NONE, vm.clip("b").keyframes)
+        assertEquals(Framing.NONE, vm.clip("b").framing)
+        vm.undo()
+        assertEquals(keys, vm.clip("b").keyframes.framing)
+    }
+
+    @Test
+    fun `the keyframe buttons work on what the open panel sets about the selected clip`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.selectClip("a")
+        vm.moveTo(2_000_000)
+        // With no panel open, or one about the cut rather than the clip, there's nothing for them to work on.
+        vm.addKeyframe()
+        vm.openPanel(EditorPanel.TRANSITION)
+        assertNull(vm.uiState.value.keyedProperty)
+        vm.addKeyframe()
+        assertEquals(ClipKeyframes.NONE, vm.clip("a").keyframes)
+
+        // Looks: a keyframe holding the look, then a new filter at a new one.
+        vm.openPanel(EditorPanel.LOOK)
+        vm.addKeyframe()
+        vm.moveTo(6_000_000)
+        vm.pickLook(Look(filter = FilterId.VIVID))
+        assertEquals(listOf(2_000_000L, 6_000_000L), vm.clip("a").keyframes.look.map { it.atUs })
+        assertEquals(listOf(Look(), Look(filter = FilterId.VIVID)), vm.clip("a").keyframes.look.map { it.value })
+        assertEquals(Look(), vm.clip("a").look)
+        vm.setKeyframeEasing(Easing.HOLD)
+        vm.previousKeyframe()
+        assertEquals(2_000_000L, vm.playheadUs.value)
+        vm.setKeyframeEasing(Easing.LINEAR)
+        assertEquals(listOf(Easing.LINEAR, Easing.HOLD), vm.clip("a").keyframes.look.map { it.easing })
+        vm.nextKeyframe()
+        assertEquals(6_000_000L, vm.playheadUs.value)
+
+        // The volume's are its own.
+        vm.openPanel(EditorPanel.VOLUME)
+        vm.moveTo(4_000_000)
+        vm.addKeyframe()
+        vm.moveTo(8_000_000)
+        vm.setVolume(0.2f, final = true)
+        assertEquals(listOf(1f, 0.2f), vm.clip("a").keyframes.volume.map { it.value })
+        assertEquals(1f, vm.clip("a").volume)
+        // Muting sets the keyframe at the playhead too.
+        vm.moveTo(4_000_000)
+        vm.toggleMute()
+        assertEquals(listOf(0f, 0.2f), vm.clip("a").keyframes.volume.map { it.value })
+        vm.removeKeyframe()
+        assertEquals(listOf(8_000_000L), vm.clip("a").keyframes.volume.map { it.atUs })
+        // Without its last keyframe, the clip keeps the volume it held.
+        vm.clearKeyframes()
+        assertTrue(vm.clip("a").keyframes.volume.isEmpty())
+        assertEquals(0.2f, vm.clip("a").volume)
+        assertEquals(2, vm.clip("a").keyframes.look.size)
+
+        // Where the clip doesn't show, nothing changes.
+        vm.moveTo(12_000_000)
+        vm.addKeyframe()
+        assertTrue(vm.clip("a").keyframes.volume.isEmpty())
+    }
+
+    @Test
+    fun `a keyed look goes on every other clip as it is at the playhead`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.selectClip("a")
+        vm.openPanel(EditorPanel.LOOK)
+        vm.addKeyframe()
+        vm.moveTo(6_000_000)
+        val vivid = Look(filter = FilterId.VIVID, adjustments = Adjustments(warmth = 0.2f))
+        vm.pickLook(vivid)
+
+        vm.applyLookToAll()
+        assertEquals(EditorMessage.LookAppliedToAll, vm.messageFlow.first())
+        assertEquals(listOf(vivid, vivid), listOf(vm.clip("b").look, vm.clip("c").look))
+        // The clip keeps its own keyframes.
+        assertEquals(2, vm.clip("a").keyframes.look.size)
+        assertEquals(Look(), vm.clip("a").look)
+    }
+
+    @Test
+    fun `an animation in plays as it's picked, and the playhead stays where the overlay has come in`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.moveTo(2_000_000)
+        vm.addText("Go")
+        vm.moveTo(4_000_000)
+
+        vm.pickAnimation(entering = true, AnimationKind.FADE)
+        advanceUntilIdle()
+
+        assertEquals(Animation(AnimationKind.FADE), vm.overlays.single().motion.enter)
+        assertEquals(2_000_000L, preview.seeks.last())
+        assertTrue(preview.state.value.isPlaying)
+        preview.positionUs = 2_300_000
+        vm.onPlaybackFrame()
+        assertTrue(preview.state.value.isPlaying)
+        // A frame late, it pauses, back where the fade has ended.
+        preview.positionUs = 2_633_333
+        vm.onPlaybackFrame()
+        advanceUntilIdle()
+        assertFalse(preview.state.value.isPlaying)
+        assertEquals(2_600_000L, vm.playheadUs.value)
+        assertEquals(2_600_000L, preview.positionUs)
+
+        // An animation out plays from a little before it, then the playhead goes back to where it starts.
+        vm.pickAnimation(entering = false, AnimationKind.SLIDE_DOWN)
+        advanceUntilIdle()
+        assertEquals(Animation(AnimationKind.SLIDE_DOWN), vm.overlays.single().motion.exit)
+        assertEquals(4_400_000 - VideoEditorViewModel.ANIMATION_LEAD_US, preview.seeks.last())
+        assertTrue(preview.state.value.isPlaying)
+        preview.positionUs = 5_000_000
+        vm.onPlaybackFrame()
+        advanceUntilIdle()
+        assertFalse(preview.state.value.isPlaying)
+        assertEquals(4_400_000L, vm.playheadUs.value)
+
+        // No animation has nothing to play.
+        val seeks = preview.seeks.size
+        vm.pickAnimation(entering = true, null)
+        assertNull(vm.overlays.single().motion.enter)
+        assertEquals(seeks, preview.seeks.size)
+        assertFalse(preview.state.value.isPlaying)
+    }
+
+    @Test
+    fun `an animation's length changes in one step, plays when let go, and stays with a new kind`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.moveTo(2_000_000)
+        vm.addText("Go")
+        vm.pickAnimation(entering = true, AnimationKind.FADE)
+        vm.pause()
+
+        vm.changeAnimationLength(entering = true, 1_000_000)
+        vm.changeAnimationLength(entering = true, 1_500_000)
+        vm.finishAnimationLength(entering = true)
+        advanceUntilIdle()
+
+        assertEquals(Animation(AnimationKind.FADE, 1_500_000), vm.overlays.single().motion.enter)
+        assertEquals(2_000_000L, preview.seeks.last())
+        assertTrue(preview.state.value.isPlaying)
+        preview.positionUs = 3_500_000
+        vm.onPlaybackFrame()
+        assertFalse(preview.state.value.isPlaying)
+        assertEquals(3_500_000L, vm.playheadUs.value)
+
+        vm.pickAnimation(entering = true, AnimationKind.POP)
+        assertEquals(Animation(AnimationKind.POP, 1_500_000), vm.overlays.single().motion.enter)
+
+        vm.undo()
+        assertEquals(Animation(AnimationKind.FADE, 1_500_000), vm.overlays.single().motion.enter)
+        vm.undo()
+        assertEquals(Animation(AnimationKind.FADE), vm.overlays.single().motion.enter)
+    }
+
+    @Test
+    fun `a movement to repeat plays two rounds from the playhead, then goes back`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.moveTo(2_000_000)
+        vm.addText("Go")
+        vm.moveTo(3_000_000)
+
+        vm.pickLoop(LoopKind.SHAKE)
+        advanceUntilIdle()
+
+        assertEquals(LoopAnimation(LoopKind.SHAKE), vm.overlays.single().motion.loop)
+        assertEquals(3_000_000L, preview.seeks.last())
+        assertTrue(preview.state.value.isPlaying)
+        // A shake takes 0.3 s.
+        preview.positionUs = 3_600_000
+        vm.onPlaybackFrame()
+        advanceUntilIdle()
+        assertFalse(preview.state.value.isPlaying)
+        assertEquals(3_000_000L, vm.playheadUs.value)
+
+        // Twice as fast, two rounds take half as long.
+        vm.changeLoopSpeed(1.5f)
+        vm.changeLoopSpeed(2f)
+        vm.finishLoopSpeed()
+        assertEquals(LoopAnimation(LoopKind.SHAKE, 2f), vm.overlays.single().motion.loop)
+        assertTrue(preview.state.value.isPlaying)
+        preview.positionUs = 3_300_000
+        vm.onPlaybackFrame()
+        assertFalse(preview.state.value.isPlaying)
+
+        // Another kind keeps the speed.
+        vm.pickLoop(LoopKind.PULSE)
+        assertEquals(LoopAnimation(LoopKind.PULSE, 2f), vm.overlays.single().motion.loop)
+        vm.pause()
+        vm.pickLoop(null)
+        assertNull(vm.overlays.single().motion.loop)
+        assertFalse(preview.state.value.isPlaying)
+        repeat(3) { vm.undo() }
+        assertEquals(LoopAnimation(LoopKind.SHAKE), vm.overlays.single().motion.loop)
+    }
+
+    @Test
+    fun `selecting an overlay that comes in with an animation shows it once it's in`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.moveTo(2_000_000)
+        vm.addText("Go")
+        val id = vm.overlays.single().id
+        vm.pickAnimation(entering = true, AnimationKind.ZOOM)
+        vm.pause()
+        vm.selectOverlay(null)
+        vm.moveTo(12_000_000)
+
+        vm.selectOverlay(id)
+
+        assertEquals(2_600_000L, vm.playheadUs.value)
+        assertEquals(2_600_000L, preview.positionUs)
+    }
+
+    // ---- Watch activity -------------------------------------------------------------------------
+
+    /** Garmin Connect, not connected: activities come from files here. */
+    private class NoGarmin : GarminSource {
+        override val connected = MutableStateFlow(false)
+
+        override suspend fun connect(key: String) = throw GarminException(GarminProblem.KEY_REJECTED)
+
+        override suspend fun disconnect() = Unit
+
+        override suspend fun activities(start: Int, limit: Int, from: LocalDate?, to: LocalDate?): List<GarminActivity> = emptyList()
+
+        override suspend fun download(id: Long): ByteArray = throw GarminException(GarminProblem.NOT_FOUND)
+    }
+
+    /** Links the test run, picked as a file. */
+    private fun activityServices() = ActivityServices(
+        garmin = NoGarmin(),
+        store = ActivityStore({ File(tmp.root, "projects/$it") }, dispatcher),
+        readFile = { ActivityPicker.PickedFile("Morning run.fit", TestFit.run()) },
+    )
+
+    /** Clip a filmed from the run's second minute on. */
+    private val filmed = project.copy(clips = listOf(clipA.copy(recordedAtEpochMs = TestFit.START_MS + 60_000), clipB, clipC))
+
+    private suspend fun TestScope.linked(): VideoEditorViewModel {
+        val vm = editor(saved = filmed, activities = activityServices())
+        vm.openActivity()
+        vm.pickActivityFile(Uri.parse("content://files/run"))
+        advanceUntilIdle()
+        return vm
+    }
+
+    @Test
+    fun `links a watch activity and adds its live stats and route`() = runTest(dispatcher) {
+        val vm = editor(saved = filmed, activities = activityServices())
+
+        vm.openActivity()
+        assertTrue(vm.activityPicker!!.state.value.open)
+        vm.pickActivityFile(Uri.parse("content://files/run"))
+        advanceUntilIdle()
+
+        val state = vm.uiState.value
+        val link = state.project!!.activity!!
+        assertEquals("Morning run", link.name)
+        assertEquals(EditorPanel.ACTIVITY, state.panel)
+        assertNotNull(state.activityTrack)
+        assertFalse(state.activityUnreadable)
+        assertFalse(vm.activityPicker.state.value.open)
+        assertEquals(EditorMessage.ActivityLinked, vm.messageFlow.first())
+
+        vm.addLiveStats()
+        advanceUntilIdle()
+        vm.addRoute(RouteStyle.ELEVATION)
+        val stats = vm.overlays.filterIsInstance<StatsOverlay>().single()
+        assertEquals(StatsSource.ACTIVITY, stats.source)
+        assertEquals(listOf(StatType.DISTANCE, StatType.TIME, StatType.PACE, StatType.HEART_RATE), stats.fields.map { it.stat })
+        assertEquals(RouteStyle.ELEVATION, vm.overlays.filterIsInstance<RouteOverlay>().single().style)
+
+        // Unlinking takes the overlays that showed the activity with it, in one step.
+        vm.unlinkActivity()
+        assertNull(vm.uiState.value.project!!.activity)
+        assertTrue(vm.overlays.isEmpty())
+        assertNull(vm.uiState.value.activityTrack)
+        vm.undo()
+        advanceUntilIdle()
+        assertEquals(link, vm.uiState.value.project!!.activity)
+        assertEquals(2, vm.overlays.size)
+        assertNotNull(vm.uiState.value.activityTrack)
+    }
+
+    @Test
+    fun `the watch tool opens the linked activity`() = runTest(dispatcher) {
+        val vm = linked()
+        vm.closePanel()
+
+        vm.openActivity()
+
+        assertEquals(EditorPanel.ACTIVITY, vm.uiState.value.panel)
+        assertFalse(vm.activityPicker!!.state.value.open)
+    }
+
+    @Test
+    fun `lines the footage up with the watch timer`() = runTest(dispatcher) {
+        val vm = linked()
+        vm.moveTo(5_000_000)
+        assertEquals(65_000L, vm.activityTimerAtPlayhead())
+
+        vm.syncActivityAt(timerMs = 70_000)
+        assertEquals(70_000L, vm.activityTimerAtPlayhead())
+
+        vm.nudgeActivity(-1_000)
+        assertEquals(69_000L, vm.activityTimerAtPlayhead())
+
+        vm.resetActivitySync()
+        assertEquals(65_000L, vm.activityTimerAtPlayhead())
+
+        vm.setActivityOffset(10_000)
+        assertEquals(75_000L, vm.activityTimerAtPlayhead())
+    }
+
+    @Test
+    fun `says when the watch timer never showed a time`() = runTest(dispatcher) {
+        val vm = linked()
+        assertEquals(EditorMessage.ActivityLinked, vm.messageFlow.first())
+        vm.moveTo(5_000_000)
+
+        vm.syncActivityAt(timerMs = 60 * 60_000)
+
+        assertEquals(EditorMessage.ActivityTimeNotFound, vm.messageFlow.first())
+        assertEquals(65_000L, vm.activityTimerAtPlayhead())
+    }
+
+    @Test
+    fun `footage outside the activity shows no watch data`() = runTest(dispatcher) {
+        val vm = linked()
+
+        // Clip b has no recording time.
+        vm.moveTo(12_000_000)
+
+        assertNull(vm.activityTimerAtPlayhead())
+    }
+
+    // ---- Voice-overs ----------------------------------------------------------------------------
+
+    private val VideoEditorViewModel.voiceOvers: List<VoiceOver> get() = uiState.value.project!!.voiceOvers
+
+    @Test
+    fun `a voice-over records from the playhead while the video plays without sound, and goes where it started`() =
+        runTest(dispatcher) {
+            val vm = editor()
+            vm.moveTo(2_000_000)
+            vm.openPanel(EditorPanel.VOICE)
+
+            vm.startVoiceOver()
+
+            assertEquals(VoiceRecording(), vm.uiState.value.recording)
+            assertTrue(vm.uiState.value.busy)
+            assertTrue(preview.silent)
+            assertTrue(preview.mutableState.value.playWhenReady)
+            assertEquals(2_000_000L, preview.seeks.last())
+            // The video has moved on a little by the time the microphone starts: the voice goes from there.
+            preview.positionUs = 2_100_000
+            advanceUntilIdle()
+            assertEquals(VoiceRecording(startUs = 2_100_000), vm.uiState.value.recording)
+            val file = File(projects.projectDir("p1"), "voice/id0.m4a")
+            assertEquals(file, recorder.file)
+            assertEquals(0.5f, vm.voiceLevel())
+
+            preview.positionUs = 5_100_000
+            vm.stopVoiceOver()
+            assertTrue(vm.uiState.value.recording!!.saving)
+            advanceUntilIdle()
+
+            val voice = VoiceOver("id0", Uri.fromFile(file).toString(), startUs = 2_100_000, durationUs = 3_000_000)
+            assertEquals(listOf(voice), vm.voiceOvers)
+            assertTrue(file.exists())
+            val state = vm.uiState.value
+            assertNull(state.recording)
+            assertFalse(state.busy)
+            // Selected, to show where it went, with the panel open for another take.
+            assertEquals("id0", state.selectedVoiceId)
+            assertEquals(EditorPanel.VOICE, state.panel)
+            assertFalse(preview.silent)
+            assertFalse(preview.mutableState.value.playWhenReady)
+            assertEquals(5_100_000L, vm.playheadUs.value)
+            assertEquals(0f, vm.voiceLevel())
+            assertEquals(listOf(voice), preview.shown.last().first.voiceOvers)
+
+            vm.undo()
+            assertTrue(vm.voiceOvers.isEmpty())
+            assertNull(vm.uiState.value.selectedVoiceId)
+        }
+
+    @Test
+    fun `at the end of the video, a voice-over records from the start`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.moveTo(17_000_000)
+
+        vm.startVoiceOver()
+
+        assertEquals(0L, vm.playheadUs.value)
+        assertEquals(0L, preview.seeks.last())
+    }
+
+    @Test
+    fun `pausing the video stops the recording, and so does its end`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.moveTo(1_000_000)
+        vm.startVoiceOver()
+        advanceUntilIdle()
+
+        vm.togglePlayback()
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.recording)
+        assertEquals(listOf(1_000_000L), vm.voiceOvers.map { it.startUs })
+
+        vm.moveTo(15_000_000)
+        vm.startVoiceOver()
+        advanceUntilIdle()
+        preview.mutableState.update { it.copy(isPlaying = false, hasEnded = true) }
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.recording)
+        assertEquals(listOf(1_000_000L, 15_000_000L), vm.voiceOvers.map { it.startUs })
+    }
+
+    @Test
+    fun `closing the panel while recording keeps the voice-over, without selecting it`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.openPanel(EditorPanel.VOICE)
+        vm.startVoiceOver()
+        advanceUntilIdle()
+
+        vm.closePanel()
+        advanceUntilIdle()
+
+        assertEquals(1, vm.voiceOvers.size)
+        assertNull(vm.uiState.value.panel)
+        assertNull(vm.uiState.value.selectedVoiceId)
+    }
+
+    @Test
+    fun `a recording too short to keep is let go, and one with nothing in it says it failed`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.startVoiceOver()
+        advanceUntilIdle()
+        val file = recorder.file!!
+        recorder.lengthUs = 100_000
+
+        vm.stopVoiceOver()
+        advanceUntilIdle()
+
+        assertEquals(EditorMessage.VoiceTooShort, vm.messageFlow.first())
+        assertTrue(vm.voiceOvers.isEmpty())
+        assertFalse(file.exists())
+        assertFalse(vm.uiState.value.canUndo)
+
+        recorder.lengthUs = null
+        vm.startVoiceOver()
+        advanceUntilIdle()
+        vm.stopVoiceOver()
+        advanceUntilIdle()
+
+        assertEquals(EditorMessage.RecordFailed, vm.messageFlow.first())
+        assertTrue(vm.voiceOvers.isEmpty())
+        assertNull(vm.uiState.value.recording)
+    }
+
+    @Test
+    fun `a microphone that won't start, or a video that won't play, records nothing and says so`() = runTest(dispatcher) {
+        val vm = editor()
+        recorder.startFailure = IOException("The microphone is busy")
+
+        vm.startVoiceOver()
+        advanceUntilIdle()
+
+        assertEquals(EditorMessage.RecordFailed, vm.messageFlow.first())
+        assertNull(vm.uiState.value.recording)
+        assertFalse(preview.silent)
+        assertFalse(preview.mutableState.value.playWhenReady)
+
+        recorder.startFailure = null
+        preview.startsPlaying = false
+        vm.startVoiceOver()
+        advanceUntilIdle()
+
+        assertEquals(EditorMessage.RecordFailed, vm.messageFlow.first())
+        assertNull(vm.uiState.value.recording)
+        assertNull(recorder.file)
+        assertTrue(vm.voiceOvers.isEmpty())
+    }
+
+    @Test
+    fun `pausing before the microphone starts lets the recording go`() = runTest(dispatcher) {
+        val vm = editor()
+
+        vm.startVoiceOver()
+        vm.pause()
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.recording)
+        assertNull(recorder.file)
+        assertTrue(vm.voiceOvers.isEmpty())
+        assertFalse(preview.silent)
+    }
+
+    @Test
+    fun `while recording, undo, playback and another recording wait`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.moveTo(4_000_000)
+        vm.split()
+        vm.startVoiceOver()
+        advanceUntilIdle()
+        val recording = vm.uiState.value.recording
+
+        vm.undo()
+        vm.startVoiceOver()
+
+        assertEquals(4, vm.clips.size)
+        assertEquals(recording, vm.uiState.value.recording)
+
+        vm.stopVoiceOver()
+        // The video waits while the recording is kept.
+        vm.play()
+        assertFalse(preview.mutableState.value.playWhenReady)
+        advanceUntilIdle()
+        assertEquals(1, vm.voiceOvers.size)
+        assertEquals(4, vm.clips.size)
+    }
+
+    @Test
+    fun `a voice-over is selected, moved and made quieter, one undo step each, and deleted`() = runTest(dispatcher) {
+        val voice = VoiceOver("v1", "file:///projects/p1/voice/v1.m4a", startUs = 1_000_000, durationUs = 2_000_000)
+        val vm = editor(saved = project.copy(voiceOvers = listOf(voice)))
+        vm.selectClip("a")
+
+        vm.selectVoice("v1")
+
+        assertEquals(voice, vm.uiState.value.selectedVoice)
+        assertNull(vm.uiState.value.selectedClipId)
+
+        vm.moveVoice("v1", 3_000_000)
+        vm.moveVoice("v1", 4_000_000)
+        vm.finishContinuousEdit()
+        vm.setVoiceVolume(0.6f)
+        vm.setVoiceVolume(0.4f)
+        vm.finishContinuousEdit()
+
+        assertEquals(voice.copy(startUs = 4_000_000, volume = 0.4f), vm.voiceOvers.single())
+
+        vm.deleteSelectedVoice()
+        assertTrue(vm.voiceOvers.isEmpty())
+        assertNull(vm.uiState.value.selectedVoiceId)
+
+        vm.undo()
+        assertEquals(voice.copy(startUs = 4_000_000, volume = 0.4f), vm.voiceOvers.single())
+        vm.undo()
+        assertEquals(voice.copy(startUs = 4_000_000), vm.voiceOvers.single())
+        vm.undo()
+        assertEquals(voice, vm.voiceOvers.single())
+
+        // Selecting something else lets go of it.
+        vm.selectVoice("v1")
+        vm.selectOverlay(null)
+        assertEquals("v1", vm.uiState.value.selectedVoiceId)
+        vm.selectClip("b")
+        assertNull(vm.uiState.value.selectedVoiceId)
+    }
+
+    @Test
+    fun `the music goes down under voice-overs, unless it's told not to`() = runTest(dispatcher) {
+        val song = Uri.parse("content://media/anthem")
+        songs = mapOf(song to ProbedAudio(song.toString(), "Anthem", 180_000_000))
+        val vm = editor()
+        vm.addMusic(song)
+        advanceUntilIdle()
+        assertTrue(vm.music!!.duckUnderVoice)
+
+        vm.setDuckMusic(false)
+
+        assertFalse(vm.music!!.duckUnderVoice)
+        vm.undo()
+        assertTrue(vm.music!!.duckUnderVoice)
+    }
+
+    @Test
+    fun `recordings that no version of the project uses are deleted when it opens`() = runTest(dispatcher) {
+        val folder = File(projects.projectDir("p1"), "voice").apply { mkdirs() }
+        val used = File(folder, "used.m4a").apply { writeBytes(byteArrayOf(1)) }
+        val unused = File(folder, "unused.m4a").apply { writeBytes(byteArrayOf(1)) }
+        val voice = VoiceOver("used", Uri.fromFile(used).toString(), startUs = 0, durationUs = 1_000_000)
+
+        editor(saved = project.copy(voiceOvers = listOf(voice)))
+
+        assertTrue(used.exists())
+        assertFalse(unused.exists())
     }
 }

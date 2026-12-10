@@ -2,7 +2,8 @@
 
 An Android app for editing sports videos and photos: highlight reels and photo posts for athletes, parents and fans.
 It focuses on running, cycling and tennis, and works for other sports through general-purpose tools. Everything runs on
-the phone, with no accounts or servers.
+the phone, with no accounts or servers of its own. The one connection is optional: with your own Garmin Connect
+personal API key, the app fetches your watch activities from Garmin to show their data over your footage.
 
 "Editing App" and the application ID `io.github.sophanitkeo.editingapp` are placeholders until the first release.
 
@@ -19,8 +20,17 @@ the phone, with no accounts or servers.
 | Looks, canvas and music | **Done.** Ten sports filters with a strength slider and six adjustments, shown live in the preview; 9:16, 4:5, 1:1 or 16:9 with fit or fill and a background color; a built-in song or one from the phone, with volume, start, repeat and fades, on its own timeline lane, and a separate level for the clips' own sound. |
 | Video templates and built-in music | **Done.** Year in review, Race day and Personal best, on Home: pick up to 50 photos and videos, and the app puts them in order and cuts them on the beat of a built-in song, with titles, month names, a race clock and a finish card. Four built-in songs, two made for this app and two CC0 ones, which you can play before choosing; the video editor offers them too. |
 | Transitions | **Done.** Fade, flash, zoom, whip, spin and blur, 0.2 to 2 s long. Tap the button on a cut in the timeline, or Transition on a selected clip: the preview plays a transition as soon as you pick it, and Apply to all puts it on every cut. Preview and export draw them on the GPU, in the same pass as the bars and vignettes. The templates use them for their big moments. |
-| Photo editor | **Done.** Crop to a fixed shape or freely, turn and flip; the same filters and adjustments as video, plus vignette; Focus, which blurs the background or spotlights the athlete (found on the phone by ML Kit); four templates (race result, activity stats, match result, athlete spotlight); text, scores, stats and stickers; hold to compare; undo, redo and autosave. Exports a JPEG or PNG of up to 4096 px to the gallery (`Pictures/Editing App`), then share or open. |
-| When things go wrong | **Done.** Clips, songs and photos whose files were moved or deleted are marked, the rest still plays, and Relink picks the file again. The preview tells a missing file from a clip this phone can't decode, with Try again. A full phone gets a message instead of a crash, and export checks for room first. Without Google Play services, Focus says why it's off. |
+| Photo editor | **Done.** Crop to a fixed shape or freely, turn and flip; the same filters and adjustments as video, plus vignette; Focus, which blurs the background or spotlights the athlete (found on the phone by ML Kit); four templates (race result, activity stats, match result, athlete spotlight); text, scores, stats, stickers and other photos; a Layers list to reorder, hide and lock them; hold to compare; undo, redo and autosave. Exports a JPEG or PNG of up to 4096 px to the gallery (`Pictures/Editing App`), then share or open. |
+| When things go wrong | **Done.** Clips, songs and photos whose files were moved or deleted are marked, the rest still plays, and Relink picks the file again; a photo added on a photo that's gone says so, and Replace picks another. The preview tells a missing file from a clip this phone can't decode, with Try again. A full phone gets a message instead of a crash, and export checks for room first. Without Google Play services, Focus says why it's off. |
+| Watch data (Garmin) | **Built and unit-tested.** Link a watch activity to a video or a photo: from Garmin Connect with your own personal API key (kept encrypted on the phone), or from a FIT file. Videos get live stats that follow the footage (distance, pace, speed, heart rate, power, cadence), a route map with a moving marker, and an elevation profile; photos get the activity's totals, the stats when the photo was taken, and the route. Footage lines up by its recording time, with a one-tap fix for a camera on another time zone, the watch timer typed in on one frame, or nudges of a second. Not yet tried against Garmin Connect itself, nor on a phone. |
+| Route sticker and route GIF | **Built and unit-tested.** On a photo with a watch activity: a route sticker, the route in a thin line with distance, pace and time under it and no background, in white, black or an accent color; and an animated GIF of the route drawing itself with a dot where you were, the distance and time counting up, over the photo or as the sticker alone on a see-through background for stories. Not yet tried on a phone. |
+| Photos as layers | **Built and unit-tested.** Add other photos from the gallery on a photo, several at once, and move, size, turn, reorder, hide and lock them like the rest. Cut the person out of one (found on the phone by ML Kit, as Focus finds the athlete), with an outline that follows their shape; frame one with square, rounded or round corners, a border and a soft shadow; make one see-through; and crop it with the same shapes as the photo. Not yet tried on a phone. |
+| Keyframes and animations | **Built and unit-tested.** Every overlay on a video can move: add keyframes at the playhead with the button by the time, move, size, turn or fade the overlay there, and it goes from one to the next linearly, easing in, easing out, smoothly, or holding until the next. Keyframes show as diamonds on the timeline. An Animate tab on each overlay gives it an animation in and out (fade, slides, pop, zoom, spin, and typewriter for text), a movement that repeats (pulse, float, swing, shake) and its opacity; the preview plays them as you pick them. Exports draw them with the same code. Not yet tried on a phone. |
+| Zoom, pan and clip keyframes | **Built and unit-tested.** Zoom on a selected clip: pinch and drag the picture on the preview, or use the slider, to zoom in up to 5× and choose what's in the middle; or tap Zoom in, Zoom out or a pan for a slow camera move across the whole clip. Keyframes make it move while the clip plays, and the look and the volume get keyframes the same way: a filter that changes partway through, or sound that fades down under a moment and back up. The keyframe buttons and the diamonds on the clip work as they do for overlays. The preview follows a finger on the picture without reloading. Not yet tried on a phone. |
+| Speed ramps | **Built and unit-tested.** A clip's speed can change while it plays. Tap Hero or Bullet time to slow down around the moment at the playhead and speed back up, or Fast start, Fast end, Slow finish or Montage; or add speed keyframes and set a speed at each, from 0.125× to 4×, easing from one to the next. As the speed changes, the frame under the playhead stays put. The preview and exports play the same ramp, the sound slowing down and speeding up with the picture, and the clip's bar shows its range, such as 0.3×–1×. Not yet tried on a phone. |
+| Picture-in-picture | **Built and unit-tested.** Tap Layer to put another video or photo over the video, from the playhead: a video for as long as it plays, a photo for three seconds. Move, size and turn it with your fingers, and give it keyframes and animations as any overlay; frame it with square, rounded or round corners and a border; set its volume. Its bar on the timeline sets when it shows, and dragging the bar's start keeps its footage where it is in the video. The preview and exports lay it over the video with Media3's compositor, under the text, scores and stats. Not yet tried on a phone. |
+| Voice-over | **Built and unit-tested.** Tap Voice, then the red button: the video plays from the playhead without sound while the microphone records you over it, with a level meter, until you pause, tap Stop or the video ends. Each take goes on a lane of its own under the music, where you can drag it to another moment, set its volume or delete it, and you can record as many as you like, over each other too. The music goes down while you talk and comes back up after, unless you turn that off. The preview and exports mix the voices in with the clips' sound and the music. Not yet tried on a phone. |
+| Speed | **Improved.** The APK to try is the optimized build, shrunk and optimized by R8, which runs much faster than the debug build. While the video plays, the editor draws again only what changes: the overlays when they look different, the time ten times a second, and the timeline without measuring its labels again at every frame. Not yet tried on a phone. |
 | Open-source licenses | **Done.** Settings lists every font, song, library and service the app ships, with its license. |
 | Trying it on a phone | **Next.** The app hasn't run on a real phone yet: [docs/PHONE_TEST.md](docs/PHONE_TEST.md) is the checklist. |
 
@@ -47,13 +57,41 @@ which the tests can't play.
 |---|---|---|
 | <img src="app/src/test/screenshots/video_editor_transition.png" width="240" alt="Video editor with the transition panel open on a cut, and a fade marked on the timeline"> | <img src="app/src/test/screenshots/video_editor_music.png" width="240" alt="Video editor with the music panel and the song on its lane"> | <img src="app/src/test/screenshots/video_editor_stats.png" width="240" alt="Video editor with a stats card over the video"> |
 
+| Watch data over video | Linking an activity | Syncing to the watch |
+|---|---|---|
+| <img src="app/src/test/screenshots/overlays_activity.png" width="240" alt="Live pace, distance and heart rate, a route map with the runner's place, and an elevation profile over footage"> | <img src="app/src/test/screenshots/activity_sheet.png" width="240" alt="Garmin Connect activities on the days the footage was filmed, one marked as going on at the same time"> | <img src="app/src/test/screenshots/activity_panel_video.png" width="240" alt="The activity panel: how much footage the activity covers, and the watch timer at the playhead"> |
+
+| Photo layers | Route sticker | Route GIF |
+|---|---|---|
+| <img src="app/src/test/screenshots/photo_editor_layers.png" width="240" alt="The Layers panel: the route sticker locked on top, a stats card hidden, and the photo at the bottom"> | <img src="app/src/test/screenshots/photo_editor_route_sticker.png" width="240" alt="A route sticker over the sky of a race photo, with its stats panel"> | <img src="app/src/test/screenshots/photo_export_gif.png" width="240" alt="Exporting a GIF of the route sticker alone, picking its color"> |
+
+| Photos on a photo | A cut-out's outline | Cropping an added photo |
+|---|---|---|
+| <img src="app/src/test/screenshots/photo_editor_photo_layers.png" width="240" alt="A photo of a medal framed with rounded corners and a white border over the sky of a race photo, and a runner cut out of another photo in front, with the added photo's panel"> | <img src="app/src/test/screenshots/photo_editor_photo_layer_outline.png" width="240" alt="The cut-out runner selected, with its outline's width and color"> | <img src="app/src/test/screenshots/photo_editor_photo_layer_crop.png" width="240" alt="The medal photo's whole picture with a square crop box on it, and the crop shapes"> |
+
+The frames a photo layer can have, on a checkerboard that shows where they're see-through: <img src="app/src/test/screenshots/photo_layer_frames.png" width="720" alt="The same photo plain with a shadow, with a white border, with rounded corners and a green border, in a circle, and with the runner cut out and outlined">
+
+Three frames of a route GIF, read back from the saved file: <img src="app/src/test/screenshots/route_gif_over_photo.png" width="720" alt="The route sticker drawing itself over a photo: the start, halfway, and the finish, the distance counting up to 2.05 km">
+
+| Keyframes | Animations | Zoom and pan |
+|---|---|---|
+| <img src="app/src/test/screenshots/video_editor_keyframes.png" width="240" alt="MATCH POINT selected on its second keyframe, grown and higher than at its first: diamonds on its timeline bar, and the keyframe buttons by the time"> | <img src="app/src/test/screenshots/video_editor_animate.png" width="240" alt="The Animate tab of the text's panel: In set to Pop, with Out, Loop and Opacity, the animations and their length"> | <img src="app/src/test/screenshots/video_editor_framing.png" width="240" alt="The Zoom and pan panel of a photo that closes in over its three seconds: 1.3 times halfway, two diamonds on its timeline bar, and the camera moves"> |
+
+| Speed | Speed ramp |
+|---|---|
+| <img src="app/src/test/screenshots/video_editor_speed.png" width="240" alt="The Speed panel of a clip at a quarter of its speed: the slider, the speeds, the ramps, and how slow it stays smooth"> | <img src="app/src/test/screenshots/video_editor_speed_ramp.png" width="240" alt="A hero ramp on a rally: 0.3 times at the playhead, four diamonds on the clip's bar, which reads 0.3× to 1×"> |
+
+| Picture-in-picture | Voice-over | Recording a voice-over |
+|---|---|---|
+| <img src="app/src/test/screenshots/video_editor_layer.png" width="240" alt="A video layer selected over the rally, top right: its box with handles (on a phone its video plays inside it), a yellow Video layer bar on the timeline, and its panel open on Volume, with Shape, Border and Animate"> | <img src="app/src/test/screenshots/video_editor_voice.png" width="240" alt="Voice 1 selected on the voice-over lane under the music: its Volume panel open, and the music's green volume dipping under both voices"> | <img src="app/src/test/screenshots/video_editor_voice_recording.png" width="240" alt="Recording a voice-over: a red bar growing on the voice-over lane from where it started to the playhead, the time recorded, a level meter and the Stop button"> |
+
 Every reference screenshot is in [app/src/test/screenshots](app/src/test/screenshots).
 
 ## What the core does
 
 - **Timeline:** clips play back to back on one track. The core converts between timeline time and source time, and
-  handles trims and speed changes from 0.1× to 4×.
-- **Video edits:** add, remove, duplicate, reorder, trim and split clips. Set speed, volume and look per clip.
+  handles trims, speeds from 0.1× to 4×, and speed ramps within a clip.
+- **Video edits:** add, remove, duplicate, reorder, trim and split clips. Set speed, volume, look and zoom per clip.
   - *Instant replay* re-inserts the last seconds in slow motion with a REPLAY badge.
   - *Freeze frame* holds the current frame as a still.
   - Undo and redo work through an immutable history.
@@ -77,6 +115,52 @@ Every reference screenshot is in [app/src/test/screenshots](app/src/test/screens
   moment did.
 - **Stats:** distance, time, pace, speed, elevation, heart rate, power and cadence, in metric or imperial units, with
   a parser for typed-in values.
+- **Watch activities:** reads FIT files, and the ZIP archives Garmin Connect hands them out in, into a track: the GPS
+  route, distance, speed, heart rate, power, cadence and altitude second by second, with the timer's pauses.
+  - Footage finds its moment in the activity from its recording time, corrected for a camera clock that's off (a
+    whole time-zone shift is suggested when that's what it takes), or exactly from the watch's timer read on one
+    frame. Like the race clock, the data follows slow motion, freeze frames and replays.
+  - Live stats show the values at each moment of the video. The route map and elevation profile mark where the athlete
+    is, and color the part already done.
+  - On photos, the activity's totals, or its values when the photo was taken, fill a stats card, and the route marks
+    the photo's place.
+  - A route sticker shows the route with up to four totals under it. Replays run through the activity in a few
+    seconds, skipping pauses: the route draws itself and its distance, time and climb count up.
+- **Motion:** overlays on a video can have keyframes, each holding where the overlay is, its size, its turn and how
+  solid it is, and how it eases on to the next; in between, it moves along, turning the short way round. Animations in
+  and out (fade, slides, pop, zoom, spin, and typewriter for text) and movements that repeat change that as it's
+  drawn, shrinking to fit a short overlay. Keyframes are added, moved and faded at the playhead; moving an overlay on
+  the timeline takes them along, and dragging one of its ends leaves them where they are in the video.
+- **Clip keyframes:** a clip's framing (how far it's zoomed in and what's in the middle), look and volume can each
+  have keyframes. They're kept at moments of what was filmed, so they stay with it when the clip is trimmed, split
+  or sped up; a photo's count from when it starts showing. Between keyframes the framing glides, a look's settings
+  slide, two filters cross-fade and the volume ramps. Zooming and moving never show more of the background than the
+  canvas's fit already does. A freeze frame keeps the framing and look of its moment, and a muted replay drops the
+  volume keyframes.
+- **Speed ramps:** a video's speed can have keyframes too, easing from one to the next in doublings, so halfway from
+  0.25× to 4× is 1×. The clip plays in short spans of one speed, a thirtieth of a second of what was filmed each, as
+  Media3 plays a changing speed, so its length on the timeline and every moment of it match what plays, to the
+  microsecond. Keyframes, overlays tied to moments of the footage, the race clock, watch data, splits, trims and
+  freeze frames all follow the ramp. Six ramps come ready-made: hero and bullet time slow down around a moment and
+  speed back up, fast start and fast end, a slow finish, and a montage that goes fast and slow by turns. A ramp can't
+  make a clip shorter than the shortest a clip can be, and a replay plays at its own speed.
+- **Picture-in-picture layers:** a video or photo over the video that moves, turns, fades and animates as the other
+  overlays do. A video layer plays the part of its file from where it starts, for no longer than the rest of the file;
+  dragging its start on the timeline leaves its footage where it is in the video. At scale 1 its long edge is half the
+  canvas's short edge, as a photo layer's is, and its frame can be square, rounded or round, with a border. The plan
+  gives each layer the size to draw it at, no larger than its file, and where it goes at every moment, in the terms of
+  Media3's compositor. A layer whose file is missing is left out until it's back.
+- **Voice-overs:** recordings that stay at the moment of the video they were recorded over when clips change, and
+  stop where the video ends. Takes that overlap play in tracks of their own. Under them the music goes down to 30 % in
+  0.3 s and comes back up after, one dip for voices less than a second apart; the plan gives the music's volume at
+  every moment, for the player and for drawing it on the timeline. A take whose file is missing is left out until
+  it's back.
+- **Photo layers:** a photo's overlays in drawing order, each of which can move to another place, be hidden or be
+  locked in place, in one undo step. Other photos added as layers are placed a little apart when several come at once,
+  cropped with the photo's own crop shapes (a circle crops square), framed or cut out to the person in them, and keep
+  their frame when another photo takes their place.
+- **Animated GIFs:** an encoder of its own: a palette by median cut, ordered dithering, LZW, loops, and frames that
+  store only what changed, or clear themselves on a see-through background.
 - **Looks:** ten sports filter presets and adjustment sliders, each built as one color matrix. Photos (Android color
   filters) and video (Media3 `RgbMatrix`) share the same matrix.
 - **Render plan:** everything preview and export need is worked out in plain Kotlin before playback or export starts:
@@ -105,21 +189,27 @@ core/                       Plain-Kotlin editing logic (JVM library)
     model/                  Projects, clips, looks, overlays, scoreboard, stats, race clock
     timeline/               Timeline math, video edits, undo history, overlay defaults
     sports/                 Tennis scoring, score timeline, race clock, stat formatting and parsing
+    activity/               Watch activities: FIT files, tracks, routes, syncing footage, live stats
     look/                   Color matrices for filters and adjustments
-    render/                 Render plan, canvas sizes, export bitrates, transitions, overlay scenes and placement
-    photo/                  Photo geometry, crop dragging, overlays and templates
+    render/                 Render plan, canvas sizes, bitrates, transitions, overlay scenes, placement and motion
+    photo/                  Photo geometry, crop dragging, overlays, layers, templates and route GIFs
+    gif/                    Animated GIFs: palettes, dithering, LZW, frames that store only what changed
     music/                  Built-in songs: tempo, beats and drops
     template/               Video templates: shots cut on the beat, titles, overlays and settings
     store/                  Project files: JSON, migrations, atomic saves
   src/test/kotlin/...       JVM unit tests
+  src/testFixtures/kotlin/  Activity files written like a watch writes them, and a GIF reader, for the tests of both modules
 app/                        The Android app (Jetpack Compose)
   src/main/java/io/github/sophanitkeo/editingapp/
     data/                   Project and settings storage, media probing, file access
     media/                  Media3 preview and export: compositions, effects, audio, frame grabs
     export/                 Background exports: the worker, the gallery, notifications, encoder choices
+    garmin/                 Garmin Connect: the Personal API client, and the user's key, encrypted on the phone
     render/                 Drawing shared by preview, export and photos: overlays, fonts, icons
-    photo/                  Photos: decoding, drawing, focus on the athlete (ML Kit) and export
-    feature/                Screens: home, video templates, video editor, song chooser, photo editor, settings, licenses
+    photo/                  Photos: decoding, drawing, focus on the athlete (ML Kit), photo layers and their
+                            cut-outs, export and route GIFs
+    feature/                Screens: home, video templates, video editor, song chooser, photo editor, watch activities,
+                            settings, licenses
     navigation/             Routes between screens
     ui/                     Theme and shared components
   src/main/assets/          Built-in songs and license texts
@@ -150,11 +240,12 @@ You need:
 | `./gradlew :app:recordRoborazziDebug` | Updates the reference screenshots after an intended UI change. |
 | `./gradlew :app:lintDebug` | Android lint. Any error fails the build. |
 | `./gradlew :app:assembleDebug` | Builds `app/build/outputs/apk/debug/app-debug.apk`. |
+| `./gradlew :app:assembleRelease` | Builds the optimized `app/build/outputs/apk/release/app-release.apk`, the one to try on a phone. Signed with the debug key until the app has a release key. |
 | `./gradlew :app:connectedDebugAndroidTest` | Tests on a connected phone or a running emulator. |
 
-Every push runs all of these on GitHub Actions, including the device tests on an emulator. Each run keeps the debug
-APK as a downloadable artifact named `app-debug-apk`. So far, though, GitHub hasn't started any job for this
-repository: it reports that the account is locked because of a billing issue.
+Every push runs all of these on GitHub Actions, including the device tests on an emulator. Each run keeps both APKs
+as downloadable artifacts, named `app-release-apk` and `app-debug-apk`. So far, though, GitHub hasn't started any
+job for this repository: it reports that the account is locked because of a billing issue.
 
 Conventions:
 

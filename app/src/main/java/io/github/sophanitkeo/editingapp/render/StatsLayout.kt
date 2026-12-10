@@ -20,12 +20,13 @@ internal data class StatCell(val label: String, val value: String, val unit: Str
 /** Activity stats in one of three styles: a bar of stats, a stacked card, or one big number. */
 internal object StatsLayout {
     /**
-     * Null when there's nothing to draw: no stats, or none filled in yet and no placeholders wanted. Stats with no
-     * numbers at all, such as a template's before they're typed in, are drawn faded where they can be edited.
+     * [shown] in [stats]' style: its own fields, or the values a watch activity had at this moment. Null when there's
+     * nothing to draw: no stats, or none filled in yet and no placeholders wanted. Stats with no numbers at all, such as
+     * a template's before they're typed in, are drawn faded where they can be edited.
      */
-    fun of(stats: StatsOverlay, sport: Sport, strings: OverlayStrings, kit: LayoutKit): ItemLayout? {
+    fun of(stats: StatsOverlay, shown: List<StatField>, sport: Sport, strings: OverlayStrings, kit: LayoutKit): ItemLayout? {
         // A big number shows only the first stat.
-        val fields = if (stats.layout == Style.BIG_NUMBER) stats.fields.take(1) else stats.fields
+        val fields = if (stats.layout == Style.BIG_NUMBER) shown.take(1) else shown
         if (fields.isEmpty()) return null
         val filledIn = fields.any { it.isFilledIn }
         if (!filledIn && !kit.target.placeholders) return null

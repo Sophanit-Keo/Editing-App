@@ -3,6 +3,9 @@ package io.github.sophanitkeo.editingapp.core.timeline
 import io.github.sophanitkeo.editingapp.core.SEC
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.ClipTime
+import io.github.sophanitkeo.editingapp.core.model.MediaInfo
+import io.github.sophanitkeo.editingapp.core.model.MediaKind
+import io.github.sophanitkeo.editingapp.core.model.MediaOverlay
 import io.github.sophanitkeo.editingapp.core.model.MusicTrack
 import io.github.sophanitkeo.editingapp.core.model.Player
 import io.github.sophanitkeo.editingapp.core.model.ScoreEvent
@@ -15,10 +18,13 @@ import io.github.sophanitkeo.editingapp.core.model.StatType
 import io.github.sophanitkeo.editingapp.core.model.TextOverlay
 import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
+import io.github.sophanitkeo.editingapp.core.photoLayer
 import io.github.sophanitkeo.editingapp.core.project
 import io.github.sophanitkeo.editingapp.core.video
+import io.github.sophanitkeo.editingapp.core.videoLayer
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -85,6 +91,49 @@ class OverlayEditsTest {
         val clamped = VideoEdits.clampOverlays(tooLong).overlays.single()
         assertEquals(0L, clamped.startUs)
         assertEquals(15 * SEC, clamped.endUs)
+    }
+
+    @Test
+    fun `a video layer keeps to its file when its ends are dragged`() {
+        // 2 s to 8 s on the timeline, playing from 3 s into a 10 s file.
+        val layer = videoLayer().copy(trimStartUs = 3 * SEC)
+        val withLayer = VideoEdits.addOverlay(p, layer)
+        fun timing(startUs: Long, endUs: Long): MediaOverlay =
+            assertIs(VideoEdits.setOverlayTiming(withLayer, "v", startUs, endUs).overlays.single())
+
+        // Dragging the start keeps the footage where it is: it starts earlier or later in the file...
+        val earlier = timing(SEC, 8 * SEC)
+        assertEquals(SEC to 8 * SEC, earlier.startUs to earlier.endUs)
+        assertEquals(2 * SEC, earlier.trimStartUs)
+        assertEquals(5 * SEC, timing(4 * SEC, 8 * SEC).trimStartUs)
+        // ...but no earlier than the timeline's start...
+        val first = timing(0, 8 * SEC)
+        assertEquals(0L to SEC, first.startUs to first.trimStartUs)
+        // ...or the file's: shown from 5 s, its file starts at 2 s on the timeline.
+        val later = withLayer.copy(overlays = listOf(layer.copy(startUs = 5 * SEC, endUs = 9 * SEC)))
+        val pulled = assertIs<MediaOverlay>(VideoEdits.setOverlayTiming(later, "v", 0, 9 * SEC).overlays.single())
+        assertEquals(2 * SEC, pulled.startUs)
+        assertEquals(0L, pulled.trimStartUs)
+
+        // Dragging the end goes no further than the file's end, 7 s after the layer's start.
+        assertEquals(9 * SEC, timing(2 * SEC, 14 * SEC).endUs)
+        assertEquals(3 * SEC, timing(2 * SEC, 14 * SEC).trimStartUs)
+        assertEquals(5 * SEC, timing(2 * SEC, 5 * SEC).endUs)
+
+        // Moved as a whole, it plays the same footage, as long as the file allows.
+        val moved = timing(6 * SEC, 12 * SEC)
+        assertEquals(6 * SEC to 12 * SEC, moved.startUs to moved.endUs)
+        assertEquals(3 * SEC, moved.trimStartUs)
+    }
+
+    @Test
+    fun `a photo layer is timed like any overlay`() {
+        val withPhoto = VideoEdits.addOverlay(p, photoLayer())
+        val photo = VideoEdits.setOverlayTiming(withPhoto, "i", 0, 15 * SEC).overlays.single()
+        assertEquals(0L to 15 * SEC, photo.startUs to photo.endUs)
+        val dragged = assertIs<MediaOverlay>(VideoEdits.setOverlayTiming(withPhoto, "i", SEC, 8 * SEC).overlays.single())
+        assertEquals(SEC, dragged.startUs)
+        assertEquals(0L, dragged.trimStartUs)
     }
 
     @Test
@@ -155,6 +204,27 @@ class OverlayFactoryTest {
         assertEquals(10 * SEC, badge.endUs)
         assertEquals(Badge.PB, badge.badge)
         assertEquals(SportIcon.TROPHY, OverlayFactory.sticker("s", tenSeconds, 0, SportIcon.TROPHY).icon)
+    }
+
+    @Test
+    fun `layers start at the playhead, a video for as long as it lasts`() {
+        val media = MediaInfo(1920, 1080, frameRate = 30f, hasAudio = true)
+        val clip = OverlayFactory.layer("v", tenSeconds, 2 * SEC, "content://media/v", MediaKind.VIDEO, media, 4 * SEC)
+        assertEquals(2 * SEC to 6 * SEC, clip.startUs to clip.endUs)
+        assertEquals(4 * SEC, clip.sourceDurationUs)
+        assertEquals(0L, clip.trimStartUs)
+        assertTrue(clip.isVideo && clip.hasSound)
+        assertEquals(Transform(), clip.transform)
+
+        // A long video fills the timeline from the playhead, pulled back to fit.
+        val long = OverlayFactory.layer("l", tenSeconds, 6 * SEC, "content://media/l", MediaKind.VIDEO, media, 60 * SEC)
+        assertEquals(0L to 10 * SEC, long.startUs to long.endUs)
+        assertEquals(60 * SEC, long.sourceDurationUs)
+
+        val photo = OverlayFactory.layer("p", tenSeconds, 9 * SEC, "content://media/p", MediaKind.IMAGE, MediaInfo(4000, 3000))
+        assertEquals(7 * SEC to 10 * SEC, photo.startUs to photo.endUs)
+        assertEquals(0L, photo.sourceDurationUs)
+        assertFalse(photo.hasSound)
     }
 
     @Test

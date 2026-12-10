@@ -12,20 +12,32 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
+import io.github.sophanitkeo.editingapp.core.activity.ActivityStats
+import io.github.sophanitkeo.editingapp.core.model.ActivityLink
+import io.github.sophanitkeo.editingapp.core.model.ActivitySummary
 import io.github.sophanitkeo.editingapp.core.model.CropAspect
+import io.github.sophanitkeo.editingapp.core.model.GifSettings
+import io.github.sophanitkeo.editingapp.core.model.GifStyle
 import io.github.sophanitkeo.editingapp.core.model.PhotoExportSettings
 import io.github.sophanitkeo.editingapp.core.model.PhotoFormat
 import io.github.sophanitkeo.editingapp.core.model.PhotoProject
+import io.github.sophanitkeo.editingapp.core.model.Rgba
+import io.github.sophanitkeo.editingapp.core.model.Sport
+import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.photo.PhotoEdits
+import io.github.sophanitkeo.editingapp.core.photo.PhotoOverlays
 import io.github.sophanitkeo.editingapp.export.SavedPhoto
 import io.github.sophanitkeo.editingapp.photo.PhotoExportFailure
 import io.github.sophanitkeo.editingapp.ui.theme.EditingAppTheme
@@ -139,5 +151,82 @@ class PhotoExportSheetScreenshotTest {
 
         compose.onNodeWithText("Try again").performClick()
         assertEquals(true, retried)
+    }
+
+    // ---- GIF ------------------------------------------------------------------------------------
+
+    /** The run the photo was taken on, with its route. */
+    private val run = ActivityLink(
+        file = "run.fit",
+        name = "City 10K",
+        sport = Sport.RUNNING,
+        startEpochMs = 0,
+        endEpochMs = 3_000_000,
+        summary = ActivitySummary(distanceM = 10_010.0, timerTimeS = 2_890.0),
+        hasRoute = true,
+    )
+    private val withSticker = project.copy(
+        sport = Sport.RUNNING,
+        activity = run,
+        overlays = listOf(PhotoOverlays.routeSticker("s", ActivityStats.stickerFields(Sport.RUNNING, run.summary), UnitSystem.METRIC)),
+    )
+
+    private fun PhotoProject.asGif(style: GifStyle = GifStyle.OVER_PHOTO): PhotoProject =
+        copy(export = PhotoExportSettings(format = PhotoFormat.GIF, gif = GifSettings(style)))
+
+    @Test
+    fun gifOfTheStickerAlone() {
+        var picked: PhotoExportSettings? = null
+        show(PhotoExportStatus.Idle, withSticker.asGif(GifStyle.SEE_THROUGH), PhotoExportActions(onSettingsChange = { picked = it }))
+        // As big as the sticker, so no size to show.
+        compose.onNodeWithText("×", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Sticker color").assertExists()
+        compose.onRoot().captureRoboImage("src/test/screenshots/photo_export_gif.png")
+
+        compose.onNodeWithContentDescription("Black").performScrollTo().performClick()
+        assertEquals(GifSettings(GifStyle.SEE_THROUGH, color = Rgba.BLACK), picked?.gif)
+        compose.onNodeWithText("Over the photo").performClick()
+        assertEquals(GifStyle.OVER_PHOTO, picked?.gif?.style)
+    }
+
+    @Test
+    fun `a GIF over the photo is the photo's shape, at most 1080 pixels`() {
+        show(PhotoExportStatus.Idle, withSticker.asGif())
+        compose.onNodeWithText("864 × 1080").assertExists()
+        compose.onNodeWithText("Sticker color").assertDoesNotExist()
+        compose.onNodeWithText("Export").assertIsEnabled()
+    }
+
+    @Test
+    fun `over the photo, a GIF needs something that moves`() {
+        show(PhotoExportStatus.Idle, withSticker.copy(overlays = emptyList()).asGif())
+        compose.onNodeWithText("Add a route or a route sticker from Watch", substring = true).assertExists()
+        compose.onNodeWithText("Export").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `without a route there's no GIF, and one picked before saves as a JPEG`() {
+        show(PhotoExportStatus.Idle, project.asGif())
+        compose.onNodeWithText("GIF").assertDoesNotExist()
+        compose.onNodeWithText("Quality").assertExists()
+    }
+
+    @Test
+    fun `while a GIF is drawn, the button says how far it has got`() {
+        show(PhotoExportStatus.Drawing(12, 61), withSticker.asGif())
+        compose.onNodeWithText("Drawing frame 12 of 61…").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `a GIF that can't be made says why, and one that's made says so`() {
+        show(PhotoExportStatus.Failed(PhotoExportFailure.NO_ACTIVITY), withSticker.asGif())
+        compose.onNodeWithText("The GIF wasn't saved").assertExists()
+        compose.onNodeWithText("Link the activity again", substring = true).assertExists()
+    }
+
+    @Test
+    fun `a saved GIF is ready`() {
+        show(PhotoExportStatus.Done(SavedPhoto("content://media/external/images/media/8", "City 10K finish.gif", "image/gif")))
+        compose.onNodeWithText("Your GIF is ready").assertExists()
     }
 }

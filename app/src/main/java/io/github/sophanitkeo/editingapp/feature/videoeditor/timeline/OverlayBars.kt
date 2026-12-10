@@ -8,15 +8,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalResources
 import io.github.sophanitkeo.editingapp.R
 import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
+import io.github.sophanitkeo.editingapp.core.model.ImageOverlay
+import io.github.sophanitkeo.editingapp.core.model.MediaOverlay
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.Player
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
+import io.github.sophanitkeo.editingapp.core.model.RouteOverlay
+import io.github.sophanitkeo.editingapp.core.model.RouteStickerOverlay
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
 import io.github.sophanitkeo.editingapp.core.model.StatsOverlay
 import io.github.sophanitkeo.editingapp.core.model.StickerOverlay
 import io.github.sophanitkeo.editingapp.core.model.TextOverlay
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.sports.ScoreTimeline
+import io.github.sophanitkeo.editingapp.core.timeline.MotionEdits
 import io.github.sophanitkeo.editingapp.core.timeline.OverlayLanes
 import io.github.sophanitkeo.editingapp.feature.videoeditor.TrimEdge
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayNames
@@ -36,6 +41,8 @@ data class OverlayBar(
     val color: Color,
     /** For scoreboards: each point, in the color of the side that won it. */
     val marks: List<BarMark> = emptyList(),
+    /** When its keyframes are, in order: diamonds on the bar. */
+    val keyframes: List<Long> = emptyList(),
 )
 
 @Immutable
@@ -48,47 +55,50 @@ object OverlayBarColors {
     val Stats = Color(0xFFB08CFF)
     val Clock = Color(0xFF3FC8D4)
     val Badge = Color(0xFFFF6E9C)
+    val Route = Color(0xFF7CD67C)
+    val Layer = Color(0xFFE8B84A)
 }
 
-/** The project's overlays as bars, each in the first lane where it overlaps nothing. */
+/**
+ * The project's overlays as bars, each in the first lane where it overlaps nothing. A layer whose file is in
+ * [missingMedia] says it's missing.
+ */
 @Composable
-fun rememberOverlayBars(project: VideoProject): List<OverlayBar> {
+fun rememberOverlayBars(project: VideoProject, missingMedia: Set<String> = emptySet()): List<OverlayBar> {
     val resources = LocalResources.current
-    return remember(project.overlays, project.scoreEvents, project.clips, resources) {
-        overlayBars(project, resources)
+    return remember(project.overlays, project.scoreEvents, project.clips, missingMedia, resources) {
+        overlayBars(project, resources, missingMedia)
     }
 }
 
-fun overlayBars(project: VideoProject, resources: Resources): List<OverlayBar> {
+fun overlayBars(project: VideoProject, resources: Resources, missingMedia: Set<String> = emptySet()): List<OverlayBar> {
     val lanes = OverlayLanes.assign(project.overlays)
     return project.overlays.mapIndexed { index, overlay ->
+        val label = barLabel(overlay, resources)
+        val missing = overlay is MediaOverlay && overlay.uri in missingMedia
         OverlayBar(
             id = overlay.id,
             startUs = overlay.startUs,
             endUs = overlay.endUs,
             lane = lanes[index],
-            label = barLabel(overlay, resources),
+            label = if (missing) resources.getString(R.string.layer_missing, label) else label,
             color = barColor(overlay),
             marks = if (overlay is ScoreboardOverlay) scoreMarks(project, overlay) else emptyList(),
+            keyframes = MotionEdits.keyframeTimes(overlay),
         )
     }
 }
 
-private fun barLabel(overlay: OverlayItem, resources: Resources): String = when (overlay) {
-    // The first line is enough to tell texts apart.
-    is TextOverlay -> overlay.text.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
-    is ScoreboardOverlay -> "${overlay.config.a.name} · ${overlay.config.b.name}"
-    is StatsOverlay -> overlay.title?.takeIf { it.isNotBlank() } ?: resources.getString(R.string.overlay_stats)
-    is RaceClockOverlay -> overlay.clock.label?.takeIf { it.isNotBlank() } ?: resources.getString(R.string.overlay_race_clock)
-    else -> OverlayNames.title(overlay, resources)
-}
+private fun barLabel(overlay: OverlayItem, resources: Resources): String = OverlayNames.label(overlay, resources)
 
 private fun barColor(overlay: OverlayItem): Color = when (overlay) {
     is TextOverlay -> OverlayBarColors.Text
     is ScoreboardOverlay -> OverlayBarColors.Score
     is StatsOverlay -> OverlayBarColors.Stats
     is RaceClockOverlay -> OverlayBarColors.Clock
-    is BadgeOverlay, is StickerOverlay -> OverlayBarColors.Badge
+    is BadgeOverlay, is StickerOverlay, is ImageOverlay -> OverlayBarColors.Badge
+    is RouteOverlay, is RouteStickerOverlay -> OverlayBarColors.Route
+    is MediaOverlay -> OverlayBarColors.Layer
 }
 
 private fun scoreMarks(project: VideoProject, board: ScoreboardOverlay): List<BarMark> {

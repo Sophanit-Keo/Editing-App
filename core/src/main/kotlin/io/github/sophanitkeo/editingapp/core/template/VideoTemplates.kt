@@ -460,7 +460,8 @@ object VideoTemplates {
         fun clip(id: String, slot: Slot, lengthUs: Long, look: Look): Clip {
             val media = slot.media
             if (media.kind != MediaKind.VIDEO) {
-                return Clip.image(id, media.uri, displayDurationUs = lengthUs, media = media.info).copy(look = look)
+                return Clip.image(id, media.uri, displayDurationUs = lengthUs, media = media.info)
+                    .copy(look = look, recordedAtEpochMs = media.takenAtEpochMs)
             }
             val source = min(media.durationUs, (lengthUs * slot.speed.toDouble()).roundToLong()).coerceAtLeast(1)
             val start = when (slot.part) {

@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -22,12 +23,14 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
+import io.github.sophanitkeo.editingapp.core.activity.ActivityTrack
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
@@ -42,8 +45,9 @@ import io.github.sophanitkeo.editingapp.render.OverlayTarget
 private data class Guides(val vertical: Boolean = false, val horizontal: Boolean = false)
 
 /**
- * A video's overlays over its preview, at the playhead. [playheadUs] is read while drawing, so playback redraws the
- * overlays without recomposing. See the other [OverlayLayer] for the gestures.
+ * A video's overlays over its preview, at the playhead. [playheadUs] is read outside composition, so playback redraws
+ * the overlays without recomposing, and only on the frames where they change. See the other [OverlayLayer] for the
+ * gestures.
  */
 @Composable
 fun OverlayLayer(
@@ -56,10 +60,13 @@ fun OverlayLayer(
     onTransform: (overlayId: String, transform: Transform) -> Unit,
     onTransformEnd: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The linked watch activity's data, for its live stats and route. */
+    track: ActivityTrack? = null,
 ) {
-    val timeline = remember(project) { OverlayTimeline(project) }
+    val timeline = remember(project, track) { OverlayTimeline(project, track) }
+    val scene = remember(timeline, playheadUs) { { timeline.sceneAt(shownTimeUs(playheadUs(), project.durationUs)) } }
     OverlayLayer(
-        scene = { timeline.sceneAt(shownTimeUs(playheadUs(), project.durationUs)) },
+        scene = scene,
         selectedOverlayId = selectedOverlayId,
         renderer = renderer,
         enabled = enabled,
@@ -72,11 +79,14 @@ fun OverlayLayer(
 
 /**
  * Overlays over a preview, drawn by the same renderer as the export. [scene] is what to draw; it's read while
- * drawing and when a finger goes down.
+ * drawing and when a finger goes down. Moments with equal scenes look the same, so the overlays are drawn again only
+ * when the scene changes: most frames of playback leave them as they are.
  *
  * - Tap an overlay to select it; tap elsewhere to deselect.
  * - Drag an overlay to move it; it snaps to the middle lines.
  * - Pinch and turn with two fingers to scale and turn the selected overlay; turns snap to quarter turns.
+ *
+ * Overlays [locked] in place stay where they are: fingers pass through them to what's under them.
  */
 @Composable
 fun OverlayLayer(
@@ -88,15 +98,21 @@ fun OverlayLayer(
     onTransform: (overlayId: String, transform: Transform) -> Unit,
     onTransformEnd: () -> Unit,
     modifier: Modifier = Modifier,
+    locked: Set<String> = emptySet(),
 ) {
     var guides by remember { mutableStateOf(Guides()) }
     val haptics = LocalHapticFeedback.current
     val frameColor = MaterialTheme.colorScheme.primary
-    val latest by rememberUpdatedState(LayerState(scene, selectedOverlayId, onSelect, onTransform, onTransformEnd))
+    // Worked out again whenever what it reads changes, such as the playhead; drawing follows only when it differs.
+    val shown = remember(scene) { derivedStateOf(scene) }
+    val latest by rememberUpdatedState(LayerState({ shown.value }, selectedOverlayId, locked, onSelect, onTransform, onTransformEnd))
 
     Canvas(
         modifier
             .fillMaxSize()
+            // A layer of its own: drawing the overlays again leaves the rest of the screen as it is, and the
+            // screen drawn again leaves the overlays.
+            .graphicsLayer()
             .pointerInput(enabled, renderer) {
                 if (!enabled) return@pointerInput
                 awaitEachGesture {
@@ -107,9 +123,11 @@ fun OverlayLayer(
                     val shown = state.scene()
                     val slop = 12.dp.toPx()
                     val hit = shown.items.asReversed().firstOrNull {
-                        renderer.hitTest(it, shown.sport, target, down.position.x, down.position.y, slop)
+                        it.overlay.id !in state.locked && renderer.hitTest(it, shown.sport, target, down.position.x, down.position.y, slop)
                     }?.overlay
-                    val selected = shown.items.firstOrNull { it.overlay.id == state.selectedOverlayId }?.overlay
+                    val selected = shown.items
+                        .firstOrNull { it.overlay.id == state.selectedOverlayId && it.overlay.id !in state.locked }
+                        ?.overlay
                     var moving: OverlayItem? = hit
                     var start: Transform? = hit?.transform
                     var rotation = hit?.transform?.rotationDegrees ?: 0f
@@ -173,10 +191,10 @@ fun OverlayLayer(
     ) {
         val target = OverlayTarget(size.width.toInt(), size.height.toInt(), placeholders = true)
         if (target.width <= 0 || target.height <= 0) return@Canvas
-        val shown = scene()
-        drawIntoCanvas { renderer.draw(it.nativeCanvas, shown, target) }
-        val selected = shown.items.firstOrNull { it.overlay.id == selectedOverlayId } ?: return@Canvas
-        renderer.corners(selected, shown.sport, target)?.let { drawSelection(it, frameColor) }
+        val now = shown.value
+        drawIntoCanvas { renderer.draw(it.nativeCanvas, now, target) }
+        val selected = now.items.firstOrNull { it.overlay.id == selectedOverlayId } ?: return@Canvas
+        renderer.corners(selected, now.sport, target)?.let { drawSelection(it, frameColor, movable = selected.overlay.id !in locked) }
         drawGuides(guides, frameColor)
     }
 }
@@ -184,6 +202,7 @@ fun OverlayLayer(
 private class LayerState(
     val scene: () -> OverlayScene,
     val selectedOverlayId: String?,
+    val locked: Set<String>,
     val onSelect: (String?) -> Unit,
     val onTransform: (String, Transform) -> Unit,
     val onTransformEnd: () -> Unit,
@@ -193,7 +212,8 @@ private class LayerState(
 private fun shownTimeUs(playheadUs: Long, durationUs: Long): Long =
     if (durationUs > 0) playheadUs.coerceIn(0, durationUs - 1) else 0
 
-private fun DrawScope.drawSelection(corners: FloatArray, color: Color) {
+/** The selected overlay's frame; one locked in place ([movable] false) has a dashed frame and no corners to pull. */
+private fun DrawScope.drawSelection(corners: FloatArray, color: Color, movable: Boolean = true) {
     val path = Path().apply {
         moveTo(corners[0], corners[1])
         lineTo(corners[2], corners[3])
@@ -201,8 +221,10 @@ private fun DrawScope.drawSelection(corners: FloatArray, color: Color) {
         lineTo(corners[6], corners[7])
         close()
     }
-    drawPath(path, Color.Black.copy(alpha = 0.35f), style = Stroke(3.dp.toPx()))
-    drawPath(path, color, style = Stroke(1.5.dp.toPx()))
+    val dash = if (movable) null else PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))
+    drawPath(path, Color.Black.copy(alpha = 0.35f), style = Stroke(3.dp.toPx(), pathEffect = dash))
+    drawPath(path, color, style = Stroke(1.5.dp.toPx(), pathEffect = dash))
+    if (!movable) return
     for (i in 0 until 4) {
         val center = Offset(corners[2 * i], corners[2 * i + 1])
         drawCircle(Color.Black.copy(alpha = 0.35f), radius = 5.dp.toPx(), center = center)

@@ -5,15 +5,26 @@ import android.util.Log
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.sophanitkeo.editingapp.core.activity.ActivityEdits
+import io.github.sophanitkeo.editingapp.core.activity.ActivityStats
+import io.github.sophanitkeo.editingapp.core.activity.ActivitySync
+import io.github.sophanitkeo.editingapp.core.activity.ActivityTrack
+import io.github.sophanitkeo.editingapp.core.model.AnimationKind
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.CanvasSpec
 import io.github.sophanitkeo.editingapp.core.model.Clip
+import io.github.sophanitkeo.editingapp.core.model.ClipProperty
+import io.github.sophanitkeo.editingapp.core.model.Easing
 import io.github.sophanitkeo.editingapp.core.model.ExportSettings
+import io.github.sophanitkeo.editingapp.core.model.Framing
 import io.github.sophanitkeo.editingapp.core.model.Look
+import io.github.sophanitkeo.editingapp.core.model.LoopAnimation
+import io.github.sophanitkeo.editingapp.core.model.LoopKind
 import io.github.sophanitkeo.editingapp.core.model.MusicTrack
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.Player
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
+import io.github.sophanitkeo.editingapp.core.model.RouteStyle
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
 import io.github.sophanitkeo.editingapp.core.model.SportIcon
 import io.github.sophanitkeo.editingapp.core.model.Transform
@@ -21,16 +32,25 @@ import io.github.sophanitkeo.editingapp.core.model.Transition
 import io.github.sophanitkeo.editingapp.core.model.TransitionType
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import io.github.sophanitkeo.editingapp.core.model.VoiceOver
 import io.github.sophanitkeo.editingapp.core.music.LibrarySong
+import io.github.sophanitkeo.editingapp.core.render.FramingMath
+import io.github.sophanitkeo.editingapp.core.render.OverlayMotion
 import io.github.sophanitkeo.editingapp.core.render.OverlayPlacement
 import io.github.sophanitkeo.editingapp.core.render.TransitionMath
 import io.github.sophanitkeo.editingapp.core.sports.RaceClock
 import io.github.sophanitkeo.editingapp.core.sports.ScoreTimeline
+import io.github.sophanitkeo.editingapp.core.sports.SportDefaults
+import io.github.sophanitkeo.editingapp.core.timeline.ClipKeyEdits
+import io.github.sophanitkeo.editingapp.core.timeline.FramingPreset
 import io.github.sophanitkeo.editingapp.core.timeline.History
 import io.github.sophanitkeo.editingapp.core.timeline.MissingMedia
+import io.github.sophanitkeo.editingapp.core.timeline.MotionEdits
 import io.github.sophanitkeo.editingapp.core.timeline.OverlayFactory
+import io.github.sophanitkeo.editingapp.core.timeline.SpeedRampPreset
 import io.github.sophanitkeo.editingapp.core.timeline.TimelineMath
 import io.github.sophanitkeo.editingapp.core.timeline.VideoEdits
+import io.github.sophanitkeo.editingapp.core.timeline.VoiceEdits
 import io.github.sophanitkeo.editingapp.core.timeline.durationUs
 import io.github.sophanitkeo.editingapp.data.ProbedAudio
 import io.github.sophanitkeo.editingapp.data.ProbedMedia
@@ -41,20 +61,27 @@ import io.github.sophanitkeo.editingapp.export.ExportFailure
 import io.github.sophanitkeo.editingapp.export.ExportQueue
 import io.github.sophanitkeo.editingapp.export.ExportRun
 import io.github.sophanitkeo.editingapp.export.ExportStatus
+import io.github.sophanitkeo.editingapp.feature.activity.ActivityPicker
+import io.github.sophanitkeo.editingapp.feature.activity.ActivityServices
+import io.github.sophanitkeo.editingapp.garmin.GarminActivity
 import io.github.sophanitkeo.editingapp.media.PreviewProblem
 import io.github.sophanitkeo.editingapp.media.PreviewState
 import io.github.sophanitkeo.editingapp.media.ProjectPreview
+import io.github.sophanitkeo.editingapp.media.audio.VoiceRecorder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -62,8 +89,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
+import kotlin.math.roundToLong
 
 /** A panel that takes the tool bar's place while it's open. */
 enum class EditorPanel(
@@ -71,10 +101,16 @@ enum class EditorPanel(
     val forClip: Boolean,
     /** Stays open while another clip is selected, and acts on that one. */
     val followsSelection: Boolean = forClip,
+    /** What about the clip the panel sets that keyframes can change: the keyframe buttons work on it while it's open. */
+    val keyed: ClipProperty? = null,
 ) {
-    SPEED(forClip = true),
-    VOLUME(forClip = true),
-    LOOK(forClip = true),
+    /** How fast the clip plays: one speed, or a ramp of speed keyframes. A photo has none. */
+    SPEED(forClip = true, keyed = ClipProperty.SPEED),
+    VOLUME(forClip = true, keyed = ClipProperty.VOLUME),
+    LOOK(forClip = true, keyed = ClipProperty.LOOK),
+
+    /** How the clip's picture fills the frame: zoomed in and moved, by fingers on the preview or by a preset. */
+    FRAMING(forClip = true, keyed = ClipProperty.FRAMING),
 
     /**
      * The transition from the selected clip into the next one. It's about the cut, not the clip, so selecting a
@@ -83,13 +119,27 @@ enum class EditorPanel(
     TRANSITION(forClip = true, followsSelection = false),
     CANVAS(forClip = false),
     MUSIC(forClip = false),
+
+    /** The linked watch activity: overlays that show it, and how the footage lines up with it. */
+    ACTIVITY(forClip = false),
+
+    /** Records voice-overs from the playhead, while the video plays without sound. */
+    VOICE(forClip = false),
 }
 
 /** Slow work that blocks other edits until it's done. */
-enum class EditorWork { ADDING_MEDIA, FREEZING_FRAME, ADDING_MUSIC, RELINKING }
+enum class EditorWork { ADDING_MEDIA, ADDING_LAYER, FREEZING_FRAME, ADDING_MUSIC, RELINKING }
 
 /** Which end of a clip a trim handle moves. */
 enum class TrimEdge { START, END }
+
+/** A voice-over being recorded. */
+data class VoiceRecording(
+    /** Where on the timeline the voice starts: where the video was when the microphone started. Null until then. */
+    val startUs: Long? = null,
+    /** It has stopped, and is being kept. */
+    val saving: Boolean = false,
+)
 
 data class VideoEditorUiState(
     val loading: Boolean = true,
@@ -97,14 +147,22 @@ data class VideoEditorUiState(
     val missing: Boolean = false,
     val project: VideoProject? = null,
     val selectedClipId: String? = null,
-    /** At most one of a clip and an overlay is selected. */
+    /** At most one of a clip, an overlay and a voice-over is selected. */
     val selectedOverlayId: String? = null,
+    /** The voice-over selected on the timeline, to change or delete. */
+    val selectedVoiceId: String? = null,
+    /** A voice-over being recorded, or null. Nothing else can change meanwhile. */
+    val recording: VoiceRecording? = null,
     val panel: EditorPanel? = null,
     val work: EditorWork? = null,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     /** The project's media files that can't be read: deleted, moved, or no longer shared with the app. */
     val missingMedia: Set<String> = emptySet(),
+    /** The linked watch activity's data, read from its file; null without one, or until it's read. */
+    val activityTrack: ActivityTrack? = null,
+    /** The linked activity's file can't be read: it shows nothing until it's linked again. */
+    val activityUnreadable: Boolean = false,
 ) {
     val selectedClip: Clip? get() = selectedClipId?.let { id -> project?.clips?.firstOrNull { it.id == id } }
 
@@ -113,6 +171,11 @@ data class VideoEditorUiState(
     val musicMissing: Boolean get() = project?.music?.let { it.uri in missingMedia } == true
 
     val selectedOverlay: OverlayItem? get() = selectedOverlayId?.let { id -> project?.overlays?.firstOrNull { it.id == id } }
+
+    val selectedVoice: VoiceOver? get() = selectedVoiceId?.let { id -> project?.voiceOvers?.firstOrNull { it.id == id } }
+
+    /** Slow work or a recording is under way: edits wait until it's over. */
+    val busy: Boolean get() = work != null || recording != null
 
     val durationUs: Long get() = project?.durationUs ?: 0L
 
@@ -124,6 +187,9 @@ data class VideoEditorUiState(
 
     /** The clip whose cut into the next one the transition panel is open on. */
     val transitionClipId: String? get() = selectedClipId?.takeIf { panel == EditorPanel.TRANSITION }
+
+    /** What about the selected clip the keyframe buttons work on: what its open panel sets, if keyframes can change it. */
+    val keyedProperty: ClipProperty? get() = if (selectedClipId == null) null else panel?.keyed
 
     /** The clip after [clipId], or null after the last one. */
     fun nextClip(clipId: String): Clip? {
@@ -175,6 +241,24 @@ sealed interface EditorMessage {
 
     /** The file picked to relink a clip can't be read, or isn't the clip's kind. */
     data object RelinkFailed : EditorMessage
+
+    /** A watch activity is linked: the overlays that show it can be added now. */
+    data object ActivityLinked : EditorMessage
+
+    /** The watch's timer never read the time typed in: the activity is shorter. */
+    data object ActivityTimeNotFound : EditorMessage
+
+    /** There's no footage at the playhead to line up with the activity. */
+    data object ActivitySyncNotPossible : EditorMessage
+
+    /** The microphone couldn't record: another app has it, or nothing was recorded. */
+    data object RecordFailed : EditorMessage
+
+    /** The app may not use the microphone, so it can't record a voice-over. */
+    data object MicrophoneDenied : EditorMessage
+
+    /** A recording too short to keep was let go. */
+    data object VoiceTooShort : EditorMessage
 }
 
 /**
@@ -209,6 +293,10 @@ class VideoEditorViewModel(
     /** Whether a media file can still be opened. */
     private val canRead: suspend (uri: String) -> Boolean = { true },
     private val now: () -> Long = System::currentTimeMillis,
+    /** For linking watch activities. Without it the editor offers none, as in tests that don't need them. */
+    private val activities: ActivityServices? = null,
+    /** Records voice-overs. Without it the editor records none. */
+    private val recorder: VoiceRecorder? = null,
 ) : ViewModel() {
 
     private var history: History<VideoProject>? = null
@@ -229,7 +317,7 @@ class VideoEditorViewModel(
     val previewState: StateFlow<PreviewState> get() = preview.state
 
     /** The player to show on screen. */
-    val player: androidx.media3.common.Player? get() = preview.player
+    val player: StateFlow<androidx.media3.common.Player?> get() = preview.player
 
     private val messages = Channel<EditorMessage>(Channel.BUFFERED)
 
@@ -264,13 +352,30 @@ class VideoEditorViewModel(
 
     private var scrubbing = false
 
-    /** Where playback pauses by itself: the end of a transition played after a change. */
+    /** Where playback pauses by itself: the end of a transition or an animation played after a change. */
     private var playUntilUs: Long? = null
+
+    /** Where the playhead goes back to once playback pauses there by itself, or null to stay. */
+    private var returnToUs: Long? = null
 
     /** What was selected when the transition panel opened, selected again when it closes. */
     private var selectionBeforeTransition: String? = null
+
+    /** The voice-over the microphone is recording, once it has started. */
+    private var activeVoice: ActiveVoice? = null
+
+    /** Starts the microphone once the video plays, for the recording in [VideoEditorUiState.recording]. */
+    private var recordingJob: Job? = null
     private var reloadJob: Job? = null
     private var saveJob: Job? = null
+
+    /** Picks the watch activity to link; null without [activities]. */
+    val activityPicker: ActivityPicker? =
+        activities?.let { ActivityPicker(viewModelScope, it.garmin, it.store, it.readFile) }
+
+    /** The activity file whose track is in the state, or being read. */
+    private var trackFile: String? = null
+    private var trackJob: Job? = null
     private val saveLock = Mutex()
     private var lastSaved: VideoProject? = null
 
@@ -283,6 +388,10 @@ class VideoEditorViewModel(
             preview.state.collect { state ->
                 if (wasPlaying && !state.isPlaying && !scrubbing) syncPlayheadWithPlayback()
                 wasPlaying = state.isPlaying
+                // A voice-over records while the video plays: pausing it, its end or an error stops the recording.
+                val recording = _uiState.value.recording
+                val recordingStopped = !state.playWhenReady || state.hasEnded || state.problem != null
+                if (recording?.startUs != null && !recording.saving && recordingStopped) stopVoiceOver()
                 // A file the preview can't read has most likely gone: if so, it's marked and a stand-in plays.
                 if (state.problem == PreviewProblem.FILE && problem != PreviewProblem.FILE) checkMedia()
                 problem = state.problem
@@ -311,8 +420,12 @@ class VideoEditorViewModel(
             _uiState.value = VideoEditorUiState(loading = false, missing = true)
             return
         }
+        // Recordings that no version of the project uses: the history starts afresh, so nothing can bring them back.
+        projects.pruneFiles(projectId, VOICE_DIR, project.voiceOvers.mapNotNullTo(HashSet()) { it.uri.toUri().lastPathSegment })
         history = History.of(project)
         lastSaved = project
+        // Files of activities linked before are kept for undo while the project is open; a fresh history needs none.
+        activities?.let { services -> viewModelScope.launch { services.store.prune(projectId, project.activity?.file) } }
         // Before the preview starts, so it starts with stand-ins for missing files rather than an error.
         refreshMissing(MissingMedia.uris(project), reload = false)
         publish()
@@ -326,8 +439,10 @@ class VideoEditorViewModel(
 
     fun play() {
         val durationUs = _uiState.value.durationUs
-        if (present == null || durationUs <= 0) return
+        // While a voice-over is being kept, the video waits.
+        if (present == null || durationUs <= 0 || _uiState.value.recording != null) return
         playUntilUs = null
+        returnToUs = null
         finishContinuousEdit()
         if (_playheadUs.value >= durationUs - END_TOLERANCE_US) {
             // At the end, play starts over.
@@ -339,7 +454,10 @@ class VideoEditorViewModel(
     }
 
     fun pause() {
+        // Pausing stops a voice-over being recorded, and that pauses the video.
+        if (_uiState.value.recording != null) return stopVoiceOver()
         playUntilUs = null
+        returnToUs = null
         val wasPlaying = preview.state.value.isPlaying
         preview.pause()
         // Only a playing preview has moved on from the playhead.
@@ -354,12 +472,16 @@ class VideoEditorViewModel(
         if (scrubbing) return
         syncPlayheadWithPlayback()
         val stopUs = playUntilUs ?: return
-        if (_playheadUs.value >= stopUs) pause()
+        if (_playheadUs.value < stopUs) return
+        val backUs = returnToUs
+        pause()
+        if (backUs != null) seekPlayhead(backUs)
     }
 
     fun startScrubbing() {
         if (scrubbing) return
         playUntilUs = null
+        returnToUs = null
         if (preview.state.value.playWhenReady) preview.pause()
         scrubbing = true
         preview.setScrubbing(true)
@@ -390,11 +512,14 @@ class VideoEditorViewModel(
     fun selectClip(clipId: String?) {
         finishContinuousEdit()
         _uiState.update { state ->
-            val id = clipId?.takeIf { id -> state.project?.clips?.any { it.id == id } == true }
-            // A clip's panel follows the selection to another clip; the project's panels and the transition close.
-            val panel = state.panel?.takeIf { it.followsSelection && id != null }
-            state.copy(selectedClipId = id, selectedOverlayId = null, panel = panel)
+            val clip = clipId?.let { id -> state.project?.clips?.firstOrNull { it.id == id } }
+            // A clip's panel follows the selection to another clip, but speed not to a photo; the project's panels
+            // and the transition close.
+            val panel = state.panel?.takeIf { it.followsSelection && clip != null && !(it == EditorPanel.SPEED && clip.isImage) }
+            state.copy(selectedClipId = clip?.id, selectedOverlayId = null, selectedVoiceId = null, panel = panel)
         }
+        val state = _uiState.value
+        if (state.keyedProperty != null) state.selectedClipId?.let(::bringPlayheadTo)
     }
 
     /**
@@ -409,16 +534,35 @@ class VideoEditorViewModel(
                 ?: TimelineMath.locate(project.clips, _playheadUs.value.coerceAtMost(project.durationUs - 1))?.clip?.id
                 ?: return
             if (panel == EditorPanel.TRANSITION) return openTransition(clipId)
-            _uiState.update { it.copy(selectedClipId = clipId, selectedOverlayId = null, panel = panel) }
+            _uiState.update { it.copy(selectedClipId = clipId, selectedOverlayId = null, selectedVoiceId = null, panel = panel) }
+            if (panel.keyed != null) bringPlayheadTo(clipId)
         } else {
-            _uiState.update { it.copy(selectedClipId = null, selectedOverlayId = null, panel = panel) }
+            _uiState.update { it.copy(selectedClipId = null, selectedOverlayId = null, selectedVoiceId = null, panel = panel) }
         }
+    }
+
+    /**
+     * Puts the playhead on [clipId], at the nearest moment it shows, if it's elsewhere: the preview then shows the clip
+     * a panel changes, and keyframes go where they can.
+     */
+    private fun bringPlayheadTo(clipId: String) {
+        val project = present ?: return
+        val startUs = TimelineMath.clipStartUs(project.clips, clipId) ?: return
+        val clip = project.clip(clipId) ?: return
+        val endUs = startUs + TimelineMath.durationUs(clip)
+        val at = _playheadUs.value
+        if (at in startUs until endUs) return
+        goTo(at.coerceIn(startUs, (endUs - 1).coerceAtLeast(startUs)))
     }
 
     fun closePanel() {
         finishContinuousEdit()
+        if (_uiState.value.recording != null) stopVoiceOver()
         _uiState.update { state ->
-            if (state.panel == EditorPanel.TRANSITION) {
+            if (state.panel == EditorPanel.VOICE) {
+                // The voice-over just recorded was selected to show where it went: that's done with too.
+                state.copy(panel = null, selectedVoiceId = null)
+            } else if (state.panel == EditorPanel.TRANSITION) {
                 // Back to what was selected before the transition panel opened, which may be nothing.
                 val before = selectionBeforeTransition?.takeIf { id -> state.project?.clips?.any { it.id == id } == true }
                 state.copy(panel = null, selectedClipId = before)
@@ -478,23 +622,128 @@ class VideoEditorViewModel(
         }
     }
 
-    /** Sets the selected clip's speed. Continuous unless [final], as for a tap on a preset. */
+    /**
+     * Sets the selected clip's speed: with speed keyframes, at the keyframe at the playhead, added if there's none.
+     * Continuous unless [final], as for a tap on a preset. The playhead stays on the moment of the footage it shows,
+     * so that frame stays on screen as the clip around it gets longer or shorter.
+     */
     fun setSpeed(speed: Float, final: Boolean = false) {
         val clipId = _uiState.value.selectedClipId ?: return
-        editContinuously { VideoEdits.setSpeed(it, clipId, speed) }
+        val at = _playheadUs.value
+        keepingFootageAtPlayhead { editContinuously { ClipKeyEdits.setSpeed(it, clipId, at, speed) } }
         if (final) finishContinuousEdit()
     }
 
-    /** Sets the selected clip's volume, 0 to 1. Continuous unless [final]. */
+    /**
+     * Ramps the selected clip's speed as [preset] says, one undo step, and plays the clip to show it. Hero and bullet
+     * time slow down around the moment at the playhead.
+     */
+    fun applySpeedRamp(preset: SpeedRampPreset) {
+        finishContinuousEdit()
+        val clipId = _uiState.value.selectedClipId ?: return
+        val at = _playheadUs.value
+        if (edit { ClipKeyEdits.applySpeedRamp(it, clipId, preset, at) }) playClip(clipId)
+    }
+
+    /** Plays the selected clip at normal speed all the way through, without its ramp: one undo step. */
+    fun resetSpeed() {
+        finishContinuousEdit()
+        val clipId = _uiState.value.selectedClipId ?: return
+        keepingFootageAtPlayhead { edit { ClipKeyEdits.resetSpeed(it, clipId) } }
+    }
+
+    /**
+     * Runs [change], an edit that may make clips longer or shorter, and moves the playhead with the footage it was on,
+     * so the same frame stays under it. Later edits at the playhead then find the same moment of that footage.
+     */
+    private inline fun keepingFootageAtPlayhead(change: () -> Unit) {
+        val before = present
+        val anchor = before?.let { TimelineMath.locate(it.clips, _playheadUs.value) }
+        change()
+        val after = present ?: return
+        if (anchor == null || after === before) return
+        val movedUs = TimelineMath.toTimelineUs(after.clips, anchor.clip.id, anchor.sourceUs) ?: return
+        _playheadUs.value = movedUs.coerceIn(0, _uiState.value.durationUs)
+    }
+
+    /**
+     * Sets the selected clip's volume, 0 to 1: with volume keyframes, at the keyframe at the playhead, added if there's
+     * none. Continuous unless [final].
+     */
     fun setVolume(volume: Float, final: Boolean = false) {
         val clipId = _uiState.value.selectedClipId ?: return
-        editContinuously { VideoEdits.setVolume(it, clipId, volume) }
+        val at = _playheadUs.value
+        editContinuously { ClipKeyEdits.setVolume(it, clipId, at, volume) }
         if (final) finishContinuousEdit()
     }
 
+    /** Silences the selected clip's sound at the playhead, or brings it back to full: see [setVolume]. */
     fun toggleMute() {
-        val clip = _uiState.value.selectedClip ?: return
-        edit { VideoEdits.setVolume(it, clip.id, if (clip.volume > 0f) 0f else 1f) }
+        val clipId = _uiState.value.selectedClipId ?: return
+        val at = _playheadUs.value
+        edit { project ->
+            val volume = ClipKeyEdits.volumeAt(project, clipId, at) ?: return@edit project
+            ClipKeyEdits.setVolume(project, clipId, at, if (volume > 0f) 0f else 1f)
+        }
+    }
+
+    // ---- Framing ----------------------------------------------------------------------------------
+
+    /**
+     * Moves and zooms the selected clip's picture as fingers do on the preview, by [gesture]: with framing keyframes,
+     * at the keyframe at the playhead, added if there's none. Continuous, until [finishContinuousEdit].
+     */
+    fun frameClip(gesture: FramingGesture) {
+        val clipId = _uiState.value.selectedClipId ?: return
+        val at = _playheadUs.value
+        editContinuously { project ->
+            val clip = project.clip(clipId) ?: return@editContinuously project
+            val framing = ClipKeyEdits.framingAt(project, clipId, at) ?: return@editContinuously project
+            val (width, height) = ClipKeyEdits.fittedSize(project, clip)
+            val dragged = FramingMath.dragged(framing, gesture.dx, gesture.dy, width, height)
+            val pinched = FramingMath.pinched(dragged, gesture.zoom, gesture.centerX, gesture.centerY, width, height)
+            ClipKeyEdits.setFraming(project, clipId, at, pinched)
+        }
+    }
+
+    /**
+     * Zooms the selected clip's picture to [zoom] at the playhead around the middle of the frame, as a slider moves:
+     * see [frameClip]. Continuous.
+     */
+    fun setZoom(zoom: Float) {
+        val clipId = _uiState.value.selectedClipId ?: return
+        val at = _playheadUs.value
+        editContinuously { project ->
+            val framing = ClipKeyEdits.framingAt(project, clipId, at) ?: return@editContinuously project
+            ClipKeyEdits.setFraming(project, clipId, at, framing.copy(zoom = zoom))
+        }
+    }
+
+    /** Moves the camera over all of the selected clip as [preset] says, one undo step, and plays the clip to show it. */
+    fun applyFramingPreset(preset: FramingPreset) {
+        finishContinuousEdit()
+        val clipId = _uiState.value.selectedClipId ?: return
+        edit { ClipKeyEdits.applyPreset(it, clipId, preset) }
+        playClip(clipId)
+    }
+
+    /** Shows the selected clip's picture just as the canvas fits it, all the way through: one undo step. */
+    fun resetFraming() {
+        finishContinuousEdit()
+        val clipId = _uiState.value.selectedClipId ?: return
+        val at = _playheadUs.value
+        edit { project ->
+            val cleared = ClipKeyEdits.clearKeyframes(project, clipId, ClipProperty.FRAMING, at)
+            ClipKeyEdits.setFraming(cleared, clipId, at, Framing.NONE)
+        }
+    }
+
+    /** Plays [clipId] from its start to its end, then goes back to its start. */
+    private fun playClip(clipId: String) {
+        val project = present ?: return
+        val startUs = TimelineMath.clipStartUs(project.clips, clipId) ?: return
+        val clip = project.clip(clipId) ?: return
+        playRange(startUs, startUs + TimelineMath.durationUs(clip) - 1, thenUs = startUs)
     }
 
     /** Instant replay of the moments before the playhead, selected and ready to watch. */
@@ -569,6 +818,39 @@ class VideoEditorViewModel(
     }
 
     /**
+     * Shows the video or photo picked at [uri] over the video, picture-in-picture, from the playhead: a video for as
+     * long as it plays there, a photo for a few seconds. One undo step; the new layer is selected.
+     */
+    fun addLayer(uri: Uri) {
+        if (present == null || _uiState.value.work != null) return
+        finishContinuousEdit()
+        _uiState.update { it.copy(work = EditorWork.ADDING_LAYER) }
+        viewModelScope.launch {
+            try {
+                val media = probe(uri)
+                if (media == null) {
+                    messages.trySend(EditorMessage.AddFailed)
+                    return@launch
+                }
+                keepAccess(media.uri.toUri())
+                val project = present ?: return@launch
+                val layer = OverlayFactory.layer(
+                    id = factory.id(),
+                    project = project,
+                    playheadUs = _playheadUs.value,
+                    uri = media.uri,
+                    kind = media.kind,
+                    media = media.info,
+                    durationUs = media.durationUs,
+                )
+                addOverlay(layer)
+            } finally {
+                _uiState.update { it.copy(work = null) }
+            }
+        }
+    }
+
+    /**
      * Plays the file picked at [uri] wherever the project played [clipId]'s file: the same video or photo found
      * again after it was moved, or another one. Trims and everything else stay as they were. One undo step.
      */
@@ -625,23 +907,29 @@ class VideoEditorViewModel(
 
     // ---- Looks, canvas and music -----------------------------------------------------------------
 
-    /** The selected clip's look as a slider moves: live in the preview, one undo step per gesture. */
+    /**
+     * The selected clip's look as a slider moves: with look keyframes, at the keyframe at the playhead, added if
+     * there's none. Live in the preview, one undo step per gesture.
+     */
     fun changeLook(look: Look) {
         val clipId = _uiState.value.selectedClipId ?: return
-        editContinuously { VideoEdits.setLook(it, clipId, look) }
+        val at = _playheadUs.value
+        editContinuously { ClipKeyEdits.setLook(it, clipId, at, look) }
     }
 
-    /** Gives the selected clip [look] at once, as a tap does: one undo step. */
+    /** Gives the selected clip [look] at once, as a tap does, as [changeLook] would: one undo step. */
     fun pickLook(look: Look) {
         val clipId = _uiState.value.selectedClipId ?: return
-        edit { VideoEdits.setLook(it, clipId, look) }
+        val at = _playheadUs.value
+        edit { ClipKeyEdits.setLook(it, clipId, at, look) }
     }
 
-    /** Gives every clip the selected clip's look: one undo step. */
+    /** Gives every other clip the look the selected clip has at the playhead, all the way through: one undo step. */
     fun applyLookToAll() {
         finishContinuousEdit()
-        val look = _uiState.value.selectedClip?.look ?: return
-        edit { VideoEdits.setLookForAll(it, look) }
+        val clipId = _uiState.value.selectedClipId ?: return
+        val at = _playheadUs.value
+        edit { ClipKeyEdits.setLookForAll(it, clipId, at) }
         messages.trySend(EditorMessage.LookAppliedToAll)
     }
 
@@ -656,7 +944,9 @@ class VideoEditorViewModel(
         val state = _uiState.value
         if (state.nextClip(clipId) == null) return
         if (state.panel != EditorPanel.TRANSITION) selectionBeforeTransition = state.selectedClipId
-        _uiState.update { it.copy(selectedClipId = clipId, selectedOverlayId = null, panel = EditorPanel.TRANSITION) }
+        _uiState.update {
+            it.copy(selectedClipId = clipId, selectedOverlayId = null, selectedVoiceId = null, panel = EditorPanel.TRANSITION)
+        }
     }
 
     /**
@@ -777,12 +1067,158 @@ class VideoEditorViewModel(
         editContinuously { VideoEdits.setClipAudioLevel(it, level) }
     }
 
+    // ---- Voice-overs ----------------------------------------------------------------------------
+
+    /**
+     * Starts recording a voice-over from the playhead, or from the start when the playhead is at the end. The video
+     * plays without sound, and the microphone starts once it plays, so the voice lines up with what was on screen. It
+     * records until [stopVoiceOver], or until the video is paused or ends.
+     */
+    fun startVoiceOver() {
+        val project = present ?: return
+        val recorder = recorder ?: return
+        val totalUs = project.durationUs
+        if (_uiState.value.busy || previewOnHold || totalUs <= 0) return
+        finishContinuousEdit()
+        playUntilUs = null
+        returnToUs = null
+        val fromUs = _playheadUs.value.takeIf { it <= totalUs - VoiceEdits.MIN_DURATION_US } ?: 0L
+        val id = factory.id()
+        val file = File(File(projects.projectDir(projectId), VOICE_DIR), "$id.$VOICE_EXTENSION")
+        _uiState.update {
+            it.copy(
+                recording = VoiceRecording(),
+                panel = EditorPanel.VOICE,
+                selectedClipId = null,
+                selectedOverlayId = null,
+                selectedVoiceId = null,
+            )
+        }
+        preview.setMuted(true)
+        _playheadUs.value = fromUs
+        flushReload()
+        preview.seekTo(fromUs)
+        preview.play()
+        recordingJob = viewModelScope.launch {
+            val playing = withTimeoutOrNull(RECORD_START_TIMEOUT_MS) { preview.state.first { it.isPlaying } } != null
+            if (!playing) return@launch failRecording()
+            try {
+                recorder.start(file)
+            } catch (e: CancellationException) {
+                // Stopped while the microphone was starting, which it may have done all the same.
+                withContext(NonCancellable) { recorder.stop() }
+                file.delete()
+                throw e
+            } catch (e: IOException) {
+                Log.w(TAG, "Couldn't start recording", e)
+                return@launch failRecording()
+            }
+            val startUs = preview.positionUs.coerceIn(0, totalUs)
+            activeVoice = ActiveVoice(id, file, startUs)
+            _uiState.update { it.copy(recording = VoiceRecording(startUs = startUs)) }
+        }
+    }
+
+    /**
+     * Stops recording, and adds what was recorded where it started, in one undo step; selected, if the recording panel
+     * is still open. A recording too short to keep is let go.
+     */
+    fun stopVoiceOver() {
+        val recording = _uiState.value.recording ?: return
+        if (recording.saving) return
+        val starting = recordingJob
+        recordingJob = null
+        _uiState.update { it.copy(recording = recording.copy(saving = true)) }
+        stopRecordingPlayback()
+        viewModelScope.launch {
+            // A microphone still starting finishes first, so it's known whether there's a recording to keep.
+            starting?.cancelAndJoin()
+            val voice = activeVoice
+            activeVoice = null
+            val lengthUs = if (voice != null) recorder?.stop() else null
+            _uiState.update { it.copy(recording = null) }
+            if (voice == null) return@launch
+            if (lengthUs == null) {
+                messages.trySend(EditorMessage.RecordFailed)
+                return@launch
+            }
+            val added = VoiceOver(voice.id, Uri.fromFile(voice.file).toString(), voice.startUs, lengthUs)
+            if (edit { VoiceEdits.add(it, added) }) {
+                // Selected to show where it went, while the recording panel stays open for another take.
+                _uiState.update { if (it.panel == EditorPanel.VOICE) it.copy(selectedVoiceId = voice.id) else it }
+            } else {
+                voice.file.delete()
+                messages.trySend(EditorMessage.VoiceTooShort)
+            }
+        }
+    }
+
+    /** How loud the microphone is while recording, 0..1, for a level meter. */
+    fun voiceLevel(): Float = if (activeVoice != null) recorder?.level() ?: 0f else 0f
+
+    /** The app may not use the microphone. */
+    fun microphoneDenied() {
+        messages.trySend(EditorMessage.MicrophoneDenied)
+    }
+
+    /** Selects a voice-over to change, or none. */
+    fun selectVoice(voiceId: String?) {
+        finishContinuousEdit()
+        val voice = voiceId?.let { id -> present?.voiceOvers?.firstOrNull { it.id == id } }
+        _uiState.update { state ->
+            if (voice == null) {
+                state.copy(selectedVoiceId = null)
+            } else {
+                state.copy(selectedVoiceId = voice.id, selectedClipId = null, selectedOverlayId = null, panel = null)
+            }
+        }
+    }
+
+    /** The selected voice-over's volume, as a slider moves: one undo step per gesture. */
+    fun setVoiceVolume(volume: Float) {
+        val voiceId = _uiState.value.selectedVoiceId ?: return
+        editContinuously { VoiceEdits.setVolume(it, voiceId, volume) }
+    }
+
+    /** A voice-over dragged along the timeline, to start at [startUs]: one undo step per gesture. */
+    fun moveVoice(voiceId: String, startUs: Long) {
+        editContinuously { VoiceEdits.move(it, voiceId, startUs) }
+    }
+
+    fun deleteSelectedVoice() {
+        val voiceId = _uiState.value.selectedVoiceId ?: return
+        edit { VoiceEdits.remove(it, voiceId) }
+        _uiState.update { it.copy(selectedVoiceId = null) }
+    }
+
+    /** Whether the music goes down while voice-overs play. */
+    fun setDuckMusic(duck: Boolean) {
+        edit { VoiceEdits.setDuckMusic(it, duck) }
+    }
+
+    /** A recording whose microphone didn't start: back to editing, with a message. */
+    private fun failRecording() {
+        recordingJob = null
+        _uiState.update { it.copy(recording = null) }
+        stopRecordingPlayback()
+        messages.trySend(EditorMessage.RecordFailed)
+    }
+
+    /** The video, which played without sound while recording, pauses and has its sound again. */
+    private fun stopRecordingPlayback() {
+        val wasPlaying = preview.state.value.isPlaying
+        preview.pause()
+        preview.setMuted(false)
+        if (wasPlaying) syncPlayheadWithPlayback()
+    }
+
     // ---- Overlays -------------------------------------------------------------------------------
 
     /**
      * Selects an overlay to edit, or none. An overlay is edited where it shows, so the playhead moves to its start
-     * when it doesn't show at the playhead, unless [showAtPlayhead] is false: when its bar on the timeline is about to
-     * be dragged, the timeline must stay put under the finger.
+     * when it doesn't show at the playhead, or to where it has come in when it has an animation in. Unless
+     * [showAtPlayhead] is false: when its bar on the timeline is about to be dragged, the timeline must stay put under
+     * the finger.
      */
     fun selectOverlay(overlayId: String?, showAtPlayhead: Boolean = true) {
         finishContinuousEdit()
@@ -791,12 +1227,14 @@ class VideoEditorViewModel(
             if (overlay == null) {
                 state.copy(selectedOverlayId = null)
             } else {
-                state.copy(selectedOverlayId = overlay.id, selectedClipId = null, panel = null)
+                state.copy(selectedOverlayId = overlay.id, selectedClipId = null, selectedVoiceId = null, panel = null)
             }
         }
         if (overlay != null && showAtPlayhead && !overlay.isVisibleAt(_playheadUs.value)) {
-            _playheadUs.value = overlay.startUs
-            preview.seekTo(overlay.startUs)
+            val (enterUs, _) = OverlayMotion.fittedLengths(overlay.motion, overlay.endUs - overlay.startUs)
+            val shownUs = (overlay.startUs + enterUs).coerceAtMost(overlay.endUs - 1).coerceAtLeast(overlay.startUs)
+            _playheadUs.value = shownUs
+            preview.seekTo(shownUs)
         }
     }
 
@@ -850,9 +1288,17 @@ class VideoEditorViewModel(
         edit { VideoEdits.updateOverlay(it, overlay) }
     }
 
-    /** Moves, scales or turns an overlay as a finger does: continuous, one undo step per gesture. */
+    /** Like [updateOverlay], as a slider moves: continuous, one undo step per gesture, until [finishContinuousEdit]. */
+    fun changeOverlay(overlay: OverlayItem) {
+        editContinuously { VideoEdits.updateOverlay(it, overlay) }
+    }
+
+    /**
+     * Moves, scales or turns an overlay as a finger does: continuous, one undo step per gesture. An overlay with
+     * keyframes moves at the playhead, where the keyframe there takes the new place: added if there's none.
+     */
     fun transformOverlay(overlayId: String, transform: Transform) {
-        editContinuously { VideoEdits.moveOverlay(it, overlayId, OverlayPlacement.clamp(transform)) }
+        editContinuously { MotionEdits.transformAt(it, overlayId, _playheadUs.value, OverlayPlacement.clamp(transform)) }
     }
 
     /** Changes when an overlay shows, as a finger drags its ends on the timeline. Continuous. */
@@ -864,6 +1310,191 @@ class VideoEditorViewModel(
         val overlayId = _uiState.value.selectedOverlayId ?: return
         edit { VideoEdits.removeOverlay(it, overlayId) }
         selectOverlay(null)
+    }
+
+    // ---- Keyframes and animations ---------------------------------------------------------------
+
+    /**
+     * What the keyframe buttons work on: the selected overlay, or what the open panel sets about the selected clip
+     * (see [VideoEditorUiState.keyedProperty]).
+     */
+    private sealed interface KeyTarget {
+        data class Overlay(val overlayId: String) : KeyTarget
+
+        data class ClipTrack(val clipId: String, val property: ClipProperty) : KeyTarget
+    }
+
+    private fun keyTarget(): KeyTarget? {
+        val state = _uiState.value
+        state.selectedOverlayId?.let { return KeyTarget.Overlay(it) }
+        val clipId = state.selectedClipId ?: return null
+        val property = state.keyedProperty ?: return null
+        return KeyTarget.ClipTrack(clipId, property)
+    }
+
+    /** Adds a keyframe at the playhead, holding what it keys as it is then (see [keyTarget]). One undo step. */
+    fun addKeyframe() {
+        val at = _playheadUs.value
+        when (val target = keyTarget() ?: return) {
+            is KeyTarget.Overlay -> edit { MotionEdits.addKeyframe(it, target.overlayId, at) }
+            is KeyTarget.ClipTrack -> edit { ClipKeyEdits.addKeyframe(it, target.clipId, target.property, at) }
+        }
+    }
+
+    /** Removes the keyframe at the playhead. One undo step. */
+    fun removeKeyframe() {
+        val at = _playheadUs.value
+        when (val target = keyTarget() ?: return) {
+            is KeyTarget.Overlay -> edit { MotionEdits.removeKeyframe(it, target.overlayId, at) }
+            is KeyTarget.ClipTrack -> edit { ClipKeyEdits.removeKeyframe(it, target.clipId, target.property, at) }
+        }
+    }
+
+    /** Removes all the keyframes: what they keyed stays as it is at the playhead. One undo step. */
+    fun clearKeyframes() {
+        val at = _playheadUs.value
+        when (val target = keyTarget() ?: return) {
+            is KeyTarget.Overlay -> edit { MotionEdits.clearKeyframes(it, target.overlayId, at) }
+            is KeyTarget.ClipTrack -> edit { ClipKeyEdits.clearKeyframes(it, target.clipId, target.property, at) }
+        }
+    }
+
+    /** How things go from the keyframe at the playhead to the next one. One undo step. */
+    fun setKeyframeEasing(easing: Easing) {
+        val at = _playheadUs.value
+        when (val target = keyTarget() ?: return) {
+            is KeyTarget.Overlay -> edit { MotionEdits.setEasing(it, target.overlayId, at, easing) }
+            is KeyTarget.ClipTrack -> edit { ClipKeyEdits.setEasing(it, target.clipId, target.property, at, easing) }
+        }
+    }
+
+    /** Moves the playhead to the keyframe before it. */
+    fun previousKeyframe() {
+        keyframeTimes()?.lastOrNull { it < _playheadUs.value - ClipKeyEdits.KEYFRAME_REACH_US }?.let(::goTo)
+    }
+
+    /** Moves the playhead to the keyframe after it. */
+    fun nextKeyframe() {
+        keyframeTimes()?.firstOrNull { it > _playheadUs.value + ClipKeyEdits.KEYFRAME_REACH_US }?.let(::goTo)
+    }
+
+    /** When the keyframes the buttons work on are on the timeline, in order. */
+    private fun keyframeTimes(): List<Long>? {
+        val project = present ?: return null
+        return when (val target = keyTarget() ?: return null) {
+            is KeyTarget.Overlay -> project.overlays.firstOrNull { it.id == target.overlayId }?.let(MotionEdits::keyframeTimes)
+            is KeyTarget.ClipTrack -> ClipKeyEdits.keyframeTimes(project, target.clipId, target.property)
+        }
+    }
+
+    /**
+     * Makes the selected overlay [opacity] solid at the playhead, as a slider moves: everywhere, or with keyframes at
+     * the keyframe there. Continuous, until [finishContinuousEdit].
+     */
+    fun setOverlayOpacity(opacity: Float) {
+        val overlayId = _uiState.value.selectedOverlayId ?: return
+        editContinuously { MotionEdits.setOpacityAt(it, overlayId, _playheadUs.value, opacity) }
+    }
+
+    /**
+     * Gives the selected overlay a [kind] of animation in or out ([entering]), or none (null): one undo step. A new
+     * animation keeps the length of the one before, and the preview plays it.
+     */
+    fun pickAnimation(entering: Boolean, kind: AnimationKind?) {
+        val overlay = _uiState.value.selectedOverlay ?: return
+        val previous = if (entering) overlay.motion.enter else overlay.motion.exit
+        val animation = kind?.let { OverlayMotion.animationOf(it, previous) }
+        edit {
+            if (entering) MotionEdits.setEnter(it, overlay.id, animation) else MotionEdits.setExit(it, overlay.id, animation)
+        }
+        if (animation != null) playAnimation(entering)
+    }
+
+    /** The length of the selected overlay's animation in or out, as a slider moves. Continuous. */
+    fun changeAnimationLength(entering: Boolean, durationUs: Long) {
+        val overlay = _uiState.value.selectedOverlay ?: return
+        val animation = (if (entering) overlay.motion.enter else overlay.motion.exit) ?: return
+        val changed = animation.copy(durationUs = durationUs)
+        editContinuously {
+            if (entering) MotionEdits.setEnter(it, overlay.id, changed) else MotionEdits.setExit(it, overlay.id, changed)
+        }
+    }
+
+    /** Ends a change of length, and plays the animation as it is now. */
+    fun finishAnimationLength(entering: Boolean) {
+        finishContinuousEdit()
+        playAnimation(entering)
+    }
+
+    /** Gives the selected overlay a [kind] of movement to repeat, or none (null): one undo step. The preview plays it. */
+    fun pickLoop(kind: LoopKind?) {
+        val overlay = _uiState.value.selectedOverlay ?: return
+        val loop = kind?.let { LoopAnimation(it, overlay.motion.loop?.speed ?: 1f) }
+        edit { MotionEdits.setLoop(it, overlay.id, loop) }
+        if (loop != null) playLoop()
+    }
+
+    /** How fast the selected overlay's repeating movement goes, as a slider moves. Continuous. */
+    fun changeLoopSpeed(speed: Float) {
+        val overlay = _uiState.value.selectedOverlay ?: return
+        val loop = overlay.motion.loop ?: return
+        editContinuously { MotionEdits.setLoop(it, overlay.id, loop.copy(speed = speed)) }
+    }
+
+    /** Ends a change of speed, and plays the movement as it is now. */
+    fun finishLoopSpeed() {
+        finishContinuousEdit()
+        playLoop()
+    }
+
+    /**
+     * Plays the selected overlay's animation in, then stays where it has settled; or its animation out from a little
+     * before, then goes back to where it starts.
+     */
+    private fun playAnimation(entering: Boolean) {
+        val overlay = _uiState.value.selectedOverlay ?: return
+        val (enterUs, exitUs) = OverlayMotion.fittedLengths(overlay.motion, overlay.endUs - overlay.startUs)
+        if (entering) {
+            val settledUs = (overlay.startUs + enterUs).coerceAtMost(overlay.endUs - 1)
+            playRange(overlay.startUs, settledUs, thenUs = settledUs)
+        } else {
+            val leavingUs = overlay.endUs - exitUs
+            val fromUs = (leavingUs - ANIMATION_LEAD_US).coerceAtLeast(overlay.startUs)
+            playRange(fromUs, overlay.endUs - 1, thenUs = leavingUs.coerceAtLeast(overlay.startUs))
+        }
+    }
+
+    /** Plays two rounds of the selected overlay's repeating movement from the playhead, then goes back. */
+    private fun playLoop() {
+        val overlay = _uiState.value.selectedOverlay ?: return
+        val loop = overlay.motion.loop ?: return
+        val fromUs = _playheadUs.value.coerceIn(overlay.startUs, overlay.endUs - 1)
+        val roundUs = (loop.kind.periodUs / loop.speed).toLong()
+        playRange(fromUs, (fromUs + 2 * roundUs).coerceAtMost(overlay.endUs - 1), thenUs = fromUs)
+    }
+
+    /** Plays from [fromUs] to [untilUs], then pauses and puts the playhead at [thenUs]. */
+    private fun playRange(fromUs: Long, untilUs: Long, thenUs: Long) {
+        if (untilUs <= fromUs) {
+            goTo(thenUs)
+            return
+        }
+        goTo(fromUs)
+        play()
+        playUntilUs = untilUs
+        returnToUs = thenUs
+    }
+
+    private fun goTo(timelineUs: Long) {
+        finishContinuousEdit()
+        if (preview.state.value.playWhenReady) pause()
+        seekPlayhead(timelineUs)
+    }
+
+    private fun seekPlayhead(timelineUs: Long) {
+        val clamped = timelineUs.coerceIn(0, _uiState.value.durationUs)
+        _playheadUs.value = clamped
+        preview.seekTo(clamped)
     }
 
     /**
@@ -893,6 +1524,133 @@ class VideoEditorViewModel(
             return
         }
         updateOverlay(clock.copy(clock = config))
+    }
+
+    // ---- Watch activity -------------------------------------------------------------------------
+
+    /** The Watch tool: the linked activity's panel, or the sheet to link one. */
+    fun openActivity() {
+        if (present?.activity != null) openPanel(EditorPanel.ACTIVITY) else openActivitySheet()
+    }
+
+    /** Opens the sheet to link an activity, or another one in place of the linked one. */
+    fun openActivitySheet() {
+        val project = present ?: return
+        val picker = activityPicker ?: return
+        finishContinuousEdit()
+        pause()
+        picker.open(ActivitySync.filmedSpans(project, project.activity))
+    }
+
+    /** Downloads [activity] from Garmin Connect and links it to the project. */
+    fun pickGarminActivity(activity: GarminActivity) {
+        activityPicker?.pickGarmin(projectId, activity, ::onActivityLinked)
+    }
+
+    /** Links the activity in the file picked at [uri]. */
+    fun pickActivityFile(uri: Uri) {
+        activityPicker?.pickFile(projectId, uri.toString(), ::onActivityLinked)
+    }
+
+    private fun onActivityLinked(linked: ActivityPicker.Linked) {
+        trackJob?.cancel()
+        trackFile = linked.link.file
+        _uiState.update { it.copy(activityTrack = linked.track, activityUnreadable = linked.track == null) }
+        if (edit { ActivityEdits.link(it, linked.link) }) {
+            openPanel(EditorPanel.ACTIVITY)
+            messages.trySend(EditorMessage.ActivityLinked)
+        }
+    }
+
+    /** Unlinks the activity, with the overlays that showed it. One undo step. */
+    fun unlinkActivity() {
+        if (edit { ActivityEdits.unlink(it) }) closePanel()
+    }
+
+    /** Adds stats that follow the activity as the video plays: the usual ones for its sport, for the whole video. */
+    fun addLiveStats() {
+        viewModelScope.launch {
+            val units = statsUnits()
+            val project = present ?: return@launch
+            val link = project.activity ?: return@launch
+            val track = _uiState.value.activityTrack
+            val fields = if (track != null) {
+                ActivityStats.defaultFields(link.sport, track)
+            } else {
+                SportDefaults.statFields(link.sport).map { it.copy(value = null) }
+            }
+            addOverlay(OverlayFactory.activityStats(factory.id(), project, units, fields))
+        }
+    }
+
+    /** Adds the activity's route seen from above, or its elevation profile, with the athlete's place on it. */
+    fun addRoute(style: RouteStyle) {
+        val project = present ?: return
+        if (project.activity == null) return
+        addOverlay(OverlayFactory.route(factory.id(), project, style))
+    }
+
+    /** Lines the footage up so the watch's timer read [timerMs] at the playhead. One undo step. */
+    fun syncActivityAt(timerMs: Long) {
+        val project = present ?: return
+        val link = project.activity ?: return
+        val track = _uiState.value.activityTrack ?: return
+        val moment = track.momentAtTimer(timerMs)
+        if (moment == null) {
+            messages.trySend(EditorMessage.ActivityTimeNotFound)
+            return
+        }
+        val synced = ActivitySync.calibrateAt(project, link, _playheadUs.value, moment)
+        if (synced == null) {
+            messages.trySend(EditorMessage.ActivitySyncNotPossible)
+            return
+        }
+        edit { ActivityEdits.update(it, synced) }
+    }
+
+    /** What the watch's timer read at the playhead, in milliseconds, or null when the footage there isn't in the activity. */
+    fun activityTimerAtPlayhead(): Long? {
+        val project = present ?: return null
+        val link = project.activity ?: return null
+        val track = _uiState.value.activityTrack ?: return null
+        val moment = ActivitySync.momentAt(project, link, _playheadUs.value)?.takeIf(track::covers) ?: return null
+        return track.timerSecondsAt(moment)?.let { (it * 1000).roundToLong() }
+    }
+
+    /** Moves all footage [deltaMs] later in the activity. One undo step per nudge. */
+    fun nudgeActivity(deltaMs: Long) {
+        val link = present?.activity ?: return
+        edit { ActivityEdits.update(it, ActivitySync.shift(link, deltaMs)) }
+    }
+
+    /** Takes [offsetMs] as how far off the footage's clocks are, such as a suggested time zone. */
+    fun setActivityOffset(offsetMs: Long) {
+        val link = present?.activity ?: return
+        edit { ActivityEdits.update(it, link.copy(offsetMs = offsetMs)) }
+    }
+
+    /** Lines footage up by its recording time alone again. */
+    fun resetActivitySync() {
+        val link = present?.activity ?: return
+        edit { ActivityEdits.update(it, ActivitySync.reset(link)) }
+    }
+
+    /** Reads the linked activity's track when the activity changed, such as after an undo. */
+    private fun refreshTrack() {
+        val link = present?.activity
+        if (link?.file == trackFile) return
+        trackFile = link?.file
+        trackJob?.cancel()
+        val store = activities?.store
+        if (link == null || store == null) {
+            _uiState.update { it.copy(activityTrack = null, activityUnreadable = false) }
+            return
+        }
+        _uiState.update { it.copy(activityTrack = null, activityUnreadable = false) }
+        trackJob = viewModelScope.launch {
+            val track = store.track(projectId, link)
+            _uiState.update { it.copy(activityTrack = track, activityUnreadable = track == null) }
+        }
     }
 
     // ---- Export ---------------------------------------------------------------------------------
@@ -1028,6 +1786,7 @@ class VideoEditorViewModel(
     // ---- Undo and redo --------------------------------------------------------------------------
 
     fun undo() {
+        if (_uiState.value.recording != null) return
         finishContinuousEdit()
         val current = history ?: return
         if (!current.canUndo) return
@@ -1036,6 +1795,7 @@ class VideoEditorViewModel(
     }
 
     fun redo() {
+        if (_uiState.value.recording != null) return
         finishContinuousEdit()
         val current = history ?: return
         if (!current.canRedo) return
@@ -1075,6 +1835,16 @@ class VideoEditorViewModel(
     }
 
     override fun onCleared() {
+        // A recording still going when the editor closes can't be added any more.
+        recordingJob?.cancel()
+        val voice = activeVoice
+        activeVoice = null
+        if (voice != null && recorder != null) {
+            saveScope.launch {
+                recorder.stop()
+                voice.file.delete()
+            }
+        }
         val project = present
         if (project != null && project != lastSaved) {
             saveScope.launch {
@@ -1152,15 +1922,18 @@ class VideoEditorViewModel(
             val project = current.present
             val selected = state.selectedClipId?.takeIf { id -> project.clips.any { it.id == id } }
             val selectedOverlay = state.selectedOverlayId?.takeIf { id -> project.overlays.any { it.id == id } }
+            val selectedVoice = state.selectedVoiceId?.takeIf { id -> project.voiceOvers.any { it.id == id } }
             state.copy(
                 loading = false,
                 missing = false,
                 project = project,
                 selectedClipId = selected,
                 selectedOverlayId = selectedOverlay,
+                selectedVoiceId = selectedVoice,
                 panel = state.panel?.takeIf { panel ->
                     (!panel.forClip || selected != null) &&
                         (panel != EditorPanel.MUSIC || project.music != null) &&
+                        (panel != EditorPanel.ACTIVITY || project.activity != null) &&
                         // The transition panel's clip may have moved to the end, where there's no cut after it.
                         (panel != EditorPanel.TRANSITION || project.clips.lastOrNull()?.id != selected)
                 },
@@ -1170,6 +1943,7 @@ class VideoEditorViewModel(
                 missingMedia = missingIn(project),
             )
         }
+        refreshTrack()
     }
 
     /** The files [project] plays that can't be read. */
@@ -1230,11 +2004,22 @@ class VideoEditorViewModel(
 
     private fun VideoProject.clip(id: String): Clip? = clips.firstOrNull { it.id == id }
 
+    /** A voice-over the microphone is recording into [file], from [startUs] on the timeline. */
+    private class ActiveVoice(val id: String, val file: File, val startUs: Long)
+
     companion object {
         private const val TAG = "VideoEditorViewModel"
 
         /** Folder inside the project's folder for freeze-frame stills. */
         const val FRAMES_DIR: String = "frames"
+
+        /** Folder inside the project's folder for voice-over recordings. */
+        const val VOICE_DIR: String = "voice"
+
+        private const val VOICE_EXTENSION = "m4a"
+
+        /** How long the video may take to start playing before a recording gives up. */
+        const val RECORD_START_TIMEOUT_MS: Long = 5_000L
 
         /** Wait after the last change before saving. */
         const val SAVE_DELAY_MS: Long = 800L
@@ -1249,5 +2034,8 @@ class VideoEditorViewModel(
 
         /** How much plays before and after a transition when it's shown after a change. */
         const val TRANSITION_LEAD_US: Long = 700_000L
+
+        /** How much plays before an animation out when it's shown after a change. */
+        const val ANIMATION_LEAD_US: Long = 500_000L
     }
 }
