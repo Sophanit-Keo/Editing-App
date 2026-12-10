@@ -31,11 +31,22 @@ jobs:
       - name: Build and test
         run: ./gradlew --stacktrace :core:test :app:verifyRoborazziDebug :app:lintDebug :app:assembleDebug
 
+      # The optimized build, the one to try on a phone. Building it also checks that R8 finds every class it needs.
+      - name: Build the optimized APK
+        run: ./gradlew --stacktrace :app:assembleRelease
+
       - name: Upload the debug APK
         uses: actions/upload-artifact@v5
         with:
           name: app-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Upload the optimized APK
+        uses: actions/upload-artifact@v5
+        with:
+          name: app-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
       - name: Upload reports

@@ -26,6 +26,9 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // The app has no release key yet. Signed with the debug key, the optimized build installs on a phone for
+            // trying, and over a debug build made on the same computer, keeping its projects.
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 
@@ -67,6 +70,12 @@ kotlin {
     compilerOptions {
         allWarningsAsErrors.set(true)
     }
+}
+
+composeCompiler {
+    // Release builds keep their names (see proguard-rules.pro) and are never retraced, so they need no mapping file
+    // for retracing Compose's crash reports.
+    includeComposeMappingFile.set(false)
 }
 
 dependencies {

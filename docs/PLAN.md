@@ -33,8 +33,9 @@ An Android app for editing videos and photos, built for sports.
 | M15 Keyframes and animations for video overlays | **Built; unit- and screenshot-tested.** Keyframes on any overlay of a video: where it is, its size, its turn and how solid it is, with five ways to ease from one to the next; diamonds on the timeline, and buttons by the time to add one, open it, or go to the one before or after. Animations in and out (fade, four slides, pop, zoom, spin, and typewriter for text), a movement that repeats (pulse, float, swing, shake), and opacity, in an Animate tab on every overlay's panel. Exports draw them as the preview does. Needs a try on a phone: how smooth they look as the preview plays. |
 | M16 Keyframes for clips: zoom and pan, look, volume | **Built; unit- and screenshot-tested.** A Zoom tool for clips: pinch and drag the picture on the preview, a zoom slider up to 5×, and six one-tap camera moves (zoom in or out, pan left, right, up or down) over the whole clip. Keyframes for a clip's framing, look and volume, with the same buttons, easing and diamonds as overlays; the Zoom, Look and Volume panels show and set the value at the playhead. Exports draw and mix them as the preview does. Needs a try on a phone: how smooth a zoom looks as the preview plays, and how sharp a zoomed photo is. |
 | M17 Speed ramps | **Built; unit- and screenshot-tested.** Speed keyframes on videos: the Speed panel sets the speed at the playhead (at its keyframe when the clip has some, else for the whole clip), with six one-tap ramps (hero, bullet time, fast start, fast end, slow finish, montage) and a way back to normal speed. The frame under the playhead stays put as the speed changes. The preview and exports play a ramp as the same spans of one speed, so timings match to the microsecond; the sound follows the speed, its pitch with it. Needs a try on a phone: how smooth a ramp looks and sounds as it plays, and whether the sound clicks where the speed changes. |
-| M19 Voice-over | **Built; unit- and screenshot-tested.** Voice-overs recorded in the video editor with the Voice tool: the video plays from the playhead without sound while the microphone records, until it's paused, stopped or at its end. Each take sits where it was recorded on a lane under the music, to drag, set the volume of or delete; takes can overlap. The music dips under voices unless that's turned off. The preview and exports mix them in, each in a sound track of its own. Needs a try on a phone: whether a voice lines up with the picture it was recorded over, and how the dip sounds. |
 | M18 Picture-in-picture | **Built; unit- and screenshot-tested.** Videos and photos from the gallery laid over the video, from the playhead, with the Layer tool: moved, sized, turned, keyframed and animated as any overlay; framed with square, rounded or round corners and a border; their sound mixed in at a volume of their own. Media3's compositor lays them over the main video, in the preview and in exports, each in a track of its own. Needs a try on a phone: whether a phone plays the main video and a layer at once smoothly, and whether exports place the layers exactly where the preview does. |
+| M19 Voice-over | **Built; unit- and screenshot-tested.** Voice-overs recorded in the video editor with the Voice tool: the video plays from the playhead without sound while the microphone records, until it's paused, stopped or at its end. Each take sits where it was recorded on a lane under the music, to drag, set the volume of or delete; takes can overlap. The music dips under voices unless that's turned off. The preview and exports mix them in, each in a sound track of its own. Needs a try on a phone: whether a voice lines up with the picture it was recorded over, and how the dip sounds. |
+| Performance | **Built; unit- and screenshot-tested.** The APK to try is now the optimized build: shrunk and optimized by R8, not debuggable, carrying the libraries' baseline profiles, and signed with the debug key so it installs over a debug build from the same computer. While the video plays, the editor draws again only what changes: the overlays when they look different, the time ten times a second, and the timeline without measuring its labels again at every frame. Needs a try on a phone: whether playback, scrolling and editing feel smooth. |
 
 ### What exists
 The plain-Kotlin core is its own Gradle module, `:core`, not packages inside `:app` as first sketched below. The
@@ -542,7 +543,10 @@ After each milestone, `assembleDebug`, the unit tests and lint must pass before 
   - Voice-overs in the core: the model, what plays of each, tracks for takes that overlap, the music's dip, and edits.
   - Takes recorded from the microphone, and mixed in by Media3 in the preview and in exports.
   - The Voice tool, the record and voice-over panels, and the voice-over lane on the timeline.
-- **Next:** trying M12 to M19 on a phone, with [PHONE_TEST.md](PHONE_TEST.md).
+- **Performance:** built (see Status); a try on a phone comes next.
+  - The optimized build, installable for trying: R8 with names kept, and the debug key.
+  - Playback draws again only what changes: overlays, the time, and the timeline's labels, measured once.
+- **Next:** trying M12 to M19 on a phone, with [PHONE_TEST.md](PHONE_TEST.md), in the optimized build.
 
 ## Verification
 - **JVM unit tests:** edge cases of timeline edits (split, trim, speed, replay, freeze), tennis scoring (deuce,
@@ -550,10 +554,10 @@ After each milestone, `assembleDebug`, the unit tests and lint must pass before 
   including unknown fields, and the render plan. These exist for `:core` today.
 - **Robolectric and Roborazzi on the JVM:** reference images of every overlay and template, of `PhotoRenderer` output
   (filters, crop, vignette), and of the main screens: home, both editors with a fake preview, and the export sheet.
-- **CI:** build, unit tests, lint and the debug APK as an artifact. An emulator job (API 34, x86_64) runs the Media3
+- **CI:** build, unit tests, lint, and both APKs as artifacts. An emulator job (API 34, x86_64) runs the Media3
   timestamp probe and real exports, then checks the output's duration, resolution, frame rate and audio track with
   `MediaMetadataRetriever` and `MediaExtractor`.
-- **On a phone, with `app-debug.apk`:**
+- **On a phone, with `app-release.apk`:**
   - Video: import 4K/HDR and 120/240 fps clips; try replay and freeze frame; score tennis points; add a stats card
     and the race clock; apply a filter and music; export 1080p 9:16 and share it to Instagram.
   - Photo: crop to 4:5, apply the Race Result template and background blur, then export.

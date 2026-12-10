@@ -175,7 +175,9 @@ class OverlayRenderer(
         // Where an overlay is drawn, and how it moves, don't change its layout: one serves every frame of a move.
         val unplaced = item.overlay.withTransform(UNPLACED).withMotion(Motion.NONE)
         val key = LayoutKey(item.copy(overlay = unplaced, pose = UNPLACED_POSE), sport, target)
-        if (layouts.containsKey(key)) return layouts[key]
+        // One look-up for the usual case; overlays that draw nothing are kept as null, and need a second.
+        val kept = layouts[key]
+        if (kept != null || layouts.containsKey(key)) return kept
         val overlay = item.overlay
         val kit = LayoutKit(target, fonts, locale)
         val layout = when (overlay) {

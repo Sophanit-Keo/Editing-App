@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -22,6 +23,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -43,8 +45,9 @@ import io.github.sophanitkeo.editingapp.render.OverlayTarget
 private data class Guides(val vertical: Boolean = false, val horizontal: Boolean = false)
 
 /**
- * A video's overlays over its preview, at the playhead. [playheadUs] is read while drawing, so playback redraws the
- * overlays without recomposing. See the other [OverlayLayer] for the gestures.
+ * A video's overlays over its preview, at the playhead. [playheadUs] is read outside composition, so playback redraws
+ * the overlays without recomposing, and only on the frames where they change. See the other [OverlayLayer] for the
+ * gestures.
  */
 @Composable
 fun OverlayLayer(
@@ -61,8 +64,9 @@ fun OverlayLayer(
     track: ActivityTrack? = null,
 ) {
     val timeline = remember(project, track) { OverlayTimeline(project, track) }
+    val scene = remember(timeline, playheadUs) { { timeline.sceneAt(shownTimeUs(playheadUs(), project.durationUs)) } }
     OverlayLayer(
-        scene = { timeline.sceneAt(shownTimeUs(playheadUs(), project.durationUs)) },
+        scene = scene,
         selectedOverlayId = selectedOverlayId,
         renderer = renderer,
         enabled = enabled,
@@ -75,7 +79,8 @@ fun OverlayLayer(
 
 /**
  * Overlays over a preview, drawn by the same renderer as the export. [scene] is what to draw; it's read while
- * drawing and when a finger goes down.
+ * drawing and when a finger goes down. Moments with equal scenes look the same, so the overlays are drawn again only
+ * when the scene changes: most frames of playback leave them as they are.
  *
  * - Tap an overlay to select it; tap elsewhere to deselect.
  * - Drag an overlay to move it; it snaps to the middle lines.
@@ -98,11 +103,16 @@ fun OverlayLayer(
     var guides by remember { mutableStateOf(Guides()) }
     val haptics = LocalHapticFeedback.current
     val frameColor = MaterialTheme.colorScheme.primary
-    val latest by rememberUpdatedState(LayerState(scene, selectedOverlayId, locked, onSelect, onTransform, onTransformEnd))
+    // Worked out again whenever what it reads changes, such as the playhead; drawing follows only when it differs.
+    val shown = remember(scene) { derivedStateOf(scene) }
+    val latest by rememberUpdatedState(LayerState({ shown.value }, selectedOverlayId, locked, onSelect, onTransform, onTransformEnd))
 
     Canvas(
         modifier
             .fillMaxSize()
+            // A layer of its own: drawing the overlays again leaves the rest of the screen as it is, and the
+            // screen drawn again leaves the overlays.
+            .graphicsLayer()
             .pointerInput(enabled, renderer) {
                 if (!enabled) return@pointerInput
                 awaitEachGesture {
@@ -181,10 +191,10 @@ fun OverlayLayer(
     ) {
         val target = OverlayTarget(size.width.toInt(), size.height.toInt(), placeholders = true)
         if (target.width <= 0 || target.height <= 0) return@Canvas
-        val shown = scene()
-        drawIntoCanvas { renderer.draw(it.nativeCanvas, shown, target) }
-        val selected = shown.items.firstOrNull { it.overlay.id == selectedOverlayId } ?: return@Canvas
-        renderer.corners(selected, shown.sport, target)?.let { drawSelection(it, frameColor, movable = selected.overlay.id !in locked) }
+        val now = shown.value
+        drawIntoCanvas { renderer.draw(it.nativeCanvas, now, target) }
+        val selected = now.items.firstOrNull { it.overlay.id == selectedOverlayId } ?: return@Canvas
+        renderer.corners(selected, now.sport, target)?.let { drawSelection(it, frameColor, movable = selected.overlay.id !in locked) }
         drawGuides(guides, frameColor)
     }
 }

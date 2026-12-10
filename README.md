@@ -30,6 +30,7 @@ personal API key, the app fetches your watch activities from Garmin to show thei
 | Speed ramps | **Built and unit-tested.** A clip's speed can change while it plays. Tap Hero or Bullet time to slow down around the moment at the playhead and speed back up, or Fast start, Fast end, Slow finish or Montage; or add speed keyframes and set a speed at each, from 0.125× to 4×, easing from one to the next. As the speed changes, the frame under the playhead stays put. The preview and exports play the same ramp, the sound slowing down and speeding up with the picture, and the clip's bar shows its range, such as 0.3×–1×. Not yet tried on a phone. |
 | Picture-in-picture | **Built and unit-tested.** Tap Layer to put another video or photo over the video, from the playhead: a video for as long as it plays, a photo for three seconds. Move, size and turn it with your fingers, and give it keyframes and animations as any overlay; frame it with square, rounded or round corners and a border; set its volume. Its bar on the timeline sets when it shows, and dragging the bar's start keeps its footage where it is in the video. The preview and exports lay it over the video with Media3's compositor, under the text, scores and stats. Not yet tried on a phone. |
 | Voice-over | **Built and unit-tested.** Tap Voice, then the red button: the video plays from the playhead without sound while the microphone records you over it, with a level meter, until you pause, tap Stop or the video ends. Each take goes on a lane of its own under the music, where you can drag it to another moment, set its volume or delete it, and you can record as many as you like, over each other too. The music goes down while you talk and comes back up after, unless you turn that off. The preview and exports mix the voices in with the clips' sound and the music. Not yet tried on a phone. |
+| Speed | **Improved.** The APK to try is the optimized build, shrunk and optimized by R8, which runs much faster than the debug build. While the video plays, the editor draws again only what changes: the overlays when they look different, the time ten times a second, and the timeline without measuring its labels again at every frame. Not yet tried on a phone. |
 | Open-source licenses | **Done.** Settings lists every font, song, library and service the app ships, with its license. |
 | Trying it on a phone | **Next.** The app hasn't run on a real phone yet: [docs/PHONE_TEST.md](docs/PHONE_TEST.md) is the checklist. |
 
@@ -239,11 +240,12 @@ You need:
 | `./gradlew :app:recordRoborazziDebug` | Updates the reference screenshots after an intended UI change. |
 | `./gradlew :app:lintDebug` | Android lint. Any error fails the build. |
 | `./gradlew :app:assembleDebug` | Builds `app/build/outputs/apk/debug/app-debug.apk`. |
+| `./gradlew :app:assembleRelease` | Builds the optimized `app/build/outputs/apk/release/app-release.apk`, the one to try on a phone. Signed with the debug key until the app has a release key. |
 | `./gradlew :app:connectedDebugAndroidTest` | Tests on a connected phone or a running emulator. |
 
-Every push runs all of these on GitHub Actions, including the device tests on an emulator. Each run keeps the debug
-APK as a downloadable artifact named `app-debug-apk`. So far, though, GitHub hasn't started any job for this
-repository: it reports that the account is locked because of a billing issue.
+Every push runs all of these on GitHub Actions, including the device tests on an emulator. Each run keeps both APKs
+as downloadable artifacts, named `app-release-apk` and `app-debug-apk`. So far, though, GitHub hasn't started any
+job for this repository: it reports that the account is locked because of a billing issue.
 
 Conventions:
 

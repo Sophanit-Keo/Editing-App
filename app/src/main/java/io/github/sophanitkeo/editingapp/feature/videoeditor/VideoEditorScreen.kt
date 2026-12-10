@@ -63,6 +63,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -980,18 +981,19 @@ private fun TransportBar(
     }
 }
 
-/** The time under the playhead. Only this text changes while the video plays. */
+/**
+ * The time under the playhead. Only this text changes while the video plays: ten times a second, as the tenths go by,
+ * rather than at every frame.
+ */
 @Composable
 private fun PlayheadTime(playheadUs: () -> Long, durationUs: Long, modifier: Modifier = Modifier) {
+    val time by remember(playheadUs) { derivedStateOf { DurationFormat.formatUs(playheadUs(), showTenths = true) } }
     Text(
-        stringResource(
-            R.string.editor_time,
-            DurationFormat.formatUs(playheadUs(), showTenths = true),
-            DurationFormat.formatUs(durationUs, showTenths = true),
-        ),
+        stringResource(R.string.editor_time, time, DurationFormat.formatUs(durationUs, showTenths = true)),
         style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier,
+        // A layer of its own, so the changing time draws again alone.
+        modifier = modifier.graphicsLayer(),
     )
 }
 

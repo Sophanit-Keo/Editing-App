@@ -65,6 +65,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -139,6 +140,9 @@ private val MinFlingVelocity = 120.dp
 private const val DEFAULT_DP_PER_SECOND = 48f
 private const val MIN_DP_PER_SECOND = 2f
 private const val MAX_DP_PER_SECOND = 800f
+
+/** Ruler labels kept measured: more than fit across a wide screen at [MinLabelSpacing], with room to scroll. */
+private const val RULER_LABEL_CACHE = 32
 
 /**
  * The editor's timeline: a strip of clip thumbnails under a fixed playhead in the middle, below it a lane or more of
@@ -304,7 +308,8 @@ private fun TimelineBackground(
     showClips: Boolean,
     missingMedia: Set<String>,
 ) {
-    val textMeasurer = rememberTextMeasurer()
+    // Room for every label in view, so playback measures each label once rather than at every frame.
+    val textMeasurer = rememberTextMeasurer(cacheSize = RULER_LABEL_CACHE)
     val tickColor = MaterialTheme.colorScheme.onSurfaceVariant
     val clipColor = MaterialTheme.colorScheme.surfaceVariant
     val missingColor = MaterialTheme.colorScheme.errorContainer
@@ -357,7 +362,10 @@ private fun DrawScope.drawRuler(
         val x = geometry.xOf(t, playheadUs)
         drawLine(tickColor, Offset(x, baseline - 6.dp.toPx()), Offset(x, baseline), strokeWidth = 1.dp.toPx())
         val label = DurationFormat.formatUs(t, showTenths = step < 1_000_000)
-        drawText(textMeasurer, label, Offset(x + 3.dp.toPx(), 2.dp.toPx()), labelStyle)
+        // Measured for no width in particular: limited to the room left at its place, a label would be measured anew
+        // at every frame as it moves, and wrap at the right edge.
+        val layout = textMeasurer.measure(label, labelStyle, softWrap = false, maxLines = 1)
+        drawText(layout, topLeft = Offset(x + 3.dp.toPx(), 2.dp.toPx()))
         // A dot halfway to the next label.
         val mid = geometry.xOf(t + step / 2, playheadUs)
         if (t + step / 2 <= geometry.totalUs) {
@@ -435,6 +443,13 @@ private fun TimelineForeground(
     val labelStyle = TextStyle(color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
     val missingLabel = stringResource(R.string.timeline_clip_missing)
     val missingStyle = TextStyle(color = onMissing, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+    // Measured when the clips change, not at every frame of playback: each clip's label, by its index, and the
+    // missing mark's.
+    val labels = remember(geometry.clips, labelStyle, textMeasurer) {
+        val measured = HashMap<String, TextLayoutResult>()
+        geometry.clips.map { clip -> clipLabel(clip)?.let { measured.getOrPut(it) { textMeasurer.measure(it, labelStyle) } } }
+    }
+    val missingText = remember(missingLabel, missingStyle, textMeasurer) { textMeasurer.measure(missingLabel, missingStyle) }
     Canvas(Modifier.fillMaxSize()) {
         val playhead = playheadUs()
         val top = TrackTop.toPx()
@@ -453,16 +468,14 @@ private fun TimelineForeground(
                     translate(x, top + (height - iconSize) / 2) {
                         with(missingIcon) { draw(Size(iconSize, iconSize), colorFilter = ColorFilter.tint(onMissing)) }
                     }
-                    val text = textMeasurer.measure(missingLabel, missingStyle)
                     val textX = x + iconSize + pad
-                    if (minOf(right, size.width) - textX > text.size.width + pad) {
-                        drawText(text, topLeft = Offset(textX, top + (height - text.size.height) / 2))
+                    if (minOf(right, size.width) - textX > missingText.size.width + pad) {
+                        drawText(missingText, topLeft = Offset(textX, top + (height - missingText.size.height) / 2))
                     }
                 }
             }
-            val label = clipLabel(clip)
-            if (label != null) {
-                val layout = textMeasurer.measure(label, labelStyle)
+            val layout = labels[index]
+            if (layout != null) {
                 val boxWidth = layout.size.width + 2 * pad
                 if (right - left > boxWidth + 2 * pad) {
                     val x = maxOf(left, 0f) + pad

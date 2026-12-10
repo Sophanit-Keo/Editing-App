@@ -9,7 +9,8 @@ GitHub Actions doesn't start jobs for this repository. So this checklist is the 
 
 - An Android phone with Android 8.0 or later. Android 10 or later is best: on older versions, saving to the gallery
   asks for storage permission.
-- The debug APK: the one sent with this checklist, or `app-debug.apk` built with `./gradlew :app:assembleDebug`.
+- The APK: `app-release.apk`, the one sent with this checklist, or built with `./gradlew :app:assembleRelease`. It's
+  the optimized build, which runs much faster than the debug build, `app-debug.apk`.
 - Footage to edit:
   - a few sports clips, ideally one in 4K or HDR and one in slow motion (120 or 240 fps);
   - a few photos with a person in them;
@@ -24,11 +25,12 @@ GitHub Actions doesn't start jobs for this repository. So this checklist is the 
 
 1. Copy the APK to the phone, or download it there, and open it.
 2. Android asks you to allow installs from the app that opened it (Files, Chrome, …). Allow it, then tap Install.
-   Google Play Protect may warn that it doesn't know the developer: this is a debug build, so tap "Install anyway".
-3. With a computer instead: `adb install -r app-debug.apk`.
+   Google Play Protect may warn that it doesn't know the developer: this is a test build, so tap "Install anyway".
+3. With a computer instead: `adb install -r app-release.apk`.
 
-A newer debug APK built on another computer is signed with a different key: uninstall the old app first. That
-deletes its projects.
+Both APKs are signed with the debug key of the computer that built them, so either installs over the other, or over
+an older one, made on the same computer, and the projects stay. An APK built on another computer is signed with a
+different key: uninstall the old app first. That deletes its projects.
 
 ## Checklist
 
@@ -286,6 +288,13 @@ Your Garmin key works like a password: keep it out of screenshots, screen record
 - [ ] Turn on airplane mode and open the projects again: their watch data is all still there.
 - [ ] Settings, Garmin Connect, Disconnect, and confirm. The Watch sheet now asks to connect again, and the linked
       projects keep their data.
+
+### Smoothness
+- [ ] **(device only)** Open a project with several clips, a scoreboard, stats and a race clock. Play it: the video,
+      the timeline and the time move smoothly, without stutters, and the clock and the score change when they should.
+- [ ] **(device only)** Scrub the timeline back and forth fast, pinch it to zoom, and drag an overlay on the preview:
+      each follows the finger without lagging behind.
+- [ ] Note anything that feels slow: where, and with how many clips and overlays. A screen recording shows it best.
 
 ### When something goes wrong
 - [ ] Missing clip: with the gallery or a file manager, delete or move a clip a video project uses, then come back to
