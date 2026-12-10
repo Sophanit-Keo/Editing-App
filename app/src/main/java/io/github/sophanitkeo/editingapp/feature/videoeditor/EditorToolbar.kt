@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PhotoFilter
 import androidx.compose.material.icons.filled.PictureInPicture
@@ -78,6 +79,8 @@ class EditorTools(
     val onClock: () -> Unit = {},
     val onStickers: () -> Unit = {},
     val onMusic: () -> Unit = {},
+    /** Records a voice-over from the playhead. */
+    val onVoice: () -> Unit = {},
     val onLook: () -> Unit = {},
     val onCanvas: () -> Unit = {},
     /** Opens the transition from the selected clip into the next one. */
@@ -90,7 +93,7 @@ fun EditorToolbar(
     tools: EditorTools,
     modifier: Modifier = Modifier,
 ) {
-    val enabled = state.work == null
+    val enabled = !state.busy
     val selected = state.selectedClip
     Row(
         modifier
@@ -103,6 +106,7 @@ fun EditorToolbar(
             ToolButton(Icons.Filled.AddPhotoAlternate, R.string.tool_add, tools.onAdd, enabled)
             ToolButton(Icons.Filled.PictureInPicture, R.string.tool_layer, tools.onLayer, enabled)
             ToolButton(Icons.Filled.MusicNote, R.string.tool_music, tools.onMusic, enabled)
+            ToolButton(Icons.Filled.Mic, R.string.tool_voice, tools.onVoice, enabled)
             ToolButton(Icons.Filled.TextFields, R.string.tool_text, tools.onText, enabled)
             ToolButton(Icons.Filled.Scoreboard, R.string.tool_score, tools.onScore, enabled)
             ToolButton(Icons.Filled.Insights, R.string.tool_stats, tools.onStats, enabled)

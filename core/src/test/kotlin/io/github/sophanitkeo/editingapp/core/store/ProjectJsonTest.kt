@@ -71,6 +71,7 @@ import io.github.sophanitkeo.editingapp.core.model.TransitionType
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.model.VideoCodec
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import io.github.sophanitkeo.editingapp.core.model.VoiceOver
 import io.github.sophanitkeo.editingapp.core.photo
 import io.github.sophanitkeo.editingapp.core.photoLayer
 import io.github.sophanitkeo.editingapp.core.project
@@ -174,7 +175,15 @@ internal fun fullVideoProject(): VideoProject {
         canvas = CanvasSpec(AspectRatio.RATIO_4_5, FitMode.FIT, Rgba.NIGHT),
         overlays = overlays,
         scoreEvents = listOf(ScoreEvent("e1", "sb", ClipTime("a", 2 * SEC), Player.B)),
-        music = MusicTrack("content://audio/song", "Song", 180 * SEC, startOffsetUs = 5 * SEC, loop = false),
+        music = MusicTrack(
+            "content://audio/song",
+            "Song",
+            180 * SEC,
+            startOffsetUs = 5 * SEC,
+            loop = false,
+            duckUnderVoice = false,
+        ),
+        voiceOvers = listOf(VoiceOver("vo1", "file:///projects/p1/voice/vo1.m4a", 2 * SEC, 3 * SEC, volume = 0.9f)),
         clipAudioLevel = 0.6f,
         export = ExportSettings(Resolution.P2160, FrameRateCap.FPS_60, Quality.HIGH, VideoCodec.HEVC),
     )
@@ -337,6 +346,24 @@ class ProjectJsonTest {
         val speed = tree(json).getValue("clips").jsonArray[0].jsonObject.getValue("keyframes").jsonObject.getValue("speed")
         assertEquals(0.25, speed.jsonArray[1].jsonObject.getValue("value").jsonPrimitive.double)
         assertEquals(ramped, ProjectJson.decode(json))
+    }
+
+    @Test
+    fun `voice-overs are saved, and a video without any doesn't write them`() {
+        val json = tree(ProjectJson.encode(fullVideoProject()))
+        val voice = json.getValue("voiceOvers").jsonArray.single().jsonObject
+        assertEquals("file:///projects/p1/voice/vo1.m4a", voice.getValue("uri").jsonPrimitive.content)
+        assertEquals(2 * SEC, voice.getValue("startUs").jsonPrimitive.long)
+        assertEquals(3 * SEC, voice.getValue("durationUs").jsonPrimitive.long)
+        assertEquals("false", json.getValue("music").jsonObject.getValue("duckUnderVoice").jsonPrimitive.content)
+
+        // Files from before voice-overs read the same way: no voices, and music that goes down under them.
+        val withSong = simple.copy(music = MusicTrack("content://audio/song", sourceDurationUs = SEC))
+        val plain = ProjectJson.encode(withSong)
+        assertEquals(null, tree(plain)["voiceOvers"])
+        assertEquals(null, tree(plain).getValue("music").jsonObject["duckUnderVoice"])
+        assertEquals(withSong, ProjectJson.decode(plain))
+        assertEquals(true, (ProjectJson.decode(plain) as VideoProject).music?.duckUnderVoice)
     }
 
     @Test

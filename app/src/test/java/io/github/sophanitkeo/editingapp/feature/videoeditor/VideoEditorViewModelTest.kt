@@ -55,6 +55,7 @@ import io.github.sophanitkeo.editingapp.core.model.TransitionType
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.model.VideoCodec
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import io.github.sophanitkeo.editingapp.core.model.VoiceOver
 import io.github.sophanitkeo.editingapp.core.music.MusicLibrary
 import io.github.sophanitkeo.editingapp.core.render.OverlayPlacement
 import io.github.sophanitkeo.editingapp.core.render.RenderPlan
@@ -86,6 +87,7 @@ import io.github.sophanitkeo.editingapp.media.PreviewChange
 import io.github.sophanitkeo.editingapp.media.PreviewProblem
 import io.github.sophanitkeo.editingapp.media.PreviewState
 import io.github.sophanitkeo.editingapp.media.ProjectPreview
+import io.github.sophanitkeo.editingapp.media.audio.VoiceRecorder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -134,6 +136,12 @@ private class FakePreview : ProjectPreview {
     var stopped = false
     var released = false
 
+    /** Whether the editor turned the sound off. */
+    var silent = false
+
+    /** Whether [play] gets the video going; when false, it waits to play, as a player that can't start does. */
+    var startsPlaying = true
+
     /** The files the editor said were missing, at the last [show]. */
     var missing: Set<String> = emptySet()
 
@@ -175,7 +183,7 @@ private class FakePreview : ProjectPreview {
         }
     }
 
-    override fun play() = mutableState.update { it.copy(isPlaying = true, playWhenReady = true, hasEnded = false) }
+    override fun play() = mutableState.update { it.copy(isPlaying = startsPlaying, playWhenReady = true, hasEnded = false) }
 
     override fun pause() = mutableState.update { it.copy(isPlaying = false, playWhenReady = false) }
 
@@ -188,6 +196,10 @@ private class FakePreview : ProjectPreview {
         scrubModeOn = scrubbing
     }
 
+    override fun setMuted(muted: Boolean) {
+        silent = muted
+    }
+
     override fun stop() {
         stopped = true
         onScreen = null
@@ -196,6 +208,34 @@ private class FakePreview : ProjectPreview {
     override fun release() {
         released = true
     }
+}
+
+/** Stands in for the microphone: a recording is a file of a few bytes, as long as the test says. */
+private class FakeRecorder : VoiceRecorder {
+    /** The file being recorded into, while recording. */
+    var file: File? = null
+
+    /** How long [stop] says the recording is; null for one with nothing to keep. */
+    var lengthUs: Long? = 3_000_000
+
+    /** Thrown by [start], as when another app has the microphone. */
+    var startFailure: IOException? = null
+    var level = 0.5f
+
+    override suspend fun start(file: File) {
+        startFailure?.let { throw it }
+        file.parentFile?.mkdirs()
+        file.writeBytes(byteArrayOf(1, 2, 3))
+        this.file = file
+    }
+
+    override suspend fun stop(): Long? {
+        val recorded = file ?: return null
+        file = null
+        return lengthUs.also { if (it == null) recorded.delete() }
+    }
+
+    override fun level(): Float = if (file != null) level else 0f
 }
 
 /** Stands in for WorkManager: exports run only when a test moves them along. */
@@ -237,6 +277,7 @@ class VideoEditorViewModelTest {
     private var songs: Map<Uri, ProbedAudio> = emptyMap()
     private val exportQueue = FakeExportQueue()
     private var choices = ExportChoices()
+    private val recorder = FakeRecorder()
 
     /** Files that can't be read: deleted, or no longer shared with the app. */
     private val gone = mutableSetOf<String>()
@@ -297,6 +338,7 @@ class VideoEditorViewModelTest {
                     canRead = { it !in gone },
                     now = { 5_000L },
                     activities = activities,
+                    recorder = recorder,
                 )
             }
         }
@@ -2204,5 +2246,262 @@ class VideoEditorViewModelTest {
         vm.moveTo(12_000_000)
 
         assertNull(vm.activityTimerAtPlayhead())
+    }
+
+    // ---- Voice-overs ----------------------------------------------------------------------------
+
+    private val VideoEditorViewModel.voiceOvers: List<VoiceOver> get() = uiState.value.project!!.voiceOvers
+
+    @Test
+    fun `a voice-over records from the playhead while the video plays without sound, and goes where it started`() =
+        runTest(dispatcher) {
+            val vm = editor()
+            vm.moveTo(2_000_000)
+            vm.openPanel(EditorPanel.VOICE)
+
+            vm.startVoiceOver()
+
+            assertEquals(VoiceRecording(), vm.uiState.value.recording)
+            assertTrue(vm.uiState.value.busy)
+            assertTrue(preview.silent)
+            assertTrue(preview.mutableState.value.playWhenReady)
+            assertEquals(2_000_000L, preview.seeks.last())
+            // The video has moved on a little by the time the microphone starts: the voice goes from there.
+            preview.positionUs = 2_100_000
+            advanceUntilIdle()
+            assertEquals(VoiceRecording(startUs = 2_100_000), vm.uiState.value.recording)
+            val file = File(projects.projectDir("p1"), "voice/id0.m4a")
+            assertEquals(file, recorder.file)
+            assertEquals(0.5f, vm.voiceLevel())
+
+            preview.positionUs = 5_100_000
+            vm.stopVoiceOver()
+            assertTrue(vm.uiState.value.recording!!.saving)
+            advanceUntilIdle()
+
+            val voice = VoiceOver("id0", Uri.fromFile(file).toString(), startUs = 2_100_000, durationUs = 3_000_000)
+            assertEquals(listOf(voice), vm.voiceOvers)
+            assertTrue(file.exists())
+            val state = vm.uiState.value
+            assertNull(state.recording)
+            assertFalse(state.busy)
+            // Selected, to show where it went, with the panel open for another take.
+            assertEquals("id0", state.selectedVoiceId)
+            assertEquals(EditorPanel.VOICE, state.panel)
+            assertFalse(preview.silent)
+            assertFalse(preview.mutableState.value.playWhenReady)
+            assertEquals(5_100_000L, vm.playheadUs.value)
+            assertEquals(0f, vm.voiceLevel())
+            assertEquals(listOf(voice), preview.shown.last().first.voiceOvers)
+
+            vm.undo()
+            assertTrue(vm.voiceOvers.isEmpty())
+            assertNull(vm.uiState.value.selectedVoiceId)
+        }
+
+    @Test
+    fun `at the end of the video, a voice-over records from the start`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.moveTo(17_000_000)
+
+        vm.startVoiceOver()
+
+        assertEquals(0L, vm.playheadUs.value)
+        assertEquals(0L, preview.seeks.last())
+    }
+
+    @Test
+    fun `pausing the video stops the recording, and so does its end`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.moveTo(1_000_000)
+        vm.startVoiceOver()
+        advanceUntilIdle()
+
+        vm.togglePlayback()
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.recording)
+        assertEquals(listOf(1_000_000L), vm.voiceOvers.map { it.startUs })
+
+        vm.moveTo(15_000_000)
+        vm.startVoiceOver()
+        advanceUntilIdle()
+        preview.mutableState.update { it.copy(isPlaying = false, hasEnded = true) }
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.recording)
+        assertEquals(listOf(1_000_000L, 15_000_000L), vm.voiceOvers.map { it.startUs })
+    }
+
+    @Test
+    fun `closing the panel while recording keeps the voice-over, without selecting it`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.openPanel(EditorPanel.VOICE)
+        vm.startVoiceOver()
+        advanceUntilIdle()
+
+        vm.closePanel()
+        advanceUntilIdle()
+
+        assertEquals(1, vm.voiceOvers.size)
+        assertNull(vm.uiState.value.panel)
+        assertNull(vm.uiState.value.selectedVoiceId)
+    }
+
+    @Test
+    fun `a recording too short to keep is let go, and one with nothing in it says it failed`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.startVoiceOver()
+        advanceUntilIdle()
+        val file = recorder.file!!
+        recorder.lengthUs = 100_000
+
+        vm.stopVoiceOver()
+        advanceUntilIdle()
+
+        assertEquals(EditorMessage.VoiceTooShort, vm.messageFlow.first())
+        assertTrue(vm.voiceOvers.isEmpty())
+        assertFalse(file.exists())
+        assertFalse(vm.uiState.value.canUndo)
+
+        recorder.lengthUs = null
+        vm.startVoiceOver()
+        advanceUntilIdle()
+        vm.stopVoiceOver()
+        advanceUntilIdle()
+
+        assertEquals(EditorMessage.RecordFailed, vm.messageFlow.first())
+        assertTrue(vm.voiceOvers.isEmpty())
+        assertNull(vm.uiState.value.recording)
+    }
+
+    @Test
+    fun `a microphone that won't start, or a video that won't play, records nothing and says so`() = runTest(dispatcher) {
+        val vm = editor()
+        recorder.startFailure = IOException("The microphone is busy")
+
+        vm.startVoiceOver()
+        advanceUntilIdle()
+
+        assertEquals(EditorMessage.RecordFailed, vm.messageFlow.first())
+        assertNull(vm.uiState.value.recording)
+        assertFalse(preview.silent)
+        assertFalse(preview.mutableState.value.playWhenReady)
+
+        recorder.startFailure = null
+        preview.startsPlaying = false
+        vm.startVoiceOver()
+        advanceUntilIdle()
+
+        assertEquals(EditorMessage.RecordFailed, vm.messageFlow.first())
+        assertNull(vm.uiState.value.recording)
+        assertNull(recorder.file)
+        assertTrue(vm.voiceOvers.isEmpty())
+    }
+
+    @Test
+    fun `pausing before the microphone starts lets the recording go`() = runTest(dispatcher) {
+        val vm = editor()
+
+        vm.startVoiceOver()
+        vm.pause()
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.recording)
+        assertNull(recorder.file)
+        assertTrue(vm.voiceOvers.isEmpty())
+        assertFalse(preview.silent)
+    }
+
+    @Test
+    fun `while recording, undo, playback and another recording wait`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.moveTo(4_000_000)
+        vm.split()
+        vm.startVoiceOver()
+        advanceUntilIdle()
+        val recording = vm.uiState.value.recording
+
+        vm.undo()
+        vm.startVoiceOver()
+
+        assertEquals(4, vm.clips.size)
+        assertEquals(recording, vm.uiState.value.recording)
+
+        vm.stopVoiceOver()
+        // The video waits while the recording is kept.
+        vm.play()
+        assertFalse(preview.mutableState.value.playWhenReady)
+        advanceUntilIdle()
+        assertEquals(1, vm.voiceOvers.size)
+        assertEquals(4, vm.clips.size)
+    }
+
+    @Test
+    fun `a voice-over is selected, moved and made quieter, one undo step each, and deleted`() = runTest(dispatcher) {
+        val voice = VoiceOver("v1", "file:///projects/p1/voice/v1.m4a", startUs = 1_000_000, durationUs = 2_000_000)
+        val vm = editor(saved = project.copy(voiceOvers = listOf(voice)))
+        vm.selectClip("a")
+
+        vm.selectVoice("v1")
+
+        assertEquals(voice, vm.uiState.value.selectedVoice)
+        assertNull(vm.uiState.value.selectedClipId)
+
+        vm.moveVoice("v1", 3_000_000)
+        vm.moveVoice("v1", 4_000_000)
+        vm.finishContinuousEdit()
+        vm.setVoiceVolume(0.6f)
+        vm.setVoiceVolume(0.4f)
+        vm.finishContinuousEdit()
+
+        assertEquals(voice.copy(startUs = 4_000_000, volume = 0.4f), vm.voiceOvers.single())
+
+        vm.deleteSelectedVoice()
+        assertTrue(vm.voiceOvers.isEmpty())
+        assertNull(vm.uiState.value.selectedVoiceId)
+
+        vm.undo()
+        assertEquals(voice.copy(startUs = 4_000_000, volume = 0.4f), vm.voiceOvers.single())
+        vm.undo()
+        assertEquals(voice.copy(startUs = 4_000_000), vm.voiceOvers.single())
+        vm.undo()
+        assertEquals(voice, vm.voiceOvers.single())
+
+        // Selecting something else lets go of it.
+        vm.selectVoice("v1")
+        vm.selectOverlay(null)
+        assertEquals("v1", vm.uiState.value.selectedVoiceId)
+        vm.selectClip("b")
+        assertNull(vm.uiState.value.selectedVoiceId)
+    }
+
+    @Test
+    fun `the music goes down under voice-overs, unless it's told not to`() = runTest(dispatcher) {
+        val song = Uri.parse("content://media/anthem")
+        songs = mapOf(song to ProbedAudio(song.toString(), "Anthem", 180_000_000))
+        val vm = editor()
+        vm.addMusic(song)
+        advanceUntilIdle()
+        assertTrue(vm.music!!.duckUnderVoice)
+
+        vm.setDuckMusic(false)
+
+        assertFalse(vm.music!!.duckUnderVoice)
+        vm.undo()
+        assertTrue(vm.music!!.duckUnderVoice)
+    }
+
+    @Test
+    fun `recordings that no version of the project uses are deleted when it opens`() = runTest(dispatcher) {
+        val folder = File(projects.projectDir("p1"), "voice").apply { mkdirs() }
+        val used = File(folder, "used.m4a").apply { writeBytes(byteArrayOf(1)) }
+        val unused = File(folder, "unused.m4a").apply { writeBytes(byteArrayOf(1)) }
+        val voice = VoiceOver("used", Uri.fromFile(used).toString(), startUs = 0, durationUs = 1_000_000)
+
+        editor(saved = project.copy(voiceOvers = listOf(voice)))
+
+        assertTrue(used.exists())
+        assertFalse(unused.exists())
     }
 }

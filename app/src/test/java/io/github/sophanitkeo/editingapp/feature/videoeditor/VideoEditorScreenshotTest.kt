@@ -75,6 +75,7 @@ import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.Transition
 import io.github.sophanitkeo.editingapp.core.model.TransitionType
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import io.github.sophanitkeo.editingapp.core.model.VoiceOver
 import io.github.sophanitkeo.editingapp.core.timeline.ClipKeyEdits
 import io.github.sophanitkeo.editingapp.core.timeline.FramingPreset
 import io.github.sophanitkeo.editingapp.core.timeline.SpeedRampPreset
@@ -83,7 +84,9 @@ import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayPanel
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.StickerSheetContent
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.MusicPanelActions
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.TransitionPanelActions
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.VoicePanelActions
 import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.MusicLaneActions
+import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.VoiceLaneActions
 import io.github.sophanitkeo.editingapp.media.PreviewProblem
 import io.github.sophanitkeo.editingapp.media.PreviewState
 import io.github.sophanitkeo.editingapp.render.OverlayFonts
@@ -168,6 +171,7 @@ class VideoEditorScreenshotTest {
         overlayRenderer: OverlayRenderer? = null,
         playheadUs: Long = 7_500_000L,
         previewState: PreviewState = PreviewState(isReady = true),
+        voiceLevel: Float = 0f,
     ) {
         compose.setContent {
             EditingAppTheme {
@@ -187,6 +191,7 @@ class VideoEditorScreenshotTest {
                         }
                     },
                     overlayRenderer = overlayRenderer,
+                    voiceLevel = { voiceLevel },
                 )
             }
         }
@@ -545,6 +550,79 @@ class VideoEditorScreenshotTest {
         compose.onNodeWithContentDescription("Timeline", substring = true).performTouchInput {
             click(Offset(centerX, 104.dp.toPx()))
         }
+    }
+
+    /** Taps the voice-over lane at the playhead, under the music lane. */
+    private fun tapVoiceLane() {
+        compose.onNodeWithContentDescription("Timeline", substring = true).performTouchInput {
+            click(Offset(centerX, 124.dp.toPx()))
+        }
+    }
+
+    /** A song that goes down under two voice-overs: one over the rally, one over the celebration. */
+    private val withVoices = project.copy(
+        music = MusicTrack(uri = "content://media/vamos", title = "Vamos (stadium mix)", sourceDurationUs = 60_000_000, volume = 0.8f),
+        voiceOvers = listOf(
+            VoiceOver("v1", "file:///projects/p/voice/v1.m4a", startUs = 1_000_000, durationUs = 4_000_000),
+            VoiceOver("v2", "file:///projects/p/voice/v2.m4a", startUs = 13_000_000, durationUs = 2_500_000, volume = 0.8f),
+        ),
+    )
+
+    @Test
+    fun recordingVoiceOver() {
+        var stopped = 0
+        show(
+            VideoEditorUiState(
+                loading = false,
+                project = withVoices,
+                canUndo = true,
+                panel = EditorPanel.VOICE,
+                recording = VoiceRecording(startUs = 7_000_000),
+            ),
+            VideoEditorActions(voicePanel = VoicePanelActions(onStop = { stopped++ })),
+            playheadUs = 9_500_000L,
+            voiceLevel = 0.2f,
+        )
+        compose.onNodeWithText("Recording 0:02.5").assertExists()
+        // Nothing else changes while recording.
+        compose.onNodeWithContentDescription("Undo").assertIsNotEnabled()
+        compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_voice_recording.png")
+        compose.onNodeWithContentDescription("Stop").performClick()
+        assertEquals(1, stopped)
+    }
+
+    @Test
+    fun voiceOverPanel() {
+        var recorded = 0
+        val ducks = mutableListOf<Boolean>()
+        show(
+            VideoEditorUiState(loading = false, project = withVoices, panel = EditorPanel.VOICE),
+            VideoEditorActions(voicePanel = VoicePanelActions(onRecord = { recorded++ }, onDuck = { ducks += it })),
+        )
+        compose.onNodeWithText("Lower music while you talk").performClick()
+        compose.onNodeWithContentDescription("Record").performClick()
+        assertEquals(listOf(false), ducks)
+        assertEquals(1, recorded)
+    }
+
+    @Test
+    fun voiceOverSelected() {
+        var deleted = 0
+        val selected = mutableListOf<String>()
+        show(
+            VideoEditorUiState(loading = false, project = withVoices, selectedVoiceId = "v1"),
+            VideoEditorActions(
+                voicePanel = VoicePanelActions(onDelete = { deleted++ }),
+                voiceLane = VoiceLaneActions(onSelect = { selected += it }),
+            ),
+            playheadUs = 3_000_000L,
+        )
+        compose.onNodeWithText("Voice 1").assertExists()
+        compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_voice.png")
+        compose.onNodeWithContentDescription("Delete voice-over").performClick()
+        assertEquals(1, deleted)
+        tapVoiceLane()
+        assertEquals(listOf("v1"), selected)
     }
 
     /** A video of the crowd over the rally from 6 s to 12 s, top right, in a rounded frame with a white border. */

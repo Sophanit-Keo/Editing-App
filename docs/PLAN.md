@@ -33,6 +33,7 @@ An Android app for editing videos and photos, built for sports.
 | M15 Keyframes and animations for video overlays | **Built; unit- and screenshot-tested.** Keyframes on any overlay of a video: where it is, its size, its turn and how solid it is, with five ways to ease from one to the next; diamonds on the timeline, and buttons by the time to add one, open it, or go to the one before or after. Animations in and out (fade, four slides, pop, zoom, spin, and typewriter for text), a movement that repeats (pulse, float, swing, shake), and opacity, in an Animate tab on every overlay's panel. Exports draw them as the preview does. Needs a try on a phone: how smooth they look as the preview plays. |
 | M16 Keyframes for clips: zoom and pan, look, volume | **Built; unit- and screenshot-tested.** A Zoom tool for clips: pinch and drag the picture on the preview, a zoom slider up to 5×, and six one-tap camera moves (zoom in or out, pan left, right, up or down) over the whole clip. Keyframes for a clip's framing, look and volume, with the same buttons, easing and diamonds as overlays; the Zoom, Look and Volume panels show and set the value at the playhead. Exports draw and mix them as the preview does. Needs a try on a phone: how smooth a zoom looks as the preview plays, and how sharp a zoomed photo is. |
 | M17 Speed ramps | **Built; unit- and screenshot-tested.** Speed keyframes on videos: the Speed panel sets the speed at the playhead (at its keyframe when the clip has some, else for the whole clip), with six one-tap ramps (hero, bullet time, fast start, fast end, slow finish, montage) and a way back to normal speed. The frame under the playhead stays put as the speed changes. The preview and exports play a ramp as the same spans of one speed, so timings match to the microsecond; the sound follows the speed, its pitch with it. Needs a try on a phone: how smooth a ramp looks and sounds as it plays, and whether the sound clicks where the speed changes. |
+| M19 Voice-over | **Built; unit- and screenshot-tested.** Voice-overs recorded in the video editor with the Voice tool: the video plays from the playhead without sound while the microphone records, until it's paused, stopped or at its end. Each take sits where it was recorded on a lane under the music, to drag, set the volume of or delete; takes can overlap. The music dips under voices unless that's turned off. The preview and exports mix them in, each in a sound track of its own. Needs a try on a phone: whether a voice lines up with the picture it was recorded over, and how the dip sounds. |
 | M18 Picture-in-picture | **Built; unit- and screenshot-tested.** Videos and photos from the gallery laid over the video, from the playhead, with the Layer tool: moved, sized, turned, keyframed and animated as any overlay; framed with square, rounded or round corners and a border; their sound mixed in at a volume of their own. Media3's compositor lays them over the main video, in the preview and in exports, each in a track of its own. Needs a try on a phone: whether a phone plays the main video and a layer at once smoothly, and whether exports place the layers exactly where the preview does. |
 
 ### What exists
@@ -283,6 +284,17 @@ Picture-in-picture, built in M18:
 | `media.PreviewController`, `ProjectPreview` | The preview swaps to a player that composites several videos when the first layer comes, and back when the last goes. Moving a layer or changing its keyframes shows without a reload; its shape, border, volume and timing reload the preview when the finger lifts. |
 | `feature.videoeditor` (the Layer tool, `MediaLayerPanel`, the timeline) | Layer in the tools picks a video or photo; its panel has Volume for a video with sound, Shape, Border and Animate. Its bar on the timeline is yellow, and says so when its file is missing. |
 
+Voice-over, built in M19:
+
+| Part | What it does |
+|---|---|
+| `core.model.VoiceOver`, `MusicTrack.duckUnderVoice` | A recording over the video: its file, where on the timeline it starts, how long it is and its volume. Voice-overs stay at their moment of the timeline, not of a clip, as they were recorded over what played there. Whether the music goes down under them, on by default. Older files read as before. |
+| `core.render.VoiceMix`, `RenderPlan.voiceTracks`, `MusicPlan` | What of each voice-over plays (none past the end of the video), takes that overlap put in tracks of their own, and where the music dips: to 30 % over 0.3 s, one dip for voices less than a second apart. The music's volume at any moment includes the dips, and so do the points the timeline draws it through. |
+| `core.timeline` (`VoiceEdits`, `MissingMedia`) | Adding a take, moving it within the video, its volume, deleting it, and the music's dip on or off. A take whose file is missing is left out of the preview and keeps the video from exporting. |
+| `media.audio.VoiceRecorder`, `MicRecorder` | Records the microphone as AAC in an `.m4a` file in the project's folder, mono at 44.1 kHz, and says how long the take is, or that there's nothing to keep. Files no version of the project uses are deleted when it opens. |
+| `media.CompositionFactory`, `PreviewController` | A sound-only track for each track of takes: silence, then a take, cut to what plays, and so on to the end. The preview can play without sound while a take records. |
+| `feature.videoeditor` (the Voice tool, `VoiceRecordPanel`, `VoicePanel`, the voice-over lane) | The record button asks for the microphone the first time, seeks to the playhead, plays without sound and starts the microphone once the video plays, so the take lines up with the picture. A red bar grows on the timeline while it records. Pausing, Stop, Back or the end of the video keeps the take, in one undo step; a take too short to keep is let go. Nothing else changes while it records. A take on the lane is selected with a tap and moved with a long press; its panel sets its volume or deletes it. |
+
 **Waiting on a device:** the tests in `app/src/androidTest` (`TimestampProbeTest`, `ExportSmokeTest`,
 `FrameGrabberTest`, `MediaProbeDeviceTest`, `GallerySaverTest`, which saves photos as well as videos) need an emulator
 or a phone. The CI job runs them, but GitHub hasn't started any job for this repository yet: it reports that the
@@ -370,6 +382,8 @@ The probe checks exactly that; if it fails, that function is the one place to ch
   framing, look and volume.
 - **Speed ramps (M17, video):** speed keyframes on a clip, set at the playhead, and six one-tap ramps.
 - **Picture-in-picture (M18, video):** videos and photos laid over the video, framed and bordered, moving as overlays do.
+- **Voice-over (M19, video):** takes recorded over the video as it plays, moved and set on a lane of their own, with
+  the music dipping under them.
 
 ### Photo
 - **Editing:** crop (free, 1:1, 4:5, 9:16, 16:9), rotate in 90° steps and flip. The same filter presets and sliders
@@ -524,8 +538,11 @@ After each milestone, `assembleDebug`, the unit tests and lint must pass before 
   - Media layers in the core: the model, sizes, framing, places at every moment, timing edits and missing files.
   - Layers composited by Media3 in the preview and in exports, each in a track of its own, with their sound.
   - The Layer tool, the layer panel, and layers on the timeline.
-- **Next, as planned with the owner, one milestone at a time:**
-  - M19 Voice-over: recorded in the editor, over the video.
+- **M19 Voice-over:** built (see Status); a try on a phone comes next.
+  - Voice-overs in the core: the model, what plays of each, tracks for takes that overlap, the music's dip, and edits.
+  - Takes recorded from the microphone, and mixed in by Media3 in the preview and in exports.
+  - The Voice tool, the record and voice-over panels, and the voice-over lane on the timeline.
+- **Next:** trying M12 to M19 on a phone, with [PHONE_TEST.md](PHONE_TEST.md).
 
 ## Verification
 - **JVM unit tests:** edge cases of timeline edits (split, trim, speed, replay, freeze), tennis scoring (deuce,
@@ -552,6 +569,8 @@ After each milestone, `assembleDebug`, the unit tests and lint must pass before 
     keyframes, then export and compare with the preview, sound included.
   - Picture-in-picture: a reaction video in a round frame over a match point, a photo of the scoreboard that slides
     in, a layer that moves across with keyframes, then export and compare with the preview, sound included.
+  - Voice-over: talk over a highlight with music under it, record a second take over part of the first, move one,
+    then export and compare with the preview, listening for the voice in step with the picture and the music's dip.
 
 ## Risks and mitigations
 - **No device or emulator in the build container:** video behavior is checked by the CI emulator tests and on a real

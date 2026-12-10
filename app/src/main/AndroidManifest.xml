@@ -10,6 +10,12 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Only to reach Garmin Connect, with the user's own key, when they link a watch activity from it. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Voice-overs: the user's voice, recorded only while they record one in the video editor. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Phones without a microphone can still install the app: they just can't record voice-overs. -->
+    <uses-feature
+        android:name="android.hardware.microphone"
+        android:required="false" />
     <!-- Saving to the gallery needs storage access only before Android 10. -->
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"

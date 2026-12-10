@@ -151,6 +151,25 @@ deletes its projects.
       around while it plays and while paused: every layer shows its moment. Export it: the layers are where the preview
       shows them, the same size, shape and border, moving the same way, under the text.
 
+### Voice-over
+- [ ] With nothing selected, tap Voice: the record panel opens. Tap the red button: the phone asks for the
+      microphone the first time. Allow it.
+- [ ] Record: the video plays from the playhead without sound, the panel counts the time and the meter moves as you
+      talk, and a red bar grows on a new lane under the music. Pause: the take stays on the lane, selected, where it
+      started, and the video has its sound again.
+- [ ] Record another take that overlaps the first, and one to the end of the video, which stops there. Tap Stop for
+      one, and Back for another: both keep the take.
+- [ ] Record for a moment and stop at once: "That recording was too short to keep."
+- [ ] While recording, nothing else can be tapped: undo, the tools, the timeline.
+- [ ] Tap a take on the lane: its panel sets its volume and deletes it. Long-press it and drag: it moves, and snaps
+      to the playhead.
+- [ ] With music, play over a take: the music goes down while you talk and comes back up after. Turn off Lower music
+      while you talk, in the record panel or the music's Volume tab: it stays up.
+- [ ] Undo and redo: one step for each take, drag, volume slider drag and delete.
+- [ ] Deny the microphone, in the system settings: Record says to allow it.
+- [ ] **(device only)** Play the takes back: each lines up with the picture it was recorded over. Export: the voices
+      are where the preview plays them, as loud, with the music dipping the same way.
+
 ### Look, canvas and music
 - [ ] **(device only)** Look: tap filters and drag Strength and the adjustments while the video is paused. The
       paused frame changes within a moment. Then try it while it plays.

@@ -35,6 +35,7 @@ import io.github.sophanitkeo.editingapp.core.model.TextOverlay
 import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.Transition
 import io.github.sophanitkeo.editingapp.core.model.TransitionType
+import io.github.sophanitkeo.editingapp.core.model.VoiceOver
 import io.github.sophanitkeo.editingapp.core.look.LookMatrix
 import io.github.sophanitkeo.editingapp.core.render.RenderPlanner
 import io.github.sophanitkeo.editingapp.core.render.SpeedRamp
@@ -468,6 +469,61 @@ class CompositionFactoryTest {
         val video = composition.sequences[1].editedMediaItems.single()
         assertEquals("v", video.mediaItem.mediaId)
         assertTrue(video.effects.audioProcessors.isEmpty())
+    }
+
+    @Test
+    fun `voice-overs play in sound tracks of their own after the song, each where it was recorded`() {
+        // 17 s of video. The second voice overlaps the first, so it gets a track of its own; the third fits after.
+        val voiced = project.copy(
+            voiceOvers = listOf(
+                VoiceOver("v1", "file:///voice/v1.m4a", startUs = sec, durationUs = 3 * sec),
+                VoiceOver("v2", "file:///voice/v2.m4a", startUs = 2 * sec, durationUs = 2 * sec, volume = 0.5f),
+                VoiceOver("v3", "file:///voice/v3.m4a", startUs = 15 * sec, durationUs = 4 * sec),
+            ),
+        )
+        val composition = CompositionFactory.create(RenderPlanner.plan(voiced), Purpose.EXPORT)
+        assertEquals(4, composition.sequences.size)
+        val (main, music, first, second) = composition.sequences
+        assertEquals(listOf("a", "b", "c"), main.editedMediaItems.map { it.mediaItem.mediaId })
+        assertEquals(4, music.editedMediaItems.size)
+        assertEquals(setOf(C.TRACK_TYPE_AUDIO), first.trackTypes)
+        assertEquals(setOf(C.TRACK_TYPE_AUDIO), second.trackTypes)
+
+        // 1 s of silence, all 3 s of the first, silence until 15 s, then the third, cut off where the video ends.
+        assertEquals(listOf(GAP, "v1", GAP, "v3"), first.editedMediaItems.map { it.mediaItem.mediaId })
+        val (before, v1, between, v3) = first.editedMediaItems
+        assertEquals(sec, before.durationUs)
+        assertEquals("file:///voice/v1.m4a", v1.mediaItem.localConfiguration!!.uri.toString())
+        assertEquals(0L, v1.mediaItem.clippingConfiguration.startPositionUs)
+        assertEquals(3 * sec, v1.mediaItem.clippingConfiguration.endPositionUs)
+        assertEquals(3 * sec, v1.durationUs)
+        assertTrue(v1.effects.audioProcessors.isEmpty())
+        assertEquals(11 * sec, between.durationUs)
+        assertEquals(2 * sec, v3.mediaItem.clippingConfiguration.endPositionUs)
+        assertEquals(4 * sec, v3.durationUs)
+
+        // 2 s of silence, the second at half volume, then silence to the end.
+        val (wait, v2, after) = second.editedMediaItems
+        assertEquals(2 * sec, wait.durationUs)
+        assertEquals("v2", v2.mediaItem.mediaId)
+        assertTrue(v2.effects.audioProcessors.single() is GainProcessor)
+        assertEquals(13 * sec, after.durationUs)
+        assertEquals(GAP, after.mediaItem.mediaId)
+
+        // New voices load the project again: they're new sounds.
+        assertEquals(PreviewChange.RELOAD, PreviewChange.between(RenderPlanner.plan(project), RenderPlanner.plan(voiced)))
+    }
+
+    @Test
+    fun `voices a moment apart play back to back, without a sliver of silence between them`() {
+        val voiced = project.copy(
+            voiceOvers = listOf(
+                VoiceOver("v1", "file:///voice/v1.m4a", startUs = 0, durationUs = 2 * sec),
+                VoiceOver("v2", "file:///voice/v2.m4a", startUs = 2 * sec + 500, durationUs = 15 * sec - 500),
+            ),
+        )
+        val track = CompositionFactory.create(RenderPlanner.plan(voiced), Purpose.PREVIEW).sequences.last()
+        assertEquals(listOf("v1", "v2"), track.editedMediaItems.map { it.mediaItem.mediaId })
     }
 
     @Test

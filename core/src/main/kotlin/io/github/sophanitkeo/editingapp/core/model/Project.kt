@@ -1,5 +1,9 @@
+@file:OptIn(ExperimentalSerializationApi::class)
+
 package io.github.sophanitkeo.editingapp.core.model
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -51,7 +55,28 @@ data class MusicTrack(
     val fadeOutUs: Long = 1_000_000,
     /** Repeat the song when it is shorter than the video. */
     val loop: Boolean = true,
+    /** Lower the song while a voice-over plays, so the voice is easy to hear. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val duckUnderVoice: Boolean = true,
 )
+
+/**
+ * A recording of the user's voice, played over the video from [startUs] on the timeline: narration, recorded while
+ * the video played.
+ */
+@Serializable
+data class VoiceOver(
+    val id: String,
+    /** The recording: a file in the project's folder. */
+    val uri: String,
+    /** Where on the timeline it starts. */
+    val startUs: Long,
+    /** How long the recording is. */
+    val durationUs: Long,
+    /** 0..1 */
+    val volume: Float = 1f,
+) {
+    val endUs: Long get() = startUs + durationUs
+}
 
 @Serializable
 enum class Resolution(val shortEdge: Int) { P720(720), P1080(1080), P2160(2160) }
@@ -84,7 +109,7 @@ sealed interface Project {
     val schemaVersion: Int
 }
 
-/** A highlight video: clips on one main track, overlays above it and optional music below. */
+/** A highlight video: clips on one main track, overlays above it, and optional music and voice-overs below. */
 @Serializable
 @SerialName("video")
 data class VideoProject(
@@ -99,6 +124,8 @@ data class VideoProject(
     val overlays: List<OverlayItem> = emptyList(),
     val scoreEvents: List<ScoreEvent> = emptyList(),
     val music: MusicTrack? = null,
+    /** Recordings of the user's voice over the video, oldest first. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val voiceOvers: List<VoiceOver> = emptyList(),
     /** Master level for all clip audio, 0..1. */
     val clipAudioLevel: Float = 1f,
     val export: ExportSettings = ExportSettings(),

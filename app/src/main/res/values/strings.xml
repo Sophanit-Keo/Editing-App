@@ -685,4 +685,23 @@
     <string name="loop_float">Float</string>
     <string name="loop_swing">Swing</string>
     <string name="loop_shake">Shake</string>
+    <!-- Voice-overs -->
+    <string name="tool_voice">Voice</string>
+    <string name="panel_tab_voice">Voice-over</string>
+    <string name="voice_record">Record</string>
+    <string name="voice_stop">Stop</string>
+    <string name="voice_record_hint">Records from the playhead while the video plays without sound. Pause, or tap Stop, to finish.</string>
+    <string name="voice_starting">Starting…</string>
+    <string name="voice_recording">Recording %1$s</string>
+    <string name="voice_saving">Saving…</string>
+    <string name="voice_duck">Lower music while you talk</string>
+    <string name="voice_level">Microphone level</string>
+    <string name="voice_label">Voice %1$d</string>
+    <string name="voice_missing">Missing: %1$s</string>
+    <string name="voice_length">%1$s long</string>
+    <string name="timeline_recording">Recording</string>
+    <string name="action_delete_voice">Delete voice-over</string>
+    <string name="message_record_failed">Couldn\'t record. Another app may be using the microphone.</string>
+    <string name="message_microphone_denied">Allow the microphone to record a voice-over.</string>
+    <string name="message_voice_too_short">That recording was too short to keep.</string>
 </resources>

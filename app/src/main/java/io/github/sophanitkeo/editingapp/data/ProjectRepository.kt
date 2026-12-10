@@ -46,6 +46,14 @@ class ProjectRepository(
     /** Folder for files that belong to a project, such as freeze-frame stills. */
     fun projectDir(id: String): File = store.projectDir(id)
 
+    /** Deletes the files in the project's [folder] (see [projectDir]) whose names aren't in [keep]. */
+    suspend fun pruneFiles(id: String, folder: String, keep: Set<String>) = withContext(io) {
+        File(projectDir(id), folder).listFiles()?.forEach { file ->
+            if (file.isFile && file.name !in keep && !file.delete()) Log.w(TAG, "Couldn't delete ${file.name}")
+        }
+        Unit
+    }
+
     private companion object {
         const val TAG = "ProjectRepository"
     }

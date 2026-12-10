@@ -142,7 +142,8 @@ private const val MAX_DP_PER_SECOND = 800f
 
 /**
  * The editor's timeline: a strip of clip thumbnails under a fixed playhead in the middle, below it a lane or more of
- * overlay bars, and at the bottom the music lane.
+ * overlay bars, then the music lane, and at the bottom the voice-over lane while there are voice-overs or one is
+ * being recorded.
  *
  * - Drag to scrub (with fling), pinch to zoom, tap the ruler to jump there.
  * - Tap a clip or an overlay to select it; tap empty space to deselect.
@@ -150,8 +151,8 @@ private const val MAX_DP_PER_SECOND = 800f
  *   of the clips it plays on.
  * - Drag the handles of the selected clip to trim it, or of the selected overlay to change when it shows. Overlay
  *   ends snap to the playhead.
- * - Long-press a clip, then drag, to move it; long-press an overlay, then drag, to move it in time.
- * - Tap the music lane to edit the song, or to choose one.
+ * - Long-press a clip, then drag, to move it; long-press an overlay or a voice-over, then drag, to move it in time.
+ * - Tap the music lane to edit the song, or to choose one. Tap a voice-over to select it.
  *
  * Clips whose file is in [missingMedia] show as striped gaps marked "missing". The cut after the clip
  * [selectedCutClipId] is ringed: the transition panel is open on it.
@@ -184,13 +185,19 @@ fun Timeline(
     missingMedia: Set<String> = emptySet(),
     /** When the selected clip's keyframes are, in order: diamonds along its strip. */
     selectedClipKeyframes: List<Long> = emptyList(),
+    voices: List<VoiceBar> = emptyList(),
+    selectedVoiceId: String? = null,
+    voiceActions: VoiceLaneActions = VoiceLaneActions(),
+    /** Where the voice-over being recorded started, while one is: a bar grows from there to the playhead. */
+    recordingFromUs: Long? = null,
 ) {
     val density = LocalDensity.current
     var dpPerSecond by rememberSaveable { mutableFloatStateOf(DEFAULT_DP_PER_SECOND) }
     var reorder by remember { mutableStateOf<ReorderLayout?>(null) }
     val description = stringResource(R.string.timeline_description)
     val laneCount = remember(overlayBars) { overlayBars.maxOfOrNull { it.lane + 1 } ?: 0 }
-    val height by animateDpAsState(timelineHeight(laneCount), label = "timeline height")
+    val voiceLane = voices.isNotEmpty() || recordingFromUs != null
+    val height by animateDpAsState(timelineHeight(laneCount, voiceLane), label = "timeline height")
     val lanes = remember(laneCount, density) {
         with(density) {
             val pitch = lanePitch(laneCount)
@@ -201,6 +208,7 @@ fun Timeline(
     val musicTop by animateDpAsState(musicLaneTop(laneCount), label = "music lane")
     val musicTopPx = with(density) { musicTop.toPx() }
     val musicBarPx = with(density) { (LanePitch - LaneGap).toPx() }
+    val voiceTopPx = musicTopPx + with(density) { LanePitch.toPx() }
 
     BoxWithConstraints(
         modifier
@@ -235,6 +243,9 @@ fun Timeline(
             musicTopPx = musicTopPx,
             hasMusic = music != null,
             musicActions = musicActions,
+            voiceTopPx = voiceTopPx.takeIf { voiceLane },
+            voices = voices,
+            voiceActions = voiceActions,
         )
 
         Box(
@@ -251,6 +262,7 @@ fun Timeline(
                 TimelineForeground(geometry, playheadUs, selectedClipId, selectedCutClipId, missingMedia, selectedClipKeyframes)
                 if (lanes.count > 0) OverlayLanes(geometry, overlayBars, lanes, playheadUs, selectedOverlayId)
                 MusicLane(geometry, music, musicSelected, musicTopPx, musicBarPx, playheadUs)
+                if (voiceLane) VoiceLane(geometry, voices, selectedVoiceId, recordingFromUs, voiceTopPx, musicBarPx, playheadUs)
             } else {
                 ReorderStrip(clips, reorderNow)
             }
@@ -276,8 +288,12 @@ private fun lanePitch(count: Int): Dp = if (count <= 0) LanePitch else minOf(Lan
 /** Where the music lane starts: under [laneCount] overlay lanes. */
 private fun musicLaneTop(laneCount: Int): Dp = LanesTop + lanePitch(laneCount) * laneCount
 
-/** Height of the timeline with [laneCount] overlay lanes: ruler, clip strip, overlay lanes and the music lane. */
-fun timelineHeight(laneCount: Int): Dp = musicLaneTop(laneCount) + LanePitch + LanesBottomPadding
+/**
+ * Height of the timeline with [laneCount] overlay lanes: ruler, clip strip, overlay lanes, the music lane and, with
+ * [voiceLane], the voice-over lane.
+ */
+fun timelineHeight(laneCount: Int, voiceLane: Boolean = false): Dp =
+    musicLaneTop(laneCount) + LanePitch * (if (voiceLane) 2 else 1) + LanesBottomPadding
 
 // ---- Drawing --------------------------------------------------------------------------------------
 
@@ -783,7 +799,7 @@ private fun ReorderStrip(clips: List<Clip>, layout: ReorderLayout) {
 private enum class GestureKind { TAP, LONG_PRESS, DRAG }
 
 /** The parts of the timeline, top to bottom. */
-private enum class Region { RULER, CLIPS, LANES, MUSIC }
+private enum class Region { RULER, CLIPS, LANES, MUSIC, VOICES }
 
 @Composable
 private fun rememberTimelineGestures(
@@ -808,6 +824,9 @@ private fun rememberTimelineGestures(
     musicTopPx: Float,
     hasMusic: Boolean,
     musicActions: MusicLaneActions,
+    voiceTopPx: Float?,
+    voices: List<VoiceBar>,
+    voiceActions: VoiceLaneActions,
 ): TimelineGestures {
     val scope = rememberCoroutineScope()
     val decay = rememberSplineBasedDecay<Float>()
@@ -837,6 +856,9 @@ private fun rememberTimelineGestures(
         musicTopPx = musicTopPx,
         hasMusic = hasMusic,
         music = musicActions,
+        voiceTopPx = voiceTopPx,
+        voices = voices,
+        voice = voiceActions,
     )
     val latest by rememberUpdatedState(state)
     return remember(scope, decay, density) {
@@ -869,6 +891,10 @@ private class TimelineGestureState(
     val musicTopPx: Float,
     val hasMusic: Boolean,
     val music: MusicLaneActions,
+    /** Where the voice-over lane starts; null while there's none. */
+    val voiceTopPx: Float?,
+    val voices: List<VoiceBar>,
+    val voice: VoiceLaneActions,
 ) {
     /** When the selected overlay's keyframes are, or the selected clip's. */
     fun selectedKeyframes(): List<Long> =
@@ -900,6 +926,7 @@ private class TimelineGestures(
         val playhead = state.playheadUs()
         val (x, y) = down.position
         val region = when {
+            state.voiceTopPx != null && y >= state.voiceTopPx - LaneGap.px() -> Region.VOICES
             y >= state.musicTopPx - LaneGap.px() -> Region.MUSIC
             state.lanes.laneAt(y) != null -> Region.LANES
             y >= TrackTop.px() - HandleSlop.px() -> Region.CLIPS
@@ -931,6 +958,7 @@ private class TimelineGestures(
         } else {
             null
         }
+        val voice = if (region == Region.VOICES) voiceBarAt(state.voices, geometry, x, playhead, MinBarTouchWidth.px()) else null
         when (awaitGestureKind(down)) {
             GestureKind.TAP -> {
                 endScrub()
@@ -952,6 +980,12 @@ private class TimelineGestures(
                     }
                     Region.LANES -> if (bar != null) {
                         state.overlay.onSelect(bar.id)
+                    } else {
+                        state.overlay.onSelect(null)
+                        state.onSelectClip(null)
+                    }
+                    Region.VOICES -> if (voice != null) {
+                        state.voice.onSelect(voice.id)
                     } else {
                         state.overlay.onSelect(null)
                         state.onSelectClip(null)
@@ -983,6 +1017,10 @@ private class TimelineGestures(
                     bar != null -> {
                         endScrub()
                         moveBar(down, bar, geometry, playhead)
+                    }
+                    voice != null -> {
+                        endScrub()
+                        moveVoice(down, voice, geometry, playhead)
                     }
                     else -> scrubAndZoom(down)
                 }
@@ -1073,31 +1111,63 @@ private class TimelineGestures(
         current().onLongPress()
         current().overlay.onGrab(bar.id)
         val length = bar.endUs - bar.startUs
-        val latestStart = (geometry.totalUs - length).coerceAtLeast(0)
+        dragInTime(down, bar.startUs, length, geometry, playheadUs) { start ->
+            current().overlay.onTiming(bar.id, start, start + length)
+        }
+        current().overlay.onTimingEnd()
+    }
+
+    /** Moves a voice-over in time. Either end snaps to the playhead. */
+    private suspend fun AwaitPointerEventScope.moveVoice(
+        down: PointerInputChange,
+        voice: VoiceBar,
+        geometry: TimelineGeometry,
+        playheadUs: Long,
+    ) {
+        current().onLongPress()
+        current().voice.onGrab(voice.id)
+        dragInTime(down, voice.startUs, voice.endUs - voice.startUs, geometry, playheadUs) { start ->
+            current().voice.onMove(voice.id, start)
+        }
+        current().voice.onMoveEnd()
+    }
+
+    /**
+     * Follows the finger from [down], moving something [lengthUs] long that started at [startUs]: [onMove] gets each
+     * new start, as far as it stays in the video. Either end snaps to the playhead.
+     */
+    private suspend fun AwaitPointerEventScope.dragInTime(
+        down: PointerInputChange,
+        startUs: Long,
+        lengthUs: Long,
+        geometry: TimelineGeometry,
+        playheadUs: Long,
+        onMove: (Long) -> Unit,
+    ) {
+        val latestStart = (geometry.totalUs - lengthUs).coerceAtLeast(0)
         val snapUs = (SnapDistance.px() / geometry.pxPerUs).roundToLong()
         var snapped = false
-        var last = bar.startUs
+        var last = startUs
         while (true) {
             val event = awaitPointerEvent()
             val change = event.changes.firstOrNull { it.id == down.id }
             if (change == null || !change.pressed) break
             val deltaUs = ((change.position.x - down.position.x) / geometry.pxPerUs).roundToLong()
-            val moved = bar.startUs + deltaUs
+            val moved = startUs + deltaUs
             val start = when {
                 abs(moved - playheadUs) <= snapUs -> playheadUs
-                abs(moved + length - playheadUs) <= snapUs -> playheadUs - length
+                abs(moved + lengthUs - playheadUs) <= snapUs -> playheadUs - lengthUs
                 else -> moved
             }.coerceIn(0, latestStart)
-            val snapNow = start == playheadUs || start + length == playheadUs
+            val snapNow = start == playheadUs || start + lengthUs == playheadUs
             if (snapNow && !snapped) current().onSnap()
             snapped = snapNow
             if (start != last) {
                 last = start
-                current().overlay.onTiming(bar.id, start, start + length)
+                onMove(start)
             }
             change.consume()
         }
-        current().overlay.onTimingEnd()
     }
 
     private suspend fun AwaitPointerEventScope.reorder(down: PointerInputChange, index: Int, geometry: TimelineGeometry) {

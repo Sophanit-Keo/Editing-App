@@ -22,6 +22,7 @@ import io.github.sophanitkeo.editingapp.core.render.LayerPlan
 import io.github.sophanitkeo.editingapp.core.render.MusicPlan
 import io.github.sophanitkeo.editingapp.core.render.RenderPlan
 import io.github.sophanitkeo.editingapp.core.render.RenderSegment
+import io.github.sophanitkeo.editingapp.core.render.VoicePlan
 import io.github.sophanitkeo.editingapp.core.render.VolumeTrack
 import io.github.sophanitkeo.editingapp.media.audio.ConstantGain
 import io.github.sophanitkeo.editingapp.media.audio.KeyedGain
@@ -50,7 +51,8 @@ enum class Purpose { PREVIEW, EXPORT }
  *
  * A plan with picture-in-picture layers has a sequence for each of them, which Media3's compositor lays over the main
  * video (see [LayerCompositor]). Its sequences go: a clear still that times the compositor's output, the layers from
- * the top down, the main video, and the song. Without layers there's no compositor: the main video and the song.
+ * the top down, the main video, the song, and the voice-overs, a sequence for each of their tracks. Without layers
+ * there's no compositor: the main video, the song and the voice-overs.
  */
 @OptIn(UnstableApi::class)
 object CompositionFactory {
@@ -93,6 +95,7 @@ object CompositionFactory {
             }
             add(main)
             plan.music?.let(::musicSequence)?.let(::add)
+            plan.voiceTracks.forEach { add(voiceSequence(plan, it)) }
         }
         val builder = Composition.Builder(sequences)
             // Phones record HDR video by default now; social apps and most screens expect SDR.
@@ -274,11 +277,52 @@ object CompositionFactory {
         return EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO)).addItems(items).build()
     }
 
+    /**
+     * A track of voice-overs that don't overlap, in order: silence until each starts, then the part of its recording
+     * that plays, and silence to the end of the video, so the track lasts as long as the video, as every track does.
+     * Silences too short to matter are left out.
+     */
+    private fun voiceSequence(plan: RenderPlan, voices: List<VoicePlan>): EditedMediaItemSequence {
+        val builder = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
+        var atUs = 0L
+        voices.forEach { voice ->
+            val silenceUs = voice.timelineStartUs - atUs
+            if (silenceUs >= MIN_SILENCE_US) {
+                builder.addGap(silenceUs)
+                atUs += silenceUs
+            }
+            builder.addItem(voiceItem(voice))
+            atUs += voice.lengthUs
+        }
+        val afterUs = plan.durationUs - atUs
+        if (afterUs >= MIN_SILENCE_US) builder.addGap(afterUs)
+        return builder.build()
+    }
+
+    /** A voice-over: the part of its recording that plays, at its volume. */
+    private fun voiceItem(voice: VoicePlan): EditedMediaItem {
+        val mediaItem = MediaItem.Builder()
+            .setUri(voice.uri)
+            .setMediaId(voice.id)
+            // Clipped even when all of it plays, so it lasts exactly as long as planned, whatever the file says.
+            .setClippingConfiguration(clipping(0, voice.lengthUs))
+            .build()
+        val audio: List<AudioProcessor> =
+            if (voice.volume < 1f) listOf(GainProcessor(ConstantGain(voice.volume))) else emptyList()
+        return EditedMediaItem.Builder(mediaItem)
+            .setDurationUs(voice.sourceDurationUs.coerceAtLeast(1))
+            .setEffects(Effects(audio, emptyList()))
+            .build()
+    }
+
     /** The clear still behind [clockSequence]: a 2×2 PNG, clear all over. */
     internal const val CLOCK_URI: String =
         "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAC0lEQVR42mNgQAcAABIAAeRVjecAAAAASUVORK5CYII="
 
     private const val CLOCK_ID = "clock"
+
+    /** Silence between voice-overs shorter than this isn't worth a gap of its own: they play back to back. */
+    internal const val MIN_SILENCE_US: Long = 1_000L
 
     private val AUDIO_AND_VIDEO = setOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_VIDEO)
 

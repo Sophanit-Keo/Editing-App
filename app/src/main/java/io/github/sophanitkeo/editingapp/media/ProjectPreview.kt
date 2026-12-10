@@ -56,6 +56,12 @@ interface ProjectPreview {
     fun setScrubbing(scrubbing: Boolean)
 
     /**
+     * Plays without sound, or with it again: silent while a voice-over records, so the microphone hears only the
+     * voice.
+     */
+    fun setMuted(muted: Boolean)
+
+    /**
      * Frees the decoders for something that needs them more, such as an export, keeping the last frame on screen.
      * The next [show] loads the project again.
      */
@@ -174,6 +180,8 @@ class PlayerPreview(context: Context, private val shortEdge: Int = DEFAULT_SHORT
     override fun seekTo(positionUs: Long) = controller.seekTo(positionUs)
 
     override fun setScrubbing(scrubbing: Boolean) = controller.setScrubbing(scrubbing)
+
+    override fun setMuted(muted: Boolean) = controller.setVolume(if (muted) 0f else 1f)
 
     override fun stop() {
         controller.stop()

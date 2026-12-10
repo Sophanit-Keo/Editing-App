@@ -88,6 +88,7 @@ class PreviewController(private val context: Context, private val images: Previe
 
     private var layered = false
     private var isScrubbing = false
+    private var volume = 1f
     private var current: CompositionPlayer = build(layered = false)
     private val _player = MutableStateFlow<Player>(current)
 
@@ -159,6 +160,12 @@ class PreviewController(private val context: Context, private val images: Previe
         if (hasComposition) current.seekTo(Util.usToMs(positionUs.coerceAtLeast(0)))
     }
 
+    /** How loud the preview plays, 0..1: 0 while a voice-over records, so the microphone doesn't hear it. */
+    fun setVolume(volume: Float) {
+        this.volume = volume.coerceIn(0f, 1f)
+        current.volume = this.volume
+    }
+
     /** Scrubbing mode trades exactness for speed while the user drags the timeline. */
     fun setScrubbing(scrubbing: Boolean) {
         isScrubbing = scrubbing
@@ -195,6 +202,7 @@ class PreviewController(private val context: Context, private val images: Previe
             addListener(listener)
             this.playWhenReady = playWhenReady
             if (isScrubbing) setScrubbingModeEnabled(true)
+            volume = this@PreviewController.volume
         }
         _player.value = current
     }

@@ -32,6 +32,7 @@ import io.github.sophanitkeo.editingapp.core.model.Transition
 import io.github.sophanitkeo.editingapp.core.model.TransitionType
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import io.github.sophanitkeo.editingapp.core.model.VoiceOver
 import io.github.sophanitkeo.editingapp.core.music.LibrarySong
 import io.github.sophanitkeo.editingapp.core.render.FramingMath
 import io.github.sophanitkeo.editingapp.core.render.OverlayMotion
@@ -49,6 +50,7 @@ import io.github.sophanitkeo.editingapp.core.timeline.OverlayFactory
 import io.github.sophanitkeo.editingapp.core.timeline.SpeedRampPreset
 import io.github.sophanitkeo.editingapp.core.timeline.TimelineMath
 import io.github.sophanitkeo.editingapp.core.timeline.VideoEdits
+import io.github.sophanitkeo.editingapp.core.timeline.VoiceEdits
 import io.github.sophanitkeo.editingapp.core.timeline.durationUs
 import io.github.sophanitkeo.editingapp.data.ProbedAudio
 import io.github.sophanitkeo.editingapp.data.ProbedMedia
@@ -65,17 +67,21 @@ import io.github.sophanitkeo.editingapp.garmin.GarminActivity
 import io.github.sophanitkeo.editingapp.media.PreviewProblem
 import io.github.sophanitkeo.editingapp.media.PreviewState
 import io.github.sophanitkeo.editingapp.media.ProjectPreview
+import io.github.sophanitkeo.editingapp.media.audio.VoiceRecorder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -83,6 +89,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
 import kotlin.math.roundToLong
@@ -114,6 +122,9 @@ enum class EditorPanel(
 
     /** The linked watch activity: overlays that show it, and how the footage lines up with it. */
     ACTIVITY(forClip = false),
+
+    /** Records voice-overs from the playhead, while the video plays without sound. */
+    VOICE(forClip = false),
 }
 
 /** Slow work that blocks other edits until it's done. */
@@ -122,14 +133,26 @@ enum class EditorWork { ADDING_MEDIA, ADDING_LAYER, FREEZING_FRAME, ADDING_MUSIC
 /** Which end of a clip a trim handle moves. */
 enum class TrimEdge { START, END }
 
+/** A voice-over being recorded. */
+data class VoiceRecording(
+    /** Where on the timeline the voice starts: where the video was when the microphone started. Null until then. */
+    val startUs: Long? = null,
+    /** It has stopped, and is being kept. */
+    val saving: Boolean = false,
+)
+
 data class VideoEditorUiState(
     val loading: Boolean = true,
     /** The project was deleted or can't be read. */
     val missing: Boolean = false,
     val project: VideoProject? = null,
     val selectedClipId: String? = null,
-    /** At most one of a clip and an overlay is selected. */
+    /** At most one of a clip, an overlay and a voice-over is selected. */
     val selectedOverlayId: String? = null,
+    /** The voice-over selected on the timeline, to change or delete. */
+    val selectedVoiceId: String? = null,
+    /** A voice-over being recorded, or null. Nothing else can change meanwhile. */
+    val recording: VoiceRecording? = null,
     val panel: EditorPanel? = null,
     val work: EditorWork? = null,
     val canUndo: Boolean = false,
@@ -148,6 +171,11 @@ data class VideoEditorUiState(
     val musicMissing: Boolean get() = project?.music?.let { it.uri in missingMedia } == true
 
     val selectedOverlay: OverlayItem? get() = selectedOverlayId?.let { id -> project?.overlays?.firstOrNull { it.id == id } }
+
+    val selectedVoice: VoiceOver? get() = selectedVoiceId?.let { id -> project?.voiceOvers?.firstOrNull { it.id == id } }
+
+    /** Slow work or a recording is under way: edits wait until it's over. */
+    val busy: Boolean get() = work != null || recording != null
 
     val durationUs: Long get() = project?.durationUs ?: 0L
 
@@ -222,6 +250,15 @@ sealed interface EditorMessage {
 
     /** There's no footage at the playhead to line up with the activity. */
     data object ActivitySyncNotPossible : EditorMessage
+
+    /** The microphone couldn't record: another app has it, or nothing was recorded. */
+    data object RecordFailed : EditorMessage
+
+    /** The app may not use the microphone, so it can't record a voice-over. */
+    data object MicrophoneDenied : EditorMessage
+
+    /** A recording too short to keep was let go. */
+    data object VoiceTooShort : EditorMessage
 }
 
 /**
@@ -258,6 +295,8 @@ class VideoEditorViewModel(
     private val now: () -> Long = System::currentTimeMillis,
     /** For linking watch activities. Without it the editor offers none, as in tests that don't need them. */
     private val activities: ActivityServices? = null,
+    /** Records voice-overs. Without it the editor records none. */
+    private val recorder: VoiceRecorder? = null,
 ) : ViewModel() {
 
     private var history: History<VideoProject>? = null
@@ -321,6 +360,12 @@ class VideoEditorViewModel(
 
     /** What was selected when the transition panel opened, selected again when it closes. */
     private var selectionBeforeTransition: String? = null
+
+    /** The voice-over the microphone is recording, once it has started. */
+    private var activeVoice: ActiveVoice? = null
+
+    /** Starts the microphone once the video plays, for the recording in [VideoEditorUiState.recording]. */
+    private var recordingJob: Job? = null
     private var reloadJob: Job? = null
     private var saveJob: Job? = null
 
@@ -343,6 +388,10 @@ class VideoEditorViewModel(
             preview.state.collect { state ->
                 if (wasPlaying && !state.isPlaying && !scrubbing) syncPlayheadWithPlayback()
                 wasPlaying = state.isPlaying
+                // A voice-over records while the video plays: pausing it, its end or an error stops the recording.
+                val recording = _uiState.value.recording
+                val recordingStopped = !state.playWhenReady || state.hasEnded || state.problem != null
+                if (recording?.startUs != null && !recording.saving && recordingStopped) stopVoiceOver()
                 // A file the preview can't read has most likely gone: if so, it's marked and a stand-in plays.
                 if (state.problem == PreviewProblem.FILE && problem != PreviewProblem.FILE) checkMedia()
                 problem = state.problem
@@ -371,6 +420,8 @@ class VideoEditorViewModel(
             _uiState.value = VideoEditorUiState(loading = false, missing = true)
             return
         }
+        // Recordings that no version of the project uses: the history starts afresh, so nothing can bring them back.
+        projects.pruneFiles(projectId, VOICE_DIR, project.voiceOvers.mapNotNullTo(HashSet()) { it.uri.toUri().lastPathSegment })
         history = History.of(project)
         lastSaved = project
         // Files of activities linked before are kept for undo while the project is open; a fresh history needs none.
@@ -388,7 +439,8 @@ class VideoEditorViewModel(
 
     fun play() {
         val durationUs = _uiState.value.durationUs
-        if (present == null || durationUs <= 0) return
+        // While a voice-over is being kept, the video waits.
+        if (present == null || durationUs <= 0 || _uiState.value.recording != null) return
         playUntilUs = null
         returnToUs = null
         finishContinuousEdit()
@@ -402,6 +454,8 @@ class VideoEditorViewModel(
     }
 
     fun pause() {
+        // Pausing stops a voice-over being recorded, and that pauses the video.
+        if (_uiState.value.recording != null) return stopVoiceOver()
         playUntilUs = null
         returnToUs = null
         val wasPlaying = preview.state.value.isPlaying
@@ -462,7 +516,7 @@ class VideoEditorViewModel(
             // A clip's panel follows the selection to another clip, but speed not to a photo; the project's panels
             // and the transition close.
             val panel = state.panel?.takeIf { it.followsSelection && clip != null && !(it == EditorPanel.SPEED && clip.isImage) }
-            state.copy(selectedClipId = clip?.id, selectedOverlayId = null, panel = panel)
+            state.copy(selectedClipId = clip?.id, selectedOverlayId = null, selectedVoiceId = null, panel = panel)
         }
         val state = _uiState.value
         if (state.keyedProperty != null) state.selectedClipId?.let(::bringPlayheadTo)
@@ -480,10 +534,10 @@ class VideoEditorViewModel(
                 ?: TimelineMath.locate(project.clips, _playheadUs.value.coerceAtMost(project.durationUs - 1))?.clip?.id
                 ?: return
             if (panel == EditorPanel.TRANSITION) return openTransition(clipId)
-            _uiState.update { it.copy(selectedClipId = clipId, selectedOverlayId = null, panel = panel) }
+            _uiState.update { it.copy(selectedClipId = clipId, selectedOverlayId = null, selectedVoiceId = null, panel = panel) }
             if (panel.keyed != null) bringPlayheadTo(clipId)
         } else {
-            _uiState.update { it.copy(selectedClipId = null, selectedOverlayId = null, panel = panel) }
+            _uiState.update { it.copy(selectedClipId = null, selectedOverlayId = null, selectedVoiceId = null, panel = panel) }
         }
     }
 
@@ -503,8 +557,12 @@ class VideoEditorViewModel(
 
     fun closePanel() {
         finishContinuousEdit()
+        if (_uiState.value.recording != null) stopVoiceOver()
         _uiState.update { state ->
-            if (state.panel == EditorPanel.TRANSITION) {
+            if (state.panel == EditorPanel.VOICE) {
+                // The voice-over just recorded was selected to show where it went: that's done with too.
+                state.copy(panel = null, selectedVoiceId = null)
+            } else if (state.panel == EditorPanel.TRANSITION) {
                 // Back to what was selected before the transition panel opened, which may be nothing.
                 val before = selectionBeforeTransition?.takeIf { id -> state.project?.clips?.any { it.id == id } == true }
                 state.copy(panel = null, selectedClipId = before)
@@ -886,7 +944,9 @@ class VideoEditorViewModel(
         val state = _uiState.value
         if (state.nextClip(clipId) == null) return
         if (state.panel != EditorPanel.TRANSITION) selectionBeforeTransition = state.selectedClipId
-        _uiState.update { it.copy(selectedClipId = clipId, selectedOverlayId = null, panel = EditorPanel.TRANSITION) }
+        _uiState.update {
+            it.copy(selectedClipId = clipId, selectedOverlayId = null, selectedVoiceId = null, panel = EditorPanel.TRANSITION)
+        }
     }
 
     /**
@@ -1007,6 +1067,151 @@ class VideoEditorViewModel(
         editContinuously { VideoEdits.setClipAudioLevel(it, level) }
     }
 
+    // ---- Voice-overs ----------------------------------------------------------------------------
+
+    /**
+     * Starts recording a voice-over from the playhead, or from the start when the playhead is at the end. The video
+     * plays without sound, and the microphone starts once it plays, so the voice lines up with what was on screen. It
+     * records until [stopVoiceOver], or until the video is paused or ends.
+     */
+    fun startVoiceOver() {
+        val project = present ?: return
+        val recorder = recorder ?: return
+        val totalUs = project.durationUs
+        if (_uiState.value.busy || previewOnHold || totalUs <= 0) return
+        finishContinuousEdit()
+        playUntilUs = null
+        returnToUs = null
+        val fromUs = _playheadUs.value.takeIf { it <= totalUs - VoiceEdits.MIN_DURATION_US } ?: 0L
+        val id = factory.id()
+        val file = File(File(projects.projectDir(projectId), VOICE_DIR), "$id.$VOICE_EXTENSION")
+        _uiState.update {
+            it.copy(
+                recording = VoiceRecording(),
+                panel = EditorPanel.VOICE,
+                selectedClipId = null,
+                selectedOverlayId = null,
+                selectedVoiceId = null,
+            )
+        }
+        preview.setMuted(true)
+        _playheadUs.value = fromUs
+        flushReload()
+        preview.seekTo(fromUs)
+        preview.play()
+        recordingJob = viewModelScope.launch {
+            val playing = withTimeoutOrNull(RECORD_START_TIMEOUT_MS) { preview.state.first { it.isPlaying } } != null
+            if (!playing) return@launch failRecording()
+            try {
+                recorder.start(file)
+            } catch (e: CancellationException) {
+                // Stopped while the microphone was starting, which it may have done all the same.
+                withContext(NonCancellable) { recorder.stop() }
+                file.delete()
+                throw e
+            } catch (e: IOException) {
+                Log.w(TAG, "Couldn't start recording", e)
+                return@launch failRecording()
+            }
+            val startUs = preview.positionUs.coerceIn(0, totalUs)
+            activeVoice = ActiveVoice(id, file, startUs)
+            _uiState.update { it.copy(recording = VoiceRecording(startUs = startUs)) }
+        }
+    }
+
+    /**
+     * Stops recording, and adds what was recorded where it started, in one undo step; selected, if the recording panel
+     * is still open. A recording too short to keep is let go.
+     */
+    fun stopVoiceOver() {
+        val recording = _uiState.value.recording ?: return
+        if (recording.saving) return
+        val starting = recordingJob
+        recordingJob = null
+        _uiState.update { it.copy(recording = recording.copy(saving = true)) }
+        stopRecordingPlayback()
+        viewModelScope.launch {
+            // A microphone still starting finishes first, so it's known whether there's a recording to keep.
+            starting?.cancelAndJoin()
+            val voice = activeVoice
+            activeVoice = null
+            val lengthUs = if (voice != null) recorder?.stop() else null
+            _uiState.update { it.copy(recording = null) }
+            if (voice == null) return@launch
+            if (lengthUs == null) {
+                messages.trySend(EditorMessage.RecordFailed)
+                return@launch
+            }
+            val added = VoiceOver(voice.id, Uri.fromFile(voice.file).toString(), voice.startUs, lengthUs)
+            if (edit { VoiceEdits.add(it, added) }) {
+                // Selected to show where it went, while the recording panel stays open for another take.
+                _uiState.update { if (it.panel == EditorPanel.VOICE) it.copy(selectedVoiceId = voice.id) else it }
+            } else {
+                voice.file.delete()
+                messages.trySend(EditorMessage.VoiceTooShort)
+            }
+        }
+    }
+
+    /** How loud the microphone is while recording, 0..1, for a level meter. */
+    fun voiceLevel(): Float = if (activeVoice != null) recorder?.level() ?: 0f else 0f
+
+    /** The app may not use the microphone. */
+    fun microphoneDenied() {
+        messages.trySend(EditorMessage.MicrophoneDenied)
+    }
+
+    /** Selects a voice-over to change, or none. */
+    fun selectVoice(voiceId: String?) {
+        finishContinuousEdit()
+        val voice = voiceId?.let { id -> present?.voiceOvers?.firstOrNull { it.id == id } }
+        _uiState.update { state ->
+            if (voice == null) {
+                state.copy(selectedVoiceId = null)
+            } else {
+                state.copy(selectedVoiceId = voice.id, selectedClipId = null, selectedOverlayId = null, panel = null)
+            }
+        }
+    }
+
+    /** The selected voice-over's volume, as a slider moves: one undo step per gesture. */
+    fun setVoiceVolume(volume: Float) {
+        val voiceId = _uiState.value.selectedVoiceId ?: return
+        editContinuously { VoiceEdits.setVolume(it, voiceId, volume) }
+    }
+
+    /** A voice-over dragged along the timeline, to start at [startUs]: one undo step per gesture. */
+    fun moveVoice(voiceId: String, startUs: Long) {
+        editContinuously { VoiceEdits.move(it, voiceId, startUs) }
+    }
+
+    fun deleteSelectedVoice() {
+        val voiceId = _uiState.value.selectedVoiceId ?: return
+        edit { VoiceEdits.remove(it, voiceId) }
+        _uiState.update { it.copy(selectedVoiceId = null) }
+    }
+
+    /** Whether the music goes down while voice-overs play. */
+    fun setDuckMusic(duck: Boolean) {
+        edit { VoiceEdits.setDuckMusic(it, duck) }
+    }
+
+    /** A recording whose microphone didn't start: back to editing, with a message. */
+    private fun failRecording() {
+        recordingJob = null
+        _uiState.update { it.copy(recording = null) }
+        stopRecordingPlayback()
+        messages.trySend(EditorMessage.RecordFailed)
+    }
+
+    /** The video, which played without sound while recording, pauses and has its sound again. */
+    private fun stopRecordingPlayback() {
+        val wasPlaying = preview.state.value.isPlaying
+        preview.pause()
+        preview.setMuted(false)
+        if (wasPlaying) syncPlayheadWithPlayback()
+    }
+
     // ---- Overlays -------------------------------------------------------------------------------
 
     /**
@@ -1022,7 +1227,7 @@ class VideoEditorViewModel(
             if (overlay == null) {
                 state.copy(selectedOverlayId = null)
             } else {
-                state.copy(selectedOverlayId = overlay.id, selectedClipId = null, panel = null)
+                state.copy(selectedOverlayId = overlay.id, selectedClipId = null, selectedVoiceId = null, panel = null)
             }
         }
         if (overlay != null && showAtPlayhead && !overlay.isVisibleAt(_playheadUs.value)) {
@@ -1581,6 +1786,7 @@ class VideoEditorViewModel(
     // ---- Undo and redo --------------------------------------------------------------------------
 
     fun undo() {
+        if (_uiState.value.recording != null) return
         finishContinuousEdit()
         val current = history ?: return
         if (!current.canUndo) return
@@ -1589,6 +1795,7 @@ class VideoEditorViewModel(
     }
 
     fun redo() {
+        if (_uiState.value.recording != null) return
         finishContinuousEdit()
         val current = history ?: return
         if (!current.canRedo) return
@@ -1628,6 +1835,16 @@ class VideoEditorViewModel(
     }
 
     override fun onCleared() {
+        // A recording still going when the editor closes can't be added any more.
+        recordingJob?.cancel()
+        val voice = activeVoice
+        activeVoice = null
+        if (voice != null && recorder != null) {
+            saveScope.launch {
+                recorder.stop()
+                voice.file.delete()
+            }
+        }
         val project = present
         if (project != null && project != lastSaved) {
             saveScope.launch {
@@ -1705,12 +1922,14 @@ class VideoEditorViewModel(
             val project = current.present
             val selected = state.selectedClipId?.takeIf { id -> project.clips.any { it.id == id } }
             val selectedOverlay = state.selectedOverlayId?.takeIf { id -> project.overlays.any { it.id == id } }
+            val selectedVoice = state.selectedVoiceId?.takeIf { id -> project.voiceOvers.any { it.id == id } }
             state.copy(
                 loading = false,
                 missing = false,
                 project = project,
                 selectedClipId = selected,
                 selectedOverlayId = selectedOverlay,
+                selectedVoiceId = selectedVoice,
                 panel = state.panel?.takeIf { panel ->
                     (!panel.forClip || selected != null) &&
                         (panel != EditorPanel.MUSIC || project.music != null) &&
@@ -1785,11 +2004,22 @@ class VideoEditorViewModel(
 
     private fun VideoProject.clip(id: String): Clip? = clips.firstOrNull { it.id == id }
 
+    /** A voice-over the microphone is recording into [file], from [startUs] on the timeline. */
+    private class ActiveVoice(val id: String, val file: File, val startUs: Long)
+
     companion object {
         private const val TAG = "VideoEditorViewModel"
 
         /** Folder inside the project's folder for freeze-frame stills. */
         const val FRAMES_DIR: String = "frames"
+
+        /** Folder inside the project's folder for voice-over recordings. */
+        const val VOICE_DIR: String = "voice"
+
+        private const val VOICE_EXTENSION = "m4a"
+
+        /** How long the video may take to start playing before a recording gives up. */
+        const val RECORD_START_TIMEOUT_MS: Long = 5_000L
 
         /** Wait after the last change before saving. */
         const val SAVE_DELAY_MS: Long = 800L
