@@ -29,9 +29,11 @@ import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
 import io.github.sophanitkeo.editingapp.core.model.Size
 import io.github.sophanitkeo.editingapp.core.model.TextOverlay
 import io.github.sophanitkeo.editingapp.core.model.VideoCodec
+import io.github.sophanitkeo.editingapp.core.photoLayer
 import io.github.sophanitkeo.editingapp.core.project
 import io.github.sophanitkeo.editingapp.core.timeline.VideoEdits
 import io.github.sophanitkeo.editingapp.core.video
+import io.github.sophanitkeo.editingapp.core.videoLayer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -160,7 +162,7 @@ class RenderPlannerTest {
     }
 
     @Test
-    fun `overlays are not part of the plan, so editing them never reloads the player`() {
+    fun `overlays drawn over the video are not part of the plan, so editing them never reloads the player`() {
         val withOverlays = p.copy(
             overlays = listOf(
                 TextOverlay("t", 0, 2 * SEC, text = "GO"),
@@ -170,6 +172,25 @@ class RenderPlannerTest {
         )
 
         assertEquals(RenderPlanner.plan(p), RenderPlanner.plan(withOverlays))
+    }
+
+    @Test
+    fun `videos and photos layered over the video are part of the plan, bottom to top`() {
+        val layered = p.copy(
+            overlays = listOf(
+                videoLayer(id = "under"),
+                TextOverlay("t", 0, 2 * SEC, text = "GO"),
+                photoLayer(id = "over"),
+                // Past the end of the 21 s timeline.
+                videoLayer(id = "late").copy(startUs = 30 * SEC, endUs = 32 * SEC),
+            ),
+        )
+        val plan = RenderPlanner.plan(layered)
+        assertEquals(listOf("under", "over"), plan.layers.map { it.overlay.id })
+        assertEquals(RenderPlanner.plan(p), plan.copy(layers = emptyList()))
+        // Sized for the plan's canvas.
+        assertEquals(minOf(plan.width, plan.height) / 2f, plan.layers.first().frame.width, 1e-3f)
+        assertTrue(RenderPlanner.plan(p).layers.isEmpty())
     }
 
     @Test

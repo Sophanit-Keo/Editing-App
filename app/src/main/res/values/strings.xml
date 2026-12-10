@@ -58,6 +58,7 @@
     <string name="action_mute">Mute</string>
     <string name="action_unmute">Unmute</string>
     <string name="tool_add">Add</string>
+    <string name="tool_layer">Layer</string>
     <string name="tool_split">Split</string>
     <string name="tool_speed">Speed</string>
     <string name="tool_volume">Volume</string>
@@ -72,6 +73,7 @@
     <string name="editor_preview_format">This phone can\'t play one of these clips: its format, size or frame rate may be more than this phone handles, or its file may be damaged.</string>
     <string name="editor_preview_other">The preview stopped unexpectedly.</string>
     <string name="editor_adding">Adding clips…</string>
+    <string name="editor_adding_layer">Adding the layer…</string>
     <string name="editor_freezing">Grabbing the frame…</string>
     <string name="editor_adding_music">Adding the song…</string>
     <string name="panel_speed">Speed</string>
@@ -568,6 +570,9 @@
     <string name="overlay_route_sticker">Route sticker</string>
     <string name="overlay_image">Added photo</string>
     <string name="overlay_image_cut_out">Cut-out photo</string>
+    <string name="overlay_video_layer">Video layer</string>
+    <string name="overlay_photo_layer">Photo layer</string>
+    <string name="layer_missing">Missing: %1$s</string>
     <string name="route_sticker_stats_full">Four stats fit under the route: take one away to add another.</string>
     <string name="activity_sync_overlap">%1$s of your footage was filmed during the activity.</string>
     <string name="activity_sync_none">None of your footage was filmed during the activity. Is the camera\'s clock off?</string>

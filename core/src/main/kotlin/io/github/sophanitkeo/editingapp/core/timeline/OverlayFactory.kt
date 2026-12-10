@@ -2,6 +2,9 @@ package io.github.sophanitkeo.editingapp.core.timeline
 
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
+import io.github.sophanitkeo.editingapp.core.model.MediaInfo
+import io.github.sophanitkeo.editingapp.core.model.MediaKind
+import io.github.sophanitkeo.editingapp.core.model.MediaOverlay
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
 import io.github.sophanitkeo.editingapp.core.model.RouteOverlay
 import io.github.sophanitkeo.editingapp.core.model.RouteStyle
@@ -20,6 +23,7 @@ import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.sports.SportDefaults
+import kotlin.math.min
 
 /** New overlays with sensible defaults for the project's sport and length. */
 object OverlayFactory {
@@ -38,6 +42,34 @@ object OverlayFactory {
     fun sticker(id: String, project: VideoProject, playheadUs: Long, icon: SportIcon): StickerOverlay {
         val (start, end) = VideoEdits.defaultTiming(project, playheadUs)
         return StickerOverlay(id = id, startUs = start, endUs = end, icon = icon)
+    }
+
+    /**
+     * A picture-in-picture layer of the video or photo at [uri], in the middle of the frame from the playhead: a video
+     * for as long as it lasts, or as much of it as fits the timeline; a photo for the usual time. [durationUs] is the
+     * video's length.
+     */
+    fun layer(
+        id: String,
+        project: VideoProject,
+        playheadUs: Long,
+        uri: String,
+        kind: MediaKind,
+        media: MediaInfo,
+        durationUs: Long = 0,
+    ): MediaOverlay {
+        val isVideo = kind == MediaKind.VIDEO
+        val length = if (isVideo) durationUs else VideoEdits.DEFAULT_OVERLAY_DURATION_US
+        val (start, end) = VideoEdits.defaultTiming(project, playheadUs, length)
+        return MediaOverlay(
+            id = id,
+            startUs = start,
+            endUs = if (isVideo) min(end, start + durationUs).coerceAtLeast(start + 1) else end,
+            uri = uri,
+            kind = kind,
+            media = media,
+            sourceDurationUs = if (isVideo) durationUs else 0,
+        )
     }
 
     /** A scoreboard for the whole video: tennis scoring for tennis, a points counter otherwise. */

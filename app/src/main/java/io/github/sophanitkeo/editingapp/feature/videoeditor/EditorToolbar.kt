@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PhotoFilter
+import androidx.compose.material.icons.filled.PictureInPicture
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Scoreboard
 import androidx.compose.material.icons.filled.Speed
@@ -55,6 +56,8 @@ import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.TransitionIco
  */
 class EditorTools(
     val onAdd: () -> Unit = {},
+    /** Picks a video or photo to show over the video, picture-in-picture. */
+    val onLayer: () -> Unit = {},
     val onSplit: () -> Unit = {},
     val onReplay: () -> Unit = {},
     val onFreeze: () -> Unit = {},
@@ -98,6 +101,7 @@ fun EditorToolbar(
     ) {
         if (selected == null) {
             ToolButton(Icons.Filled.AddPhotoAlternate, R.string.tool_add, tools.onAdd, enabled)
+            ToolButton(Icons.Filled.PictureInPicture, R.string.tool_layer, tools.onLayer, enabled)
             ToolButton(Icons.Filled.MusicNote, R.string.tool_music, tools.onMusic, enabled)
             ToolButton(Icons.Filled.TextFields, R.string.tool_text, tools.onText, enabled)
             ToolButton(Icons.Filled.Scoreboard, R.string.tool_score, tools.onScore, enabled)

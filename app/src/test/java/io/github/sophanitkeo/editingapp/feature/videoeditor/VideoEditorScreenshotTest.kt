@@ -16,6 +16,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -46,12 +48,16 @@ import io.github.sophanitkeo.editingapp.core.model.FilterId
 import io.github.sophanitkeo.editingapp.core.model.FitMode
 import io.github.sophanitkeo.editingapp.core.model.FontId
 import io.github.sophanitkeo.editingapp.core.model.Framing
+import io.github.sophanitkeo.editingapp.core.model.ImageShape
 import io.github.sophanitkeo.editingapp.core.model.Key
 import io.github.sophanitkeo.editingapp.core.model.Keyframe
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
+import io.github.sophanitkeo.editingapp.core.model.MediaKind
+import io.github.sophanitkeo.editingapp.core.model.MediaOverlay
 import io.github.sophanitkeo.editingapp.core.model.Motion
 import io.github.sophanitkeo.editingapp.core.model.MusicTrack
+import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.Player
 import io.github.sophanitkeo.editingapp.core.model.Rgba
 import io.github.sophanitkeo.editingapp.core.model.ScoreEvent
@@ -539,6 +545,36 @@ class VideoEditorScreenshotTest {
         compose.onNodeWithContentDescription("Timeline", substring = true).performTouchInput {
             click(Offset(centerX, 104.dp.toPx()))
         }
+    }
+
+    /** A video of the crowd over the rally from 6 s to 12 s, top right, in a rounded frame with a white border. */
+    private val crowd = MediaOverlay(
+        id = "crowd",
+        startUs = 6_000_000,
+        endUs = 12_000_000,
+        transform = Transform(centerX = 0.7f, centerY = 0.3f),
+        uri = "content://media/crowd",
+        kind = MediaKind.VIDEO,
+        media = MediaInfo(1920, 1080, frameRate = 30f, hasAudio = true),
+        sourceDurationUs = 6_000_000,
+        shape = ImageShape.ROUNDED,
+        border = 0.03f,
+    )
+
+    @Test
+    fun layerSelected() {
+        val updated = mutableListOf<OverlayItem>()
+        show(
+            VideoEditorUiState(loading = false, project = withOverlays.copy(overlays = withOverlays.overlays + crowd), selectedOverlayId = "crowd"),
+            VideoEditorActions(overlayPanel = OverlayPanelActions(onUpdate = { updated += it })),
+            renderer,
+        )
+        // Its sound comes first, open: it's a video with sound.
+        compose.onNode(hasText("Volume") and isSelected()).assertExists()
+        compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_layer.png")
+        compose.onNodeWithText("Shape").performClick()
+        compose.onNodeWithText("Circle").performClick()
+        assertEquals(ImageShape.CIRCLE, (updated.single() as MediaOverlay).shape)
     }
 
     @Test

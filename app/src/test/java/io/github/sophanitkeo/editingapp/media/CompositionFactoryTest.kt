@@ -2,6 +2,7 @@ package io.github.sophanitkeo.editingapp.media
 
 import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.VideoCompositorSettings
 import androidx.media3.common.audio.GainProcessor
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.effect.OverlayEffect
@@ -19,13 +20,19 @@ import io.github.sophanitkeo.editingapp.core.model.FilterId
 import io.github.sophanitkeo.editingapp.core.model.FitMode
 import io.github.sophanitkeo.editingapp.core.model.FrameRateCap
 import io.github.sophanitkeo.editingapp.core.model.Framing
+import io.github.sophanitkeo.editingapp.core.model.ImageShape
 import io.github.sophanitkeo.editingapp.core.model.Key
+import io.github.sophanitkeo.editingapp.core.model.Keyframe
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
+import io.github.sophanitkeo.editingapp.core.model.MediaKind
+import io.github.sophanitkeo.editingapp.core.model.MediaOverlay
+import io.github.sophanitkeo.editingapp.core.model.Motion
 import io.github.sophanitkeo.editingapp.core.model.MusicTrack
 import io.github.sophanitkeo.editingapp.core.model.Size
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.model.TextOverlay
+import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.Transition
 import io.github.sophanitkeo.editingapp.core.model.TransitionType
 import io.github.sophanitkeo.editingapp.core.look.LookMatrix
@@ -37,6 +44,8 @@ import io.github.sophanitkeo.editingapp.core.timeline.VideoEdits
 import io.github.sophanitkeo.editingapp.media.audio.KeyedGain
 import io.github.sophanitkeo.editingapp.media.effects.ClipFinish
 import io.github.sophanitkeo.editingapp.media.effects.ClipFraming
+import io.github.sophanitkeo.editingapp.media.effects.LayerCompositor
+import io.github.sophanitkeo.editingapp.media.effects.LayerFrame
 import io.github.sophanitkeo.editingapp.media.effects.LiveClips
 import io.github.sophanitkeo.editingapp.media.effects.TimelineLayer
 import org.junit.Assert.assertArrayEquals
@@ -46,6 +55,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import androidx.media3.common.util.Size as Media3Size
 
 @RunWith(AndroidJUnit4::class)
 class CompositionFactoryTest {
@@ -371,6 +381,120 @@ class CompositionFactoryTest {
         assertEquals((1 - 2 * 0.625f) * 2 * wide, half[12], 1e-3f)
     }
 
+    // Two layers over the 17 s video: a video from 2 s to 8 s, 3 s into its 20 s file, at half volume, and a photo
+    // above it from the start to 4 s.
+    private val videoLayer = MediaOverlay(
+        id = "v",
+        startUs = 2 * sec,
+        endUs = 8 * sec,
+        uri = "content://media/v",
+        kind = MediaKind.VIDEO,
+        media = landscape,
+        sourceDurationUs = 20 * sec,
+        trimStartUs = 3 * sec,
+        volume = 0.5f,
+    )
+    private val photoLayer = MediaOverlay(
+        id = "i",
+        startUs = 0,
+        endUs = 4 * sec,
+        uri = "content://media/i",
+        kind = MediaKind.IMAGE,
+        media = MediaInfo(width = 4000, height = 3000),
+    )
+    private val layered = project.copy(overlays = listOf(videoLayer, photoLayer))
+
+    @Test
+    fun `layers play in tracks of their own, under a clear clock and over the main video`() {
+        val plan = RenderPlanner.plan(layered)
+        val composition = CompositionFactory.create(plan, Purpose.PREVIEW)
+        val (clock, top, bottom, main, music) = composition.sequences
+        val both = setOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_VIDEO)
+        assertEquals(listOf(both, both, both, both, setOf(C.TRACK_TYPE_AUDIO)), composition.sequences.map { it.trackTypes })
+        assertEquals(listOf("a", "b", "c"), main.editedMediaItems.map { it.mediaItem.mediaId })
+        assertEquals(4, music.editedMediaItems.size)
+
+        // The clock: a clear still a millisecond longer than the video, at the preview's frame rate.
+        val still = clock.editedMediaItems.single()
+        assertEquals(CompositionFactory.CLOCK_URI, still.mediaItem.localConfiguration!!.uri.toString())
+        assertEquals(17_001_000L, still.durationUs)
+        assertEquals(CompositionFactory.PREVIEW_IMAGE_FRAME_RATE, still.frameRate)
+
+        // The photo, on top: from the start, silent, then nothing to the end.
+        val (photo, afterPhoto) = top.editedMediaItems
+        assertEquals("i", photo.mediaItem.mediaId)
+        assertEquals(4_000L, photo.mediaItem.localConfiguration!!.imageDurationMs)
+        assertEquals(MimeTypes.APPLICATION_EXTERNALLY_LOADED_IMAGE, photo.mediaItem.localConfiguration!!.mimeType)
+        assertTrue(photo.removeAudio)
+        assertTrue(photo.effects.videoEffects.single() is LayerFrame)
+        assertEquals(GAP, afterPhoto.mediaItem.mediaId)
+        assertEquals(13 * sec, afterPhoto.durationUs)
+
+        // The video, under it: nothing for 2 s, then 6 s of it from 3 s into its file, at half volume.
+        val (beforeVideo, video, afterVideo) = bottom.editedMediaItems
+        assertEquals(GAP, beforeVideo.mediaItem.mediaId)
+        assertEquals(2 * sec, beforeVideo.durationUs)
+        assertEquals("v", video.mediaItem.mediaId)
+        assertEquals(3 * sec, video.mediaItem.clippingConfiguration.startPositionUs)
+        assertEquals(9 * sec, video.mediaItem.clippingConfiguration.endPositionUs)
+        assertEquals(20 * sec, video.durationUs)
+        assertFalse(video.removeAudio)
+        assertTrue(video.effects.audioProcessors.single() is GainProcessor)
+        assertEquals(GAP, afterVideo.mediaItem.mediaId)
+        assertEquals(9 * sec, afterVideo.durationUs)
+
+        val compositor = composition.videoCompositorSettings as LayerCompositor
+        assertEquals(3, compositor.mainInput)
+        assertEquals("i", compositor.layerAt(1)?.overlay?.id)
+        assertEquals("v", compositor.layerAt(2)?.overlay?.id)
+        assertEquals(Media3Size(plan.width, plan.height), compositor.getOutputSize(emptyList()))
+    }
+
+    @Test
+    fun `an export of layers runs at the export's frame rate, its stills decoded by Media3`() {
+        val composition = CompositionFactory.create(RenderPlanner.plan(layered), Purpose.EXPORT)
+        val (clock, top, bottom) = composition.sequences
+        assertEquals(MimeTypes.IMAGE_PNG, clock.editedMediaItems.single().mediaItem.localConfiguration!!.mimeType)
+        assertEquals(60, clock.editedMediaItems.single().frameRate)
+        assertEquals(null, top.editedMediaItems[0].mediaItem.localConfiguration!!.mimeType)
+        assertEquals(60, top.editedMediaItems[0].frameRate)
+        assertEquals(60, bottom.editedMediaItems[1].frameRate)
+    }
+
+    @Test
+    fun `a layer that starts at the start and plays to the end has no gaps, and a full volume needs no gain`() {
+        val whole = videoLayer.copy(startUs = 0, endUs = 17 * sec, volume = 1f)
+        val composition = CompositionFactory.create(RenderPlanner.plan(project.copy(overlays = listOf(whole))), Purpose.PREVIEW)
+        val video = composition.sequences[1].editedMediaItems.single()
+        assertEquals("v", video.mediaItem.mediaId)
+        assertTrue(video.effects.audioProcessors.isEmpty())
+    }
+
+    @Test
+    fun `without layers there's no clock and no compositor`() {
+        assertEquals(VideoCompositorSettings.DEFAULT, preview().videoCompositorSettings)
+        assertEquals(listOf("a", "b", "c"), preview().sequences[0].editedMediaItems.map { it.mediaItem.mediaId })
+    }
+
+    @Test
+    fun `layers move and turn without loading the project again, but anything else about them reloads it`() {
+        val shown = RenderPlanner.plan(layered)
+        fun change(edit: (MediaOverlay) -> MediaOverlay): PreviewChange =
+            PreviewChange.between(shown, RenderPlanner.plan(VideoEdits.updateOverlay(layered, edit(videoLayer))))
+        assertEquals(PreviewChange.NONE, change { it })
+        assertEquals(PreviewChange.LIVE, change { it.copy(transform = Transform(centerX = 0.2f, scale = 2f, rotationDegrees = 45f)) })
+        val keyframed = Motion(keyframes = listOf(Keyframe(0, Transform()), Keyframe(sec, Transform(centerY = 0.8f))))
+        assertEquals(PreviewChange.LIVE, change { it.copy(motion = keyframed) })
+        assertEquals(PreviewChange.LIVE, change { it.copy(motion = Motion(opacity = 0.5f)) })
+
+        assertEquals(PreviewChange.RELOAD, change { it.copy(shape = ImageShape.CIRCLE) })
+        assertEquals(PreviewChange.RELOAD, change { it.copy(border = 0.05f) })
+        assertEquals(PreviewChange.RELOAD, change { it.copy(volume = 0.2f) })
+        assertEquals(PreviewChange.RELOAD, change { it.withTiming(3 * sec, 8 * sec) })
+        val added = layered.copy(overlays = layered.overlays + photoLayer.copy(id = "j"))
+        assertEquals(PreviewChange.RELOAD, PreviewChange.between(shown, RenderPlanner.plan(added)))
+    }
+
     @Test
     fun `only new looks and transitions show without loading the project again`() {
         val shown = RenderPlanner.plan(project)
@@ -408,5 +532,10 @@ class CompositionFactoryTest {
         assertEquals(PreviewChange.RELOAD, PreviewChange.between(shown, RenderPlanner.plan(ramped)))
         val square = project.copy(canvas = project.canvas.copy(aspect = AspectRatio.RATIO_1_1))
         assertEquals(PreviewChange.RELOAD, PreviewChange.between(shown, RenderPlanner.plan(square)))
+    }
+
+    private companion object {
+        /** What Media3 calls the gaps in a sequence. */
+        const val GAP = "androidx-media3-GapMediaItem"
     }
 }

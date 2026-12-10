@@ -117,7 +117,7 @@ enum class EditorPanel(
 }
 
 /** Slow work that blocks other edits until it's done. */
-enum class EditorWork { ADDING_MEDIA, FREEZING_FRAME, ADDING_MUSIC, RELINKING }
+enum class EditorWork { ADDING_MEDIA, ADDING_LAYER, FREEZING_FRAME, ADDING_MUSIC, RELINKING }
 
 /** Which end of a clip a trim handle moves. */
 enum class TrimEdge { START, END }
@@ -278,7 +278,7 @@ class VideoEditorViewModel(
     val previewState: StateFlow<PreviewState> get() = preview.state
 
     /** The player to show on screen. */
-    val player: androidx.media3.common.Player? get() = preview.player
+    val player: StateFlow<androidx.media3.common.Player?> get() = preview.player
 
     private val messages = Channel<EditorMessage>(Channel.BUFFERED)
 
@@ -760,6 +760,39 @@ class VideoEditorViewModel(
     }
 
     /**
+     * Shows the video or photo picked at [uri] over the video, picture-in-picture, from the playhead: a video for as
+     * long as it plays there, a photo for a few seconds. One undo step; the new layer is selected.
+     */
+    fun addLayer(uri: Uri) {
+        if (present == null || _uiState.value.work != null) return
+        finishContinuousEdit()
+        _uiState.update { it.copy(work = EditorWork.ADDING_LAYER) }
+        viewModelScope.launch {
+            try {
+                val media = probe(uri)
+                if (media == null) {
+                    messages.trySend(EditorMessage.AddFailed)
+                    return@launch
+                }
+                keepAccess(media.uri.toUri())
+                val project = present ?: return@launch
+                val layer = OverlayFactory.layer(
+                    id = factory.id(),
+                    project = project,
+                    playheadUs = _playheadUs.value,
+                    uri = media.uri,
+                    kind = media.kind,
+                    media = media.info,
+                    durationUs = media.durationUs,
+                )
+                addOverlay(layer)
+            } finally {
+                _uiState.update { it.copy(work = null) }
+            }
+        }
+    }
+
+    /**
      * Plays the file picked at [uri] wherever the project played [clipId]'s file: the same video or photo found
      * again after it was moved, or another one. Trims and everything else stay as they were. One undo step.
      */
@@ -1048,6 +1081,11 @@ class VideoEditorViewModel(
     /** Replaces an overlay with [overlay], which has the same ID: new text, style or settings. One undo step. */
     fun updateOverlay(overlay: OverlayItem) {
         edit { VideoEdits.updateOverlay(it, overlay) }
+    }
+
+    /** Like [updateOverlay], as a slider moves: continuous, one undo step per gesture, until [finishContinuousEdit]. */
+    fun changeOverlay(overlay: OverlayItem) {
+        editContinuously { VideoEdits.updateOverlay(it, overlay) }
     }
 
     /**

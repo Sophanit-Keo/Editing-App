@@ -33,6 +33,7 @@ An Android app for editing videos and photos, built for sports.
 | M15 Keyframes and animations for video overlays | **Built; unit- and screenshot-tested.** Keyframes on any overlay of a video: where it is, its size, its turn and how solid it is, with five ways to ease from one to the next; diamonds on the timeline, and buttons by the time to add one, open it, or go to the one before or after. Animations in and out (fade, four slides, pop, zoom, spin, and typewriter for text), a movement that repeats (pulse, float, swing, shake), and opacity, in an Animate tab on every overlay's panel. Exports draw them as the preview does. Needs a try on a phone: how smooth they look as the preview plays. |
 | M16 Keyframes for clips: zoom and pan, look, volume | **Built; unit- and screenshot-tested.** A Zoom tool for clips: pinch and drag the picture on the preview, a zoom slider up to 5×, and six one-tap camera moves (zoom in or out, pan left, right, up or down) over the whole clip. Keyframes for a clip's framing, look and volume, with the same buttons, easing and diamonds as overlays; the Zoom, Look and Volume panels show and set the value at the playhead. Exports draw and mix them as the preview does. Needs a try on a phone: how smooth a zoom looks as the preview plays, and how sharp a zoomed photo is. |
 | M17 Speed ramps | **Built; unit- and screenshot-tested.** Speed keyframes on videos: the Speed panel sets the speed at the playhead (at its keyframe when the clip has some, else for the whole clip), with six one-tap ramps (hero, bullet time, fast start, fast end, slow finish, montage) and a way back to normal speed. The frame under the playhead stays put as the speed changes. The preview and exports play a ramp as the same spans of one speed, so timings match to the microsecond; the sound follows the speed, its pitch with it. Needs a try on a phone: how smooth a ramp looks and sounds as it plays, and whether the sound clicks where the speed changes. |
+| M18 Picture-in-picture | **Built; unit- and screenshot-tested.** Videos and photos from the gallery laid over the video, from the playhead, with the Layer tool: moved, sized, turned, keyframed and animated as any overlay; framed with square, rounded or round corners and a border; their sound mixed in at a volume of their own. Media3's compositor lays them over the main video, in the preview and in exports, each in a track of its own. Needs a try on a phone: whether a phone plays the main video and a layer at once smoothly, and whether exports place the layers exactly where the preview does. |
 
 ### What exists
 The plain-Kotlin core is its own Gradle module, `:core`, not packages inside `:app` as first sketched below. The
@@ -271,6 +272,17 @@ Speed ramps, built in M17:
 | `media.RampSpeed`, `CompositionFactory`, `audio.KeyedGain` | A ramp handed to Media3 as a speed provider, in the preview and in exports: Media3 times the frames and the sound by its spans. Volume keyframes follow the ramp too. |
 | `feature.videoeditor` (`SpeedPanel`, the timeline) | The Speed panel: the speed at the playhead, its slider and speeds, Ramps, and Reset; keyframe buttons and diamonds as for the other clip panels. Speed changes keep the frame under the playhead. On the timeline a ramped clip shows its range, its thumbnails are spaced by how fast each part plays, and trim handles follow the finger through it. |
 
+Picture-in-picture, built in M18:
+
+| Part | What it does |
+|---|---|
+| `core.model.MediaOverlay` | A video or photo over the video: its file and what's known of it, where in a video it starts, its volume, its frame's shape and border, and the place and motion every overlay has. Dragging its start keeps its footage in place; a video's can't show past the end of its file. Older files read as before. |
+| `core.render.MediaLayers`, `LayerPlan` | A layer's size (its long edge half the canvas's short edge at scale 1, border included), the size to draw its frames at, no larger than its file, how its picture is framed in them, and where it goes at every moment, in the terms of Media3's compositor. The plan has a layer for each that shows, bottom to top. |
+| `core.timeline` (`VideoEdits`, `OverlayFactory`, `MissingMedia`) | Adding a layer at the playhead; timing edits that keep a video layer to its file; a layer whose file is missing is left out of the preview and keeps the video from exporting, as a missing clip does. |
+| `media.CompositionFactory`, `effects.LayerCompositor`, `effects.LayerFrame` | A composition with layers has a track for each: silent until it starts, then its video or photo, framed and bordered on the GPU, then silent to the end. A clear still as long as the video comes first, as Media3's compositor draws its first track on top and times the video by it. The compositor puts each layer where its motion says at each frame; the main video goes at the bottom, as it is, and the text, scores and stats over everything. |
+| `media.PreviewController`, `ProjectPreview` | The preview swaps to a player that composites several videos when the first layer comes, and back when the last goes. Moving a layer or changing its keyframes shows without a reload; its shape, border, volume and timing reload the preview when the finger lifts. |
+| `feature.videoeditor` (the Layer tool, `MediaLayerPanel`, the timeline) | Layer in the tools picks a video or photo; its panel has Volume for a video with sound, Shape, Border and Animate. Its bar on the timeline is yellow, and says so when its file is missing. |
+
 **Waiting on a device:** the tests in `app/src/androidTest` (`TimestampProbeTest`, `ExportSmokeTest`,
 `FrameGrabberTest`, `MediaProbeDeviceTest`, `GallerySaverTest`, which saves photos as well as videos) need an emulator
 or a phone. The CI job runs them, but GitHub hasn't started any job for this repository yet: it reports that the
@@ -357,6 +369,7 @@ The probe checks exactly that; if it fails, that function is the one place to ch
 - **Clip keyframes (M16, video):** zoom and pan on the preview with camera-move presets, and keyframes for a clip's
   framing, look and volume.
 - **Speed ramps (M17, video):** speed keyframes on a clip, set at the playhead, and six one-tap ramps.
+- **Picture-in-picture (M18, video):** videos and photos laid over the video, framed and bordered, moving as overlays do.
 
 ### Photo
 - **Editing:** crop (free, 1:1, 4:5, 9:16, 16:9), rotate in 90° steps and flip. The same filter presets and sliders
@@ -507,8 +520,11 @@ After each milestone, `assembleDebug`, the unit tests and lint must pass before 
   - Speed keyframes in the core: the ramp's spans, timeline math that follows them, presets and edits.
   - Ramps played by Media3 in the preview and in exports, with volume keyframes in step.
   - The Speed panel with ramps and reset, and ramped clips on the timeline.
+- **M18 Picture-in-picture:** built (see Status); a try on a phone comes next.
+  - Media layers in the core: the model, sizes, framing, places at every moment, timing edits and missing files.
+  - Layers composited by Media3 in the preview and in exports, each in a track of its own, with their sound.
+  - The Layer tool, the layer panel, and layers on the timeline.
 - **Next, as planned with the owner, one milestone at a time:**
-  - M18 Picture-in-picture: a video over the video.
   - M19 Voice-over: recorded in the editor, over the video.
 
 ## Verification
@@ -534,6 +550,8 @@ After each milestone, `assembleDebug`, the unit tests and lint must pass before 
     clip, dip the volume under a moment, then export and compare with the preview.
   - Speed ramps: a hero ramp on a sprint finish, bullet time on a tennis shot, a ramp made by hand with three
     keyframes, then export and compare with the preview, sound included.
+  - Picture-in-picture: a reaction video in a round frame over a match point, a photo of the scoreboard that slides
+    in, a layer that moves across with keyframes, then export and compare with the preview, sound included.
 
 ## Risks and mitigations
 - **No device or emulator in the build container:** video behavior is checked by the CI emulator tests and on a real

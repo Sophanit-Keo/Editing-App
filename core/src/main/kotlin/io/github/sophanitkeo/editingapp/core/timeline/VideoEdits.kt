@@ -9,6 +9,7 @@ import io.github.sophanitkeo.editingapp.core.model.FrozenFrame
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
 import io.github.sophanitkeo.editingapp.core.model.MediaKind
+import io.github.sophanitkeo.editingapp.core.model.MediaOverlay
 import io.github.sophanitkeo.editingapp.core.model.MusicTrack
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.Player
@@ -349,13 +350,34 @@ object VideoEdits {
         )
     }
 
+    /**
+     * Shows an overlay from [startUs] to [endUs], kept inside the timeline. A video layer also keeps to its file: its
+     * start, dragged, goes back no further than the file's beginning, and its end goes no further than the file's end.
+     */
     fun setOverlayTiming(project: VideoProject, overlayId: String, startUs: Long, endUs: Long): VideoProject {
         val overlay = project.overlays.find { it.id == overlayId } ?: return project
         val total = project.durationUs
         if (total <= 0) return project
         val minLength = min(MIN_OVERLAY_DURATION_US, total)
-        val start = startUs.coerceIn(0, total - minLength)
-        val end = endUs.coerceIn(start + minLength, total)
+        var start = startUs.coerceIn(0, total - minLength)
+        var end = endUs.coerceIn(start + minLength, total)
+        if (overlay is MediaOverlay && overlay.isVideo) {
+            val startDragged = endUs == overlay.endUs && startUs != overlay.startUs
+            val endDragged = startUs == overlay.startUs && endUs != overlay.endUs
+            when {
+                startDragged -> {
+                    end = overlay.endUs
+                    val earliest = max(0, overlay.startUs - overlay.trimStartUs)
+                    start = startUs.coerceIn(earliest, max(earliest, end - minLength))
+                }
+                endDragged -> {
+                    start = overlay.startUs
+                    val latest = min(total, start + overlay.maxLengthUs).coerceAtLeast(start + 1)
+                    end = endUs.coerceIn(min(start + minLength, latest), latest)
+                }
+                else -> end = min(end, start + overlay.maxLengthUs).coerceAtLeast(start + 1)
+            }
+        }
         return updateOverlay(project, overlay.withTiming(start, end))
     }
 

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Landscape
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.Route
@@ -70,6 +71,7 @@ import androidx.compose.ui.zIndex
 import io.github.sophanitkeo.editingapp.R
 import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
 import io.github.sophanitkeo.editingapp.core.model.ImageOverlay
+import io.github.sophanitkeo.editingapp.core.model.MediaOverlay
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.PhotoProject
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
@@ -381,6 +383,8 @@ private fun kindIcon(overlay: OverlayItem): ImageVector = when (overlay) {
     is RouteOverlay -> if (overlay.style == RouteStyle.ELEVATION) Icons.Filled.Landscape else Icons.Filled.Map
     is RouteStickerOverlay -> Icons.Filled.Route
     is ImageOverlay -> if (overlay.cutOut) Icons.Filled.Person else Icons.Filled.Photo
+    // Photos don't have these, but a project could, from a newer version of the app.
+    is MediaOverlay -> if (overlay.isVideo) Icons.Filled.Movie else Icons.Filled.Photo
 }
 
 private val RowHeight = 52.dp

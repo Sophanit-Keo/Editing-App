@@ -6,6 +6,7 @@ import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.sophanitkeo.editingapp.core.model.ImageOverlay
+import io.github.sophanitkeo.editingapp.core.model.MediaOverlay
 import io.github.sophanitkeo.editingapp.core.model.PhotoProject
 import io.github.sophanitkeo.editingapp.core.model.Project
 import io.github.sophanitkeo.editingapp.core.model.Sport
@@ -213,6 +214,7 @@ class HomeViewModel(
                     clip.frozenFrom?.let { add(it.uri) }
                 }
                 project.music?.let { add(it.uri) }
+                project.overlays.forEach { if (it is MediaOverlay) add(it.uri) }
             }
             is PhotoProject -> buildSet {
                 add(project.sourceUri)

@@ -28,6 +28,7 @@ personal API key, the app fetches your watch activities from Garmin to show thei
 | Keyframes and animations | **Built and unit-tested.** Every overlay on a video can move: add keyframes at the playhead with the button by the time, move, size, turn or fade the overlay there, and it goes from one to the next linearly, easing in, easing out, smoothly, or holding until the next. Keyframes show as diamonds on the timeline. An Animate tab on each overlay gives it an animation in and out (fade, slides, pop, zoom, spin, and typewriter for text), a movement that repeats (pulse, float, swing, shake) and its opacity; the preview plays them as you pick them. Exports draw them with the same code. Not yet tried on a phone. |
 | Zoom, pan and clip keyframes | **Built and unit-tested.** Zoom on a selected clip: pinch and drag the picture on the preview, or use the slider, to zoom in up to 5× and choose what's in the middle; or tap Zoom in, Zoom out or a pan for a slow camera move across the whole clip. Keyframes make it move while the clip plays, and the look and the volume get keyframes the same way: a filter that changes partway through, or sound that fades down under a moment and back up. The keyframe buttons and the diamonds on the clip work as they do for overlays. The preview follows a finger on the picture without reloading. Not yet tried on a phone. |
 | Speed ramps | **Built and unit-tested.** A clip's speed can change while it plays. Tap Hero or Bullet time to slow down around the moment at the playhead and speed back up, or Fast start, Fast end, Slow finish or Montage; or add speed keyframes and set a speed at each, from 0.125× to 4×, easing from one to the next. As the speed changes, the frame under the playhead stays put. The preview and exports play the same ramp, the sound slowing down and speeding up with the picture, and the clip's bar shows its range, such as 0.3×–1×. Not yet tried on a phone. |
+| Picture-in-picture | **Built and unit-tested.** Tap Layer to put another video or photo over the video, from the playhead: a video for as long as it plays, a photo for three seconds. Move, size and turn it with your fingers, and give it keyframes and animations as any overlay; frame it with square, rounded or round corners and a border; set its volume. Its bar on the timeline sets when it shows, and dragging the bar's start keeps its footage where it is in the video. The preview and exports lay it over the video with Media3's compositor, under the text, scores and stats. Not yet tried on a phone. |
 | Open-source licenses | **Done.** Settings lists every font, song, library and service the app ships, with its license. |
 | Trying it on a phone | **Next.** The app hasn't run on a real phone yet: [docs/PHONE_TEST.md](docs/PHONE_TEST.md) is the checklist. |
 
@@ -77,6 +78,10 @@ Three frames of a route GIF, read back from the saved file: <img src="app/src/te
 | Speed | Speed ramp |
 |---|---|
 | <img src="app/src/test/screenshots/video_editor_speed.png" width="240" alt="The Speed panel of a clip at a quarter of its speed: the slider, the speeds, the ramps, and how slow it stays smooth"> | <img src="app/src/test/screenshots/video_editor_speed_ramp.png" width="240" alt="A hero ramp on a rally: 0.3 times at the playhead, four diamonds on the clip's bar, which reads 0.3× to 1×"> |
+
+| Picture-in-picture |
+|---|
+| <img src="app/src/test/screenshots/video_editor_layer.png" width="240" alt="A video layer selected over the rally, top right: its box with handles (on a phone its video plays inside it), a yellow Video layer bar on the timeline, and its panel open on Volume, with Shape, Border and Animate"> |
 
 Every reference screenshot is in [app/src/test/screenshots](app/src/test/screenshots).
 
@@ -137,6 +142,12 @@ Every reference screenshot is in [app/src/test/screenshots](app/src/test/screens
   freeze frames all follow the ramp. Six ramps come ready-made: hero and bullet time slow down around a moment and
   speed back up, fast start and fast end, a slow finish, and a montage that goes fast and slow by turns. A ramp can't
   make a clip shorter than the shortest a clip can be, and a replay plays at its own speed.
+- **Picture-in-picture layers:** a video or photo over the video that moves, turns, fades and animates as the other
+  overlays do. A video layer plays the part of its file from where it starts, for no longer than the rest of the file;
+  dragging its start on the timeline leaves its footage where it is in the video. At scale 1 its long edge is half the
+  canvas's short edge, as a photo layer's is, and its frame can be square, rounded or round, with a border. The plan
+  gives each layer the size to draw it at, no larger than its file, and where it goes at every moment, in the terms of
+  Media3's compositor. A layer whose file is missing is left out until it's back.
 - **Photo layers:** a photo's overlays in drawing order, each of which can move to another place, be hidden or be
   locked in place, in one undo step. Other photos added as layers are placed a little apart when several come at once,
   cropped with the photo's own crop shapes (a circle crops square), framed or cut out to the person in them, and keep

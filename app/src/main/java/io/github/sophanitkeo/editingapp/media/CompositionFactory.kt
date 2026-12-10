@@ -18,6 +18,7 @@ import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
 import io.github.sophanitkeo.editingapp.core.model.MediaKind
+import io.github.sophanitkeo.editingapp.core.render.LayerPlan
 import io.github.sophanitkeo.editingapp.core.render.MusicPlan
 import io.github.sophanitkeo.editingapp.core.render.RenderPlan
 import io.github.sophanitkeo.editingapp.core.render.RenderSegment
@@ -28,7 +29,10 @@ import io.github.sophanitkeo.editingapp.media.audio.MusicGain
 import io.github.sophanitkeo.editingapp.media.effects.ClipFinish
 import io.github.sophanitkeo.editingapp.media.effects.ClipFrames
 import io.github.sophanitkeo.editingapp.media.effects.ClipFraming
+import io.github.sophanitkeo.editingapp.media.effects.LayerCompositor
+import io.github.sophanitkeo.editingapp.media.effects.LayerFrame
 import io.github.sophanitkeo.editingapp.media.effects.LiveClips
+import io.github.sophanitkeo.editingapp.media.effects.LiveLayers
 import io.github.sophanitkeo.editingapp.media.effects.SegmentTimes
 import io.github.sophanitkeo.editingapp.media.effects.TimelineLayer
 import io.github.sophanitkeo.editingapp.media.effects.TimelineOverlay
@@ -43,6 +47,10 @@ enum class Purpose { PREVIEW, EXPORT }
  * Turns the core's [RenderPlan] into a Media3 [Composition]. Preview and export both go through here, so they play
  * the same clips with the same timing, looks and sound. All decisions are already made in the plan; this only maps
  * them onto Media3.
+ *
+ * A plan with picture-in-picture layers has a sequence for each of them, which Media3's compositor lays over the main
+ * video (see [LayerCompositor]). Its sequences go: a clear still that times the compositor's output, the layers from
+ * the top down, the main video, and the song. Without layers there's no compositor: the main video and the song.
  */
 @OptIn(UnstableApi::class)
 object CompositionFactory {
@@ -54,12 +62,15 @@ object CompositionFactory {
      * @param timelineLayer drawn over the finished frames, following the timeline: scoreboards, clocks, text.
      * @param liveClips where the clips' colors, vignettes, framing and transitions are read for each frame, for a
      *   preview whose looks, framing and transitions change while it plays. Without it, the plan's are fixed.
+     * @param liveLayers where the layers' places are read for each frame, for a preview whose layers move while it
+     *   plays. Without it, the plan's are fixed.
      */
     fun create(
         plan: RenderPlan,
         purpose: Purpose,
         timelineLayer: TimelineLayer? = null,
         liveClips: LiveClips? = null,
+        liveLayers: LiveLayers? = null,
     ): Composition {
         require(plan.segments.isNotEmpty()) { "A composition needs at least one clip" }
         val items = plan.segments.map { item(plan, it, purpose) }
@@ -67,17 +78,28 @@ object CompositionFactory {
         // the effects find a frame's clip from its time, using the clip lengths Media3 works out itself.
         val times = SegmentTimes.ofDurations(items.map(::presentationDurationUs))
         val effects = videoEffects(plan, ClipFrames(plan, times, liveClips))
-        val main = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_VIDEO))
+        val main = EditedMediaItemSequence.Builder(AUDIO_AND_VIDEO)
             .addItems(
                 items.mapIndexed { i, item ->
                     item.buildUpon().setEffects(Effects(audioProcessors(plan.segments[i]), effects)).build()
                 },
             )
             .build()
-        val sequences = listOfNotNull(main, plan.music?.let(::musicSequence))
+        val layers = plan.layers
+        val sequences = buildList {
+            if (layers.isNotEmpty()) {
+                add(clockSequence(plan, purpose))
+                layers.asReversed().forEach { add(layerSequence(plan, it, purpose)) }
+            }
+            add(main)
+            plan.music?.let(::musicSequence)?.let(::add)
+        }
         val builder = Composition.Builder(sequences)
             // Phones record HDR video by default now; social apps and most screens expect SDR.
             .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
+        if (layers.isNotEmpty()) {
+            builder.setVideoCompositorSettings(LayerCompositor(plan.width, plan.height, layers, liveLayers))
+        }
         if (timelineLayer != null) {
             val overlay = OverlayEffect(listOf(TimelineOverlay(timelineLayer)))
             builder.setEffects(Effects(emptyList(), listOf(overlay)))
@@ -161,6 +183,80 @@ object CompositionFactory {
         if (frames.hasFinish) add(ClipFinish(plan.background, frames::finishAt))
     }
 
+    /**
+     * A clear still as long as the video: the compositor's first input. The compositor makes a frame of video for
+     * each frame of its first input, so this gives the video a steady frame rate, whatever the clips and layers have;
+     * and it draws its first input on top, where this shows nothing. Like every sequence with video here, it has
+     * sound too, silent, as the player's first sequence, which plays the mixed sound, needs.
+     */
+    private fun clockSequence(plan: RenderPlan, purpose: Purpose): EditedMediaItemSequence {
+        // A frame's worth longer than the video, so the main video's last frame is never left out.
+        val durationMs = Util.usToMs(plan.durationUs) + 1
+        val mediaItem = MediaItem.Builder()
+            .setUri(CLOCK_URI)
+            .setMediaId(CLOCK_ID)
+            .setImageDurationMs(durationMs)
+            .setMimeType(if (purpose == Purpose.PREVIEW) MimeTypes.APPLICATION_EXTERNALLY_LOADED_IMAGE else MimeTypes.IMAGE_PNG)
+            .build()
+        val clock = EditedMediaItem.Builder(mediaItem)
+            .setDurationUs(Util.msToUs(durationMs))
+            .setFrameRate(imageFrameRate(plan, purpose))
+            .build()
+        return EditedMediaItemSequence.Builder(AUDIO_AND_VIDEO).addItem(clock).build()
+    }
+
+    /**
+     * A layer's own track: nothing until it starts, then its video or photo, framed by [LayerFrame], then nothing to
+     * the end of the video. The compositor goes on showing a track's last frame once it ends, so each layer's track
+     * lasts as long as the video, and the compositor hides it outside its time. Its sound is silent but for its
+     * video's, like the main video's.
+     */
+    private fun layerSequence(plan: RenderPlan, layer: LayerPlan, purpose: Purpose): EditedMediaItemSequence {
+        val builder = EditedMediaItemSequence.Builder(AUDIO_AND_VIDEO)
+        if (layer.startUs > 0) builder.addGap(layer.startUs)
+        builder.addItem(layerItem(plan, layer, purpose))
+        val afterUs = plan.durationUs - layer.endUs
+        if (afterUs > 0) builder.addGap(afterUs)
+        return builder.build()
+    }
+
+    /** A layer's video, the part of it that shows, or its photo, for as long as it shows. */
+    private fun layerItem(plan: RenderPlan, layer: LayerPlan, purpose: Purpose): EditedMediaItem {
+        val overlay = layer.overlay
+        val photoMs = Util.usToMs(layer.lengthUs).coerceAtLeast(1)
+        val mediaItem = MediaItem.Builder()
+            .setUri(overlay.uri)
+            .setMediaId(overlay.id)
+            .apply {
+                if (overlay.isVideo) {
+                    setClippingConfiguration(clipping(layer.sourceStartUs, layer.sourceEndUs))
+                } else {
+                    setImageDurationMs(photoMs)
+                    // Like the main video's stills (see PreviewImages).
+                    if (purpose == Purpose.PREVIEW) setMimeType(MimeTypes.APPLICATION_EXTERNALLY_LOADED_IMAGE)
+                }
+            }
+            .build()
+        val audio: List<AudioProcessor> =
+            if (overlay.hasSound && overlay.volume < 1f) listOf(GainProcessor(ConstantGain(overlay.volume))) else emptyList()
+        val frame = LayerFrame(layer.look, layer.drawnSize.width, layer.drawnSize.height)
+        val builder = EditedMediaItem.Builder(mediaItem)
+            // As for the main video: a video's full length, before clipping.
+            .setDurationUs(if (overlay.isVideo) overlay.sourceDurationUs.coerceAtLeast(1) else Util.msToUs(photoMs))
+            .setEffects(Effects(audio, listOf(frame)))
+        if (!overlay.hasSound) builder.setRemoveAudio(true)
+        if (!overlay.isVideo) {
+            builder.setFrameRate(imageFrameRate(plan, purpose))
+        } else if (purpose == Purpose.EXPORT) {
+            builder.setFrameRate(plan.maxFrameRate)
+        }
+        return builder.build()
+    }
+
+    /** How many frames a second a still plays at. */
+    private fun imageFrameRate(plan: RenderPlan, purpose: Purpose): Int =
+        if (purpose == Purpose.EXPORT) plan.maxFrameRate else PREVIEW_IMAGE_FRAME_RATE
+
     /** The song as back-to-back pieces covering the timeline, each with the fades of its part of the timeline. */
     private fun musicSequence(music: MusicPlan): EditedMediaItemSequence? {
         val pieces = music.pieces
@@ -177,6 +273,14 @@ object CompositionFactory {
         }
         return EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO)).addItems(items).build()
     }
+
+    /** The clear still behind [clockSequence]: a 2×2 PNG, clear all over. */
+    internal const val CLOCK_URI: String =
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAC0lEQVR42mNgQAcAABIAAeRVjecAAAAASUVORK5CYII="
+
+    private const val CLOCK_ID = "clock"
+
+    private val AUDIO_AND_VIDEO = setOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_VIDEO)
 
     private fun clipping(startUs: Long, endUs: Long): MediaItem.ClippingConfiguration =
         MediaItem.ClippingConfiguration.Builder()

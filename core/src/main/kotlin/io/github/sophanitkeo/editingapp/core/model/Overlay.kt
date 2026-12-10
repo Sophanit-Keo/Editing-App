@@ -285,6 +285,69 @@ data class ImageOverlay(
     }
 }
 
+/**
+ * A video or photo over the main video, picture-in-picture. It moves, turns, fades and animates like any overlay, and
+ * is shaped and bordered like a photo layer. A video plays its file from [trimStartUs] for as long as it shows, with
+ * its sound at [volume]. A photo shows for as long as it's on.
+ *
+ * At scale 1, its long edge, border included, is half the canvas's short edge (see `render.MediaLayers`). It goes on
+ * videos only: other photos on a photo are [ImageOverlay]s.
+ */
+@Serializable
+@SerialName("media")
+data class MediaOverlay(
+    override val id: String,
+    override val startUs: Long,
+    override val endUs: Long,
+    override val transform: Transform = Transform(),
+    val uri: String,
+    val kind: MediaKind,
+    /** Facts about the file: its size, how it's turned upright, and whether it has sound. */
+    val media: MediaInfo,
+    /** The video's full length. 0 for a photo. */
+    val sourceDurationUs: Long = 0,
+    /** Where in the video it starts playing. 0 for a photo. */
+    val trimStartUs: Long = 0,
+    /** The volume of its sound, from 0, muted, to 1. */
+    val volume: Float = 1f,
+    /** Its frame's shape. A circle shows the middle square of the picture. */
+    val shape: ImageShape = ImageShape.RECTANGLE,
+    /** A border around it, as a share of the picture's short edge: 0 for none, up to [ImageOverlay.MAX_BORDER]. */
+    val border: Float = 0f,
+    val borderColor: Rgba = Rgba.WHITE,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) override val motion: Motion = Motion.NONE,
+) : OverlayItem {
+    val isVideo: Boolean get() = kind == MediaKind.VIDEO
+
+    /** Whether its sound plays: a video with sound, not muted. */
+    val hasSound: Boolean get() = isVideo && media.hasAudio && volume > 0f
+
+    /** The longest it can show for: the rest of its video after [trimStartUs], or any length for a photo. */
+    val maxLengthUs: Long get() = if (isVideo) (sourceDurationUs - trimStartUs).coerceAtLeast(0) else Long.MAX_VALUE
+
+    /** The moment of its video that shows at [timelineUs]. */
+    fun sourceUs(timelineUs: Long): Long = trimStartUs + (timelineUs - startUs)
+
+    /**
+     * Shows it from [startUs] to [endUs]. Moved as a whole, it plays the same footage. When its start is dragged, the
+     * footage stays where it is in the video: it starts later in its file, or earlier. Its keyframes follow as
+     * [Motion.retimed] says.
+     */
+    override fun withTiming(startUs: Long, endUs: Long): MediaOverlay {
+        val startDragged = endUs == this.endUs && startUs != this.startUs
+        val trim = if (isVideo && startDragged) (trimStartUs + startUs - this.startUs).coerceAtLeast(0) else trimStartUs
+        return copy(
+            startUs = startUs,
+            endUs = endUs,
+            trimStartUs = trim,
+            motion = motion.retimed(this.startUs, this.endUs, startUs, endUs),
+        )
+    }
+
+    override fun withTransform(transform: Transform) = copy(transform = transform)
+    override fun withMotion(motion: Motion) = copy(motion = motion)
+}
+
 /** How a photo layer is framed. */
 @Serializable
 enum class ImageShape {

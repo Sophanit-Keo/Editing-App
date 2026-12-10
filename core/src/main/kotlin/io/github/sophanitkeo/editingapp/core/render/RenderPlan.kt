@@ -10,6 +10,7 @@ import io.github.sophanitkeo.editingapp.core.model.Framing
 import io.github.sophanitkeo.editingapp.core.model.Key
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.MediaKind
+import io.github.sophanitkeo.editingapp.core.model.MediaOverlay
 import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
 import io.github.sophanitkeo.editingapp.core.model.Quality
 import io.github.sophanitkeo.editingapp.core.model.RectF
@@ -41,6 +42,8 @@ data class RenderPlan(
     val maxFrameRate: Int,
     val videoBitrateBps: Int,
     val codec: VideoCodec,
+    /** Videos and photos over the main video, picture-in-picture, bottom to top. */
+    val layers: List<LayerPlan> = emptyList(),
 )
 
 /** One clip of the main track. */
@@ -228,6 +231,7 @@ object RenderPlanner {
             maxFrameRate = settings.frameRate.fps,
             videoBitrateBps = ExportMath.videoBitrateBps(size, settings.frameRate.fps, settings.quality, settings.codec),
             codec = settings.codec,
+            layers = project.overlays.filterIsInstance<MediaOverlay>().mapNotNull { LayerPlan.of(it, size, total) },
         )
     }
 

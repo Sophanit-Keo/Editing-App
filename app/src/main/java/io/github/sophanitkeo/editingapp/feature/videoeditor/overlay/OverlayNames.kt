@@ -4,6 +4,7 @@ import android.content.res.Resources
 import io.github.sophanitkeo.editingapp.R
 import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
 import io.github.sophanitkeo.editingapp.core.model.ImageOverlay
+import io.github.sophanitkeo.editingapp.core.model.MediaOverlay
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
 import io.github.sophanitkeo.editingapp.core.model.RouteOverlay
@@ -29,6 +30,7 @@ object OverlayNames {
         is RouteOverlay -> resources.getString(routeRes(overlay.style))
         is RouteStickerOverlay -> resources.getString(R.string.overlay_route_sticker)
         is ImageOverlay -> resources.getString(if (overlay.cutOut) R.string.overlay_image_cut_out else R.string.overlay_image)
+        is MediaOverlay -> resources.getString(if (overlay.isVideo) R.string.overlay_video_layer else R.string.overlay_photo_layer)
     }
 
     /**

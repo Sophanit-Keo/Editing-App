@@ -172,6 +172,7 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val exportState by viewModel.exportState.collectAsStateWithLifecycle()
     val previewState by viewModel.previewState.collectAsStateWithLifecycle()
+    val player by viewModel.player.collectAsStateWithLifecycle()
     val playhead = viewModel.playheadUs.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val resources = LocalResources.current
@@ -186,6 +187,9 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
     val pickMedia = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(MAX_ADDED_ITEMS),
     ) { uris -> viewModel.addMedia(uris) }
+    val pickLayer = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri?.let(viewModel::addLayer)
+    }
     // Songs of the user's own come from the system's file picker, which needs no permission and lets the app keep
     // access.
     val pickMusic = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -398,6 +402,9 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
                 onAdd = {
                     pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                 },
+                onLayer = {
+                    pickLayer.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                },
                 onSplit = viewModel::split,
                 onReplay = viewModel::insertReplay,
                 onFreeze = viewModel::insertFreezeFrame,
@@ -451,6 +458,8 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
             ),
             overlayPanel = OverlayPanelActions(
                 onUpdate = viewModel::updateOverlay,
+                onChange = viewModel::changeOverlay,
+                onChangeFinished = viewModel::finishContinuousEdit,
                 onDelete = viewModel::deleteSelectedOverlay,
                 onDone = { viewModel.selectOverlay(null) },
                 onScorePoint = { viewModel.scorePoint(it) },
@@ -519,7 +528,7 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
                 onDone = viewModel::closePanel,
             ),
         ),
-        preview = { modifier -> PlayerView(viewModel.player, modifier) },
+        preview = { modifier -> PlayerView(player, modifier) },
         overlayRenderer = overlayRenderer,
         units = units,
     )
@@ -727,7 +736,7 @@ fun VideoEditorContent(
                     onTrim = actions.onTrim,
                     onTrimEnd = actions.onTrimEnd,
                     onMoveClip = actions.onMoveClip,
-                    overlayBars = rememberOverlayBars(project),
+                    overlayBars = rememberOverlayBars(project, state.missingMedia),
                     selectedOverlayId = state.selectedOverlayId,
                     overlayActions = actions.overlayBars,
                     music = rememberMusicBar(project, missing = state.musicMissing),
@@ -924,6 +933,7 @@ private fun WorkIndicator(work: EditorWork?) {
     val label = stringResource(
         when (work) {
             EditorWork.ADDING_MEDIA -> R.string.editor_adding
+            EditorWork.ADDING_LAYER -> R.string.editor_adding_layer
             EditorWork.FREEZING_FRAME -> R.string.editor_freezing
             EditorWork.ADDING_MUSIC -> R.string.editor_adding_music
             EditorWork.RELINKING -> R.string.editor_relinking

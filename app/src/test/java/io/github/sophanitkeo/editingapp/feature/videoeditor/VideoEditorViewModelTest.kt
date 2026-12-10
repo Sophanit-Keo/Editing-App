@@ -31,6 +31,7 @@ import io.github.sophanitkeo.editingapp.core.model.LoopAnimation
 import io.github.sophanitkeo.editingapp.core.model.LoopKind
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
 import io.github.sophanitkeo.editingapp.core.model.MediaKind
+import io.github.sophanitkeo.editingapp.core.model.MediaOverlay
 import io.github.sophanitkeo.editingapp.core.model.Motion
 import io.github.sophanitkeo.editingapp.core.model.MusicTrack
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
@@ -120,7 +121,7 @@ import kotlin.math.abs
 
 /** Stands in for the Media3 preview: records what the editor asks of it. */
 private class FakePreview : ProjectPreview {
-    override val player: Player? = null
+    override val player: StateFlow<Player?> = MutableStateFlow(null)
     val mutableState = MutableStateFlow(PreviewState(isReady = true))
     override val state: StateFlow<PreviewState> = mutableState
     override var positionUs: Long = 0
@@ -1045,6 +1046,112 @@ class VideoEditorViewModelTest {
         advanceUntilIdle()
         assertEquals(listOf("p1"), exportQueue.started)
     }
+
+    // ---- Picture-in-picture layers ---------------------------------------------------------------
+
+    @Test
+    fun `a picked video becomes a layer from the playhead, for as long as it plays, and is selected`() = runTest(dispatcher) {
+        val v = Uri.parse("content://media/v")
+        probed = mapOf(v to ProbedMedia(v.toString(), MediaKind.VIDEO, 5_000_000, MediaInfo(1280, 720, hasAudio = true), null))
+        val placed = mutableListOf<String>()
+        val vm = editor(placeNew = { _, overlay -> overlay.also { placed += it.id } })
+        vm.selectClip("a")
+        vm.moveTo(2_000_000)
+
+        vm.addLayer(v)
+        advanceUntilIdle()
+
+        val layer = vm.overlays.single() as MediaOverlay
+        assertEquals(v.toString(), layer.uri)
+        assertTrue(layer.isVideo)
+        assertEquals(2_000_000L to 7_000_000L, layer.timing())
+        assertEquals(5_000_000L, layer.sourceDurationUs)
+        assertEquals(MediaInfo(1280, 720, hasAudio = true), layer.media)
+        assertEquals(listOf(layer.id), placed)
+        assertEquals(layer.id, vm.uiState.value.selectedOverlayId)
+        assertNull(vm.uiState.value.selectedClipId)
+        assertEquals(listOf(v), kept)
+        assertNull(vm.uiState.value.work)
+
+        vm.undo()
+        assertTrue(vm.overlays.isEmpty())
+    }
+
+    @Test
+    fun `a picked photo shows as a layer for the usual time`() = runTest(dispatcher) {
+        val photo = Uri.parse("content://media/photo")
+        probed = mapOf(photo to ProbedMedia(photo.toString(), MediaKind.IMAGE, 0, MediaInfo(4000, 3000), null))
+        val vm = editor()
+        vm.moveTo(15_000_000)
+
+        vm.addLayer(photo)
+        advanceUntilIdle()
+
+        val layer = vm.overlays.single() as MediaOverlay
+        assertFalse(layer.isVideo)
+        // Moved back so all of it fits before the end, at 17 s.
+        assertEquals(14_000_000L to 17_000_000L, layer.timing())
+    }
+
+    @Test
+    fun `a file that can't be read adds no layer, and says so`() = runTest(dispatcher) {
+        val vm = editor()
+
+        vm.addLayer(Uri.parse("content://media/broken"))
+        advanceUntilIdle()
+
+        assertTrue(vm.overlays.isEmpty())
+        assertTrue(kept.isEmpty())
+        assertEquals(EditorMessage.AddFailed, vm.messageFlow.first())
+        assertNull(vm.uiState.value.work)
+    }
+
+    @Test
+    fun `a layer's sliders change it as they move, in one undo step`() = runTest(dispatcher) {
+        val layer = MediaOverlay(
+            id = "l",
+            startUs = 0,
+            endUs = 4_000_000,
+            uri = "content://media/l",
+            kind = MediaKind.VIDEO,
+            media = MediaInfo(1280, 720, hasAudio = true),
+            sourceDurationUs = 4_000_000,
+        )
+        val vm = editor(saved = project.copy(overlays = listOf(layer)))
+        vm.selectOverlay("l")
+
+        vm.changeOverlay(layer.copy(volume = 0.8f))
+        vm.changeOverlay(layer.copy(volume = 0.4f))
+        assertEquals(0.4f, (vm.overlays.single() as MediaOverlay).volume)
+        // Mid-gesture, the preview waits for the finger to lift.
+        val shownBefore = preview.shown.size
+        assertFalse(vm.uiState.value.canUndo)
+        vm.finishContinuousEdit()
+        advanceUntilIdle()
+        assertEquals(shownBefore + 1, preview.shown.size)
+
+        vm.undo()
+        assertEquals(1f, (vm.overlays.single() as MediaOverlay).volume)
+    }
+
+    @Test
+    fun `a layer whose file is missing is marked, left out of the preview, and keeps the video from exporting`() =
+        runTest(dispatcher) {
+            val layer = MediaOverlay(
+                id = "l",
+                startUs = 0,
+                endUs = 3_000_000,
+                uri = "content://media/gone-layer",
+                kind = MediaKind.IMAGE,
+                media = MediaInfo(4000, 3000),
+            )
+            gone += layer.uri
+            val vm = editor(saved = project.copy(overlays = listOf(layer)))
+
+            assertEquals(setOf(layer.uri), vm.uiState.value.missingMedia)
+            assertEquals(setOf(layer.uri), preview.missing)
+            assertEquals(EditorMessage.MediaMissing(1), vm.messageFlow.first())
+        }
 
     // ---- Overlays -------------------------------------------------------------------------------
 

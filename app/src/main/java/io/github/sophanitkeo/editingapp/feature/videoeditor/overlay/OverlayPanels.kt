@@ -64,6 +64,7 @@ import io.github.sophanitkeo.editingapp.core.model.FinalSetFormat
 import io.github.sophanitkeo.editingapp.core.model.FontId
 import io.github.sophanitkeo.editingapp.core.model.ImageOverlay
 import io.github.sophanitkeo.editingapp.core.model.MatchResult
+import io.github.sophanitkeo.editingapp.core.model.MediaOverlay
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.Player
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
@@ -114,6 +115,9 @@ import kotlin.math.roundToLong
 class OverlayPanelActions(
     /** A new version of the selected overlay: same ID, new text, style or settings. */
     val onUpdate: (OverlayItem) -> Unit = {},
+    /** Like [onUpdate], as a slider moves: one undo step with the moves after it, until [onChangeFinished]. */
+    val onChange: (OverlayItem) -> Unit = {},
+    val onChangeFinished: () -> Unit = {},
     val onDelete: () -> Unit = {},
     val onDone: () -> Unit = {},
     val onScorePoint: (Player) -> Unit = {},
@@ -190,6 +194,7 @@ private fun PanelFor(overlay: OverlayItem, context: OverlayContext, actions: Ove
         is StickerOverlay -> StickerPanel(overlay, actions, modifier)
         is RouteOverlay -> RoutePanel(overlay, actions, modifier)
         is RouteStickerOverlay -> RouteStickerPanel(overlay, context.activity?.summary, actions, modifier)
+        is MediaOverlay -> MediaLayerPanel(overlay, actions, modifier)
         // Photos are added and changed in the photo editor, which has a panel of its own for them.
         is ImageOverlay -> OverlayPanelFrame(
             tabs = listOf(R.string.panel_tab_photo),

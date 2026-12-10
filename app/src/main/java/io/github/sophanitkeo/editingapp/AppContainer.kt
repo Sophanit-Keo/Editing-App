@@ -9,6 +9,7 @@ import androidx.core.net.toUri
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.ExportException
 import io.github.sophanitkeo.editingapp.core.activity.ActivityTrack
+import io.github.sophanitkeo.editingapp.core.model.MediaOverlay
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.render.OverlayTimeline
 import io.github.sophanitkeo.editingapp.core.render.RenderPlan
@@ -177,9 +178,13 @@ class AppContainer(context: Context) {
 
     private val workDir = File(appContext.cacheDir, "exports")
 
-    /** What's drawn over an exported video, or null when there's nothing. [track] is the linked activity's data. */
+    /**
+     * What's drawn over an exported video, or null when there's nothing. [track] is the linked activity's data. Video
+     * and photo layers aren't drawn here: Media3's compositor lays them over the video first (see LayerCompositor).
+     */
     private fun overlayLayer(project: VideoProject, track: ActivityTrack?): TimelineLayer? {
-        val timeline = OverlayTimeline(project, track)
+        val drawn = project.copy(overlays = project.overlays.filterNot { it is MediaOverlay })
+        val timeline = OverlayTimeline(drawn, track)
         return if (timeline.hasContent) OverlayTimelineLayer(timeline, overlayRenderer()) else null
     }
 

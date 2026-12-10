@@ -5,10 +5,13 @@ import androidx.annotation.OptIn
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import io.github.sophanitkeo.editingapp.core.model.Framing
+import io.github.sophanitkeo.editingapp.core.model.Motion
+import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.render.RenderPlan
 import io.github.sophanitkeo.editingapp.core.render.RenderPlanner
 import io.github.sophanitkeo.editingapp.media.effects.LiveClips
+import io.github.sophanitkeo.editingapp.media.effects.LiveLayers
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 
@@ -17,8 +20,8 @@ import java.io.File
  * Times are timeline microseconds. Use from the main thread only.
  */
 interface ProjectPreview {
-    /** What to show on screen, or null when nothing can be shown (in tests). */
-    val player: Player?
+    /** What to show on screen, which can change from one project to the next. Null when there's nothing (in tests). */
+    val player: StateFlow<Player?>
 
     val state: StateFlow<PreviewState>
 
@@ -27,14 +30,15 @@ interface ProjectPreview {
 
     /**
      * Shows [project], starting at [positionUs]. Projects that would look and sound the same aren't reloaded, and
-     * new looks, framing and transitions show without reloading (see [update]). Clips whose file is in [missing]
-     * play as a stand-in, so the rest of the project still plays, and a missing song is left out.
+     * new looks, framing, transitions and layer places show without reloading (see [update]). Clips whose file is in
+     * [missing] play as a stand-in, so the rest of the project still plays, and a missing song or layer is left out.
      */
     fun show(project: VideoProject, positionUs: Long, missing: Set<String> = emptySet())
 
     /**
      * Shows [project] right away if that needs no reload: when it looks and sounds the same as what's shown, or
-     * differs only in its clips' looks, framing and transitions, which change while the same project plays. False
+     * differs only in its clips' looks, framing and transitions, or where its layers are and how they move, which
+     * change while the same project plays. False
      * when it needs [show]: to show it at all, or, for a photo now zoomed in further, to show it sharp.
      */
     fun update(project: VideoProject, missing: Set<String> = emptySet()): Boolean
@@ -65,7 +69,7 @@ enum class PreviewChange {
     /** It looks and sounds the same: nothing to do. */
     NONE,
 
-    /** Only clips' looks, framing or transitions changed: the preview's effects read them live. */
+    /** Only clips' looks, framing or transitions, or layers' places, changed: the preview's effects read them live. */
     LIVE,
 
     /** Anything else: the player loads the project again, which restarts its decoders. */
@@ -92,14 +96,15 @@ enum class PreviewChange {
                     transitionOut = null,
                 )
             },
+            layers = layers.map { it.copy(overlay = it.overlay.copy(transform = Transform(), motion = Motion.NONE)) },
         )
     }
 }
 
 /**
  * The real preview: plans the project at a screen-friendly size and plays it with [PreviewController]. Loading a
- * new composition restarts the decoders, so it happens only when the plan changed in more than its looks, framing
- * and transitions, or a photo is zoomed in further than it was decoded for (see [PreviewImages.zooms]).
+ * new composition restarts the decoders, so it happens only when the plan changed in more than its looks, framing,
+ * transitions and layer places, or a photo is zoomed in further than it was decoded for (see [PreviewImages.zooms]).
  */
 @OptIn(UnstableApi::class)
 class PlayerPreview(context: Context, private val shortEdge: Int = DEFAULT_SHORT_EDGE) : ProjectPreview {
@@ -107,13 +112,14 @@ class PlayerPreview(context: Context, private val shortEdge: Int = DEFAULT_SHORT
     private val images = PreviewImages(context)
     private val controller = PreviewController(context, images)
     private val live = LiveClips()
+    private val liveLayers = LiveLayers()
     private val standIns = StandInImages(File(context.cacheDir, STAND_IN_DIR))
     private var shownPlan: RenderPlan? = null
 
     /** How many times larger than the frame the stills were decoded, at the last load, by address. */
     private var loadedZooms: Map<String, Float> = emptyMap()
 
-    override val player: Player get() = controller.player
+    override val player: StateFlow<Player?> get() = controller.player
     override val state: StateFlow<PreviewState> get() = controller.state
     override val positionUs: Long get() = controller.positionUs
 
@@ -123,8 +129,10 @@ class PlayerPreview(context: Context, private val shortEdge: Int = DEFAULT_SHORT
         if (showWithoutReload(plan)) return
         val zooms = PreviewImages.zooms(plan)
         live.set(plan)
+        liveLayers.set(plan)
         images.setCanvas(plan.width, plan.height, plan.fit, zooms)
-        controller.show(CompositionFactory.create(plan, Purpose.PREVIEW, liveClips = live), positionUs)
+        val composition = CompositionFactory.create(plan, Purpose.PREVIEW, liveClips = live, liveLayers = liveLayers)
+        controller.show(composition, positionUs, layered = plan.layers.isNotEmpty())
         shownPlan = plan
         loadedZooms = zooms
     }
@@ -149,8 +157,9 @@ class PlayerPreview(context: Context, private val shortEdge: Int = DEFAULT_SHORT
             PreviewChange.NONE -> Unit
             PreviewChange.LIVE -> {
                 live.set(plan)
+                liveLayers.set(plan)
                 shownPlan = plan
-                // Playing frames pick up the new looks, framing and transitions; a paused frame is drawn again.
+                // Playing frames pick up the new looks, framing, transitions and places; a paused frame is drawn again.
                 controller.redraw()
             }
             PreviewChange.RELOAD -> return false

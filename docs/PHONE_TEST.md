@@ -132,6 +132,25 @@ deletes its projects.
       when slow. Listen for clicks or crackle as the speed changes. Seek into the slow part and play from there: the
       picture and sound stay in step. Export it: the video is as long as the timeline says, and plays as the preview.
 
+### Picture-in-picture
+- [ ] With nothing selected, tap Layer and pick a video: it appears in the middle, its long side half the canvas's
+      short side, from the playhead, selected, for as long as it lasts or to the end of the video. Its bar on the
+      timeline is yellow and reads Video layer.
+- [ ] Drag, pinch and turn it on the preview: the picture follows your fingers, paused and playing.
+- [ ] Play: the layer plays in step with the video, its sound mixed in. Drag Volume to half while paused, then play.
+- [ ] Shape: Rounded, then Circle, which shows the middle of the picture. Border: drag the slider and pick colors.
+- [ ] Animate: give it a slide in and a fade out, and two keyframes that move it across: the preview plays them.
+- [ ] Drag the start of its bar to the right: it starts later, and the footage at each moment of the video is the
+      same as before. Drag its end past the end of its file: it stops there.
+- [ ] Tap Layer and pick a photo: it shows for three seconds, with Shape, Border and Animate but no Volume.
+- [ ] Put text and stats over a layer: they stay on top of it.
+- [ ] Undo and redo: one step for each slider drag, each shape and each border color.
+- [ ] Delete a layer's video from the gallery and reopen the project: its bar reads Missing: Video layer, the preview
+      plays without it, and Export says a file is missing. Delete the layer: the video exports.
+- [ ] **(device only)** Play a video with two video layers: smooth, without stutter or sound out of step. Seek
+      around while it plays and while paused: every layer shows its moment. Export it: the layers are where the preview
+      shows them, the same size, shape and border, moving the same way, under the text.
+
 ### Look, canvas and music
 - [ ] **(device only)** Look: tap filters and drag Strength and the adjustments while the video is paused. The
       paused frame changes within a moment. Then try it while it plays.

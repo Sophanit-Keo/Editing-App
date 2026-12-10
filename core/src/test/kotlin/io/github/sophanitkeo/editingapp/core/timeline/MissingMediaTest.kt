@@ -14,8 +14,10 @@ import io.github.sophanitkeo.editingapp.core.model.MusicTrack
 import io.github.sophanitkeo.editingapp.core.model.RaceClockConfig
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
 import io.github.sophanitkeo.editingapp.core.model.TextOverlay
+import io.github.sophanitkeo.editingapp.core.photoLayer
 import io.github.sophanitkeo.editingapp.core.project
 import io.github.sophanitkeo.editingapp.core.video
+import io.github.sophanitkeo.editingapp.core.videoLayer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertSame
@@ -78,6 +80,22 @@ class MissingMediaTest {
         val quiet = MissingMedia.withStandIns(split, setOf(song.uri), "file:///cache/missing.png", info)
         assertEquals(split.clips, quiet.clips)
         assertEquals(null, quiet.music)
+    }
+
+    @Test
+    fun `layers' files are played too, and a missing one is left out of the preview`() {
+        val layered = split.copy(
+            overlays = listOf(videoLayer(id = "pip"), TextOverlay("t", 0, SEC, text = "GO"), photoLayer(id = "pic")),
+        )
+        val pip = "content://media/pip"
+        assertEquals(setOf(race, "content://media/b", song.uri, pip, "content://media/pic"), MissingMedia.uris(layered))
+        assertEquals(listOf("pip"), MissingMedia.layers(layered, setOf(pip, race)).map { it.id })
+        assertEquals(emptyList(), MissingMedia.layers(layered, emptySet()))
+
+        val shown = MissingMedia.withStandIns(layered, setOf(pip), "file:///cache/missing.png", MediaInfo(90, 160))
+        assertEquals(listOf("t", "pic"), shown.overlays.map { it.id })
+        assertEquals(layered.clips, shown.clips)
+        assertEquals(layered.music, shown.music)
     }
 
     @Test

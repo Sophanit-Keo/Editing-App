@@ -9,6 +9,7 @@ import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
 import io.github.sophanitkeo.editingapp.core.model.FontId
 import io.github.sophanitkeo.editingapp.core.model.ImageOverlay
+import io.github.sophanitkeo.editingapp.core.model.MediaOverlay
 import io.github.sophanitkeo.editingapp.core.model.Motion
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
 import io.github.sophanitkeo.editingapp.core.model.Rgba
@@ -101,7 +102,8 @@ class OverlayRenderer(
             val pose = item.pose
             // Animations can take an overlay down to nothing: there's nothing to draw then.
             if (pose.opacity <= 0f || pose.transform.scale <= 0f) return@forEach
-            layout(item, scene.sport, target)?.let { drawAt(canvas, it, pose, target) }
+            // Video and photo layers are drawn under the overlays, by the player or the export's compositor.
+            layout(item, scene.sport, target)?.takeUnless { it is MediaLayout }?.let { drawAt(canvas, it, pose, target) }
         }
     }
 
@@ -186,6 +188,7 @@ class OverlayRenderer(
             is RouteOverlay -> RouteLayout.of(overlay, item.route, kit)
             is RouteStickerOverlay -> RouteStickerLayout.of(overlay, item.route, item.stats, sport, strings, kit)
             is ImageOverlay -> ImageLayout(overlay, images, kit)
+            is MediaOverlay -> MediaLayout(overlay, kit)
         }
         layouts[key] = layout
         return layout

@@ -1,6 +1,9 @@
 package io.github.sophanitkeo.editingapp.core
 
 import io.github.sophanitkeo.editingapp.core.model.Clip
+import io.github.sophanitkeo.editingapp.core.model.MediaInfo
+import io.github.sophanitkeo.editingapp.core.model.MediaKind
+import io.github.sophanitkeo.editingapp.core.model.MediaOverlay
 import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
 import io.github.sophanitkeo.editingapp.core.model.PhotoProject
 import io.github.sophanitkeo.editingapp.core.model.Sport
@@ -17,6 +20,33 @@ fun video(id: String, seconds: Long, uri: String = "content://media/$id", record
 /** A still image shown for [seconds]. */
 fun image(id: String, seconds: Long = 3, uri: String = "content://media/$id"): Clip =
     Clip.image(id = id, uri = uri, displayDurationUs = seconds * SEC)
+
+/** A video layer of a [width]×[height] file [seconds] long, showing from 2 s to 8 s. */
+fun videoLayer(
+    width: Int = 1920,
+    height: Int = 1080,
+    seconds: Long = 10,
+    rotationDegrees: Int = 0,
+    id: String = "v",
+): MediaOverlay = MediaOverlay(
+    id = id,
+    startUs = 2 * SEC,
+    endUs = 8 * SEC,
+    uri = "content://media/$id",
+    kind = MediaKind.VIDEO,
+    media = MediaInfo(width, height, rotationDegrees, frameRate = 30f, hasAudio = true),
+    sourceDurationUs = seconds * SEC,
+)
+
+/** A photo layer of a [width]×[height] photo, showing from 2 s to 8 s. */
+fun photoLayer(width: Int = 4000, height: Int = 3000, id: String = "i"): MediaOverlay = MediaOverlay(
+    id = id,
+    startUs = 2 * SEC,
+    endUs = 8 * SEC,
+    uri = "content://media/$id",
+    kind = MediaKind.IMAGE,
+    media = MediaInfo(width, height),
+)
 
 fun project(vararg clips: Clip, sport: Sport = Sport.OTHER): VideoProject = VideoProject(
     id = "p1",

@@ -72,8 +72,10 @@ import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.model.VideoCodec
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.photo
+import io.github.sophanitkeo.editingapp.core.photoLayer
 import io.github.sophanitkeo.editingapp.core.project
 import io.github.sophanitkeo.editingapp.core.video
+import io.github.sophanitkeo.editingapp.core.videoLayer
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -82,6 +84,7 @@ import kotlinx.serialization.json.double
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -156,6 +159,16 @@ internal fun fullVideoProject(): VideoProject {
                 label = "RACE",
             ),
         ),
+        videoLayer(rotationDegrees = 90).copy(
+            transform = Transform(centerX = 0.8f, centerY = 0.2f, scale = 0.7f, rotationDegrees = -8f),
+            trimStartUs = 3 * SEC,
+            volume = 0.4f,
+            shape = ImageShape.ROUNDED,
+            border = 0.05f,
+            borderColor = Rgba.VOLT,
+            motion = Motion(enter = Animation(AnimationKind.POP)),
+        ),
+        photoLayer().copy(shape = ImageShape.CIRCLE),
     )
     return project(slowMo, frame, sport = Sport.RUNNING).copy(
         canvas = CanvasSpec(AspectRatio.RATIO_4_5, FitMode.FIT, Rgba.NIGHT),
@@ -236,6 +249,18 @@ class ProjectJsonTest {
     }
 
     @Test
+    fun `a video layer is saved with its file, where it starts playing and its frame`() {
+        val original = simple.copy(overlays = listOf(videoLayer().copy(trimStartUs = SEC, border = 0.05f)))
+        val text = ProjectJson.encode(original)
+        assertEquals(original, ProjectJson.decode(text))
+        val layer = tree(text).getValue("overlays").jsonArray.single().jsonObject
+        assertEquals("media", layer.getValue("type").jsonPrimitive.content)
+        assertEquals("VIDEO", layer.getValue("kind").jsonPrimitive.content)
+        assertEquals("content://media/v", layer.getValue("uri").jsonPrimitive.content)
+        assertEquals(SEC, layer.getValue("trimStartUs").jsonPrimitive.long)
+    }
+
+    @Test
     fun `a photo layer saved with only its photo shows the whole photo, unframed`() {
         val json = ProjectJson.encode(
             photo().copy(overlays = listOf(ImageOverlay(id = "i", startUs = 0, endUs = 0, sourceUri = "u", sourceWidth = 4, sourceHeight = 3))),
@@ -266,7 +291,7 @@ class ProjectJsonTest {
         assertEquals("video", json.getValue("type").jsonPrimitive.content)
         assertEquals(CURRENT_SCHEMA_VERSION, json.getValue("schemaVersion").jsonPrimitive.int)
         val overlayTypes = json.getValue("overlays").jsonArray.map { it.jsonObject.getValue("type").jsonPrimitive.content }
-        assertEquals(listOf("text", "badge", "sticker", "scoreboard", "stats", "race_clock"), overlayTypes)
+        assertEquals(listOf("text", "badge", "sticker", "scoreboard", "stats", "race_clock", "media", "media"), overlayTypes)
         assertEquals("#FF0E1116", json.getValue("canvas").jsonObject.getValue("background").jsonPrimitive.content)
         assertEquals("photo", tree(ProjectJson.encode(photo())).getValue("type").jsonPrimitive.content)
     }
