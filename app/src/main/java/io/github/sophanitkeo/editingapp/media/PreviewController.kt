@@ -3,7 +3,6 @@ package io.github.sophanitkeo.editingapp.media
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.PlaybackException
@@ -36,7 +35,25 @@ data class PreviewState(
     val hasEnded: Boolean = false,
     /** Why playback stopped, if it stopped on an error. */
     val problem: PreviewProblem? = null,
-)
+) {
+    companion object {
+        /**
+         * What [player] is doing. While a paused frame is [redrawing] (see [PausedRedraw]), the player buffers for a
+         * moment, but the frame on screen stays: that's no reason to show it loading.
+         */
+        fun of(player: Player, redrawing: Boolean = false): PreviewState = PreviewState(
+            isPlaying = player.isPlaying,
+            playWhenReady = player.playWhenReady,
+            isReady = when (player.playbackState) {
+                Player.STATE_READY, Player.STATE_ENDED -> true
+                Player.STATE_BUFFERING -> redrawing
+                else -> false
+            },
+            hasEnded = player.playbackState == Player.STATE_ENDED,
+            problem = player.playerError?.let { PreviewProblem.of(it.errorCode) },
+        )
+    }
+}
 
 /** Why the preview stopped on an error, in terms people can act on. */
 enum class PreviewProblem {
@@ -100,24 +117,10 @@ class PreviewController(private val context: Context, private val images: Previe
 
     private var hasComposition = false
 
-    private val handler = Handler(Looper.getMainLooper())
-    private var lastRedrawAtMs = 0L
-    private val redrawNow = Runnable {
-        lastRedrawAtMs = SystemClock.uptimeMillis()
-        // Seeking to where it is makes the player decode the frame again and send it through the effects.
-        if (hasComposition && !current.isPlaying) current.seekTo(current.currentPosition)
-    }
+    private val redraws = PausedRedraw(Handler(Looper.getMainLooper()), onWaitingChanged = { publishState(current) })
 
     private val listener = object : Player.Listener {
-        override fun onEvents(player: Player, events: Player.Events) {
-            _state.value = PreviewState(
-                isPlaying = player.isPlaying,
-                playWhenReady = player.playWhenReady,
-                isReady = player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_ENDED,
-                hasEnded = player.playbackState == Player.STATE_ENDED,
-                problem = player.playerError?.let { PreviewProblem.of(it.errorCode) },
-            )
-        }
+        override fun onEvents(player: Player, events: Player.Events) = publishState(player)
 
         override fun onPlayerError(error: PlaybackException) {
             Log.w(TAG, "The preview stopped: ${error.errorCodeName}", error)
@@ -126,6 +129,7 @@ class PreviewController(private val context: Context, private val images: Previe
 
     init {
         current.addListener(listener)
+        redraws.attach(current)
     }
 
     /** The playhead, in timeline microseconds. */
@@ -136,6 +140,8 @@ class PreviewController(private val context: Context, private val images: Previe
      * picture-in-picture layers, which need a player of their own.
      */
     fun show(composition: Composition, positionUs: Long, layered: Boolean = false) {
+        // The new composition's first frame is drawn anyway.
+        redraws.cancel()
         if (layered != this.layered) replacePlayer(layered)
         current.setComposition(composition, Util.usToMs(positionUs.coerceAtLeast(0)))
         hasComposition = true
@@ -145,11 +151,13 @@ class PreviewController(private val context: Context, private val images: Previe
 
     /** Lets go of the decoders, keeping the last frame on screen. The next [show] starts them again. */
     fun stop() {
+        redraws.cancel()
         if (hasComposition) current.stop()
     }
 
     fun play() {
         if (!hasComposition) return
+        redraws.cancel()
         if (current.playbackState == Player.STATE_ENDED) current.seekTo(0)
         current.play()
     }
@@ -157,7 +165,10 @@ class PreviewController(private val context: Context, private val images: Previe
     fun pause() = current.pause()
 
     fun seekTo(positionUs: Long) {
-        if (hasComposition) current.seekTo(Util.usToMs(positionUs.coerceAtLeast(0)))
+        if (!hasComposition) return
+        // The frame sought draws through the effects as they are now.
+        redraws.cancel()
+        current.seekTo(Util.usToMs(positionUs.coerceAtLeast(0)))
     }
 
     /** How loud the preview plays, 0..1: 0 while a voice-over records, so the microphone doesn't hear it. */
@@ -173,18 +184,16 @@ class PreviewController(private val context: Context, private val images: Previe
     }
 
     /**
-     * Draws the paused frame again, for an effect that changed what it draws. While a slider moves this happens at
-     * most every [REDRAW_INTERVAL_MS], and once more for the last change. Playback draws new frames anyway.
+     * Draws the paused frame again, for an effect that changed what it draws, such as a layer moved: as often as the
+     * frames come while a finger or slider moves, and once more for the last change (see [PausedRedraw]). Playback
+     * draws new frames anyway.
      */
     fun redraw() {
-        if (!hasComposition || current.isPlaying) return
-        handler.removeCallbacks(redrawNow)
-        val waitMs = lastRedrawAtMs + REDRAW_INTERVAL_MS - SystemClock.uptimeMillis()
-        if (waitMs <= 0) redrawNow.run() else handler.postDelayed(redrawNow, waitMs)
+        if (hasComposition) redraws.request()
     }
 
     fun release() {
-        handler.removeCallbacks(redrawNow)
+        redraws.attach(null)
         current.removeListener(listener)
         current.release()
         hasComposition = false
@@ -193,7 +202,7 @@ class PreviewController(private val context: Context, private val images: Previe
     /** Swaps the player for one that does, or doesn't, composite [layered] videos, playing on if it was playing. */
     private fun replacePlayer(layered: Boolean) {
         val playWhenReady = current.playWhenReady
-        handler.removeCallbacks(redrawNow)
+        redraws.attach(null)
         current.removeListener(listener)
         current.release()
         hasComposition = false
@@ -204,6 +213,7 @@ class PreviewController(private val context: Context, private val images: Previe
             if (isScrubbing) setScrubbingModeEnabled(true)
             volume = this@PreviewController.volume
         }
+        redraws.attach(current)
         _player.value = current
     }
 
@@ -221,6 +231,10 @@ class PreviewController(private val context: Context, private val images: Previe
             }
         }
         .build()
+
+    private fun publishState(player: Player) {
+        _state.value = PreviewState.of(player, redrawing = redraws.isWaiting)
+    }
 
     private companion object {
         const val TAG = "PreviewController"
@@ -247,8 +261,5 @@ class PreviewController(private val context: Context, private val images: Previe
                 .setEnableClippingInMediaPeriod(true)
                 .setExternalImageLoader(images)
         }
-
-        /** A decode for each redraw: often enough to follow a finger, rarely enough to keep up. */
-        const val REDRAW_INTERVAL_MS = 100L
     }
 }

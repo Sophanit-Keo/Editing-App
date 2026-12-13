@@ -138,7 +138,8 @@ different key: uninstall the old app first. That deletes its projects.
 - [ ] With nothing selected, tap Layer and pick a video: it appears in the middle, its long side half the canvas's
       short side, from the playhead, selected, for as long as it lasts or to the end of the video. Its bar on the
       timeline is yellow and reads Video layer.
-- [ ] Drag, pinch and turn it on the preview: the picture follows your fingers, paused and playing.
+- [ ] Pause, then drag, pinch and turn it on the preview: the picture follows your fingers, a moment behind its
+      frame, and stays where you let go, without the preview showing it's loading. Then do the same while it plays.
 - [ ] Play: the layer plays in step with the video, its sound mixed in. Drag Volume to half while paused, then play.
 - [ ] Shape: Rounded, then Circle, which shows the middle of the picture. Border: drag the slider and pick colors.
 - [ ] Animate: give it a slide in and a fade out, and two keyframes that move it across: the preview plays them.

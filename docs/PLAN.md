@@ -22,7 +22,7 @@ An Android app for editing videos and photos, built for sports.
 | M4 Video editor basics | **Done; unit- and screenshot-tested.** Needs a try on a phone (see below). |
 | M5 Export end-to-end | **Done; unit- and screenshot-tested.** The first debug APK went out for a try on a phone. |
 | M6 Sports overlays | **Done; unit- and screenshot-tested.** Needs a try on a phone, and the device tests (see below). |
-| M7 Look, canvas and music | **Done; unit- and screenshot-tested.** Needs a try on a phone: live looks redraw a paused frame by seeking to it, which only a device can confirm. |
+| M7 Look, canvas and music | **Done; unit- and screenshot-tested.** Needs a try on a phone: live looks redraw a paused frame by seeking a millisecond away from it and back, as ExoPlayer skips a seek to where it already is; only a device can confirm it. |
 | M8 Photo editor | **Done; unit- and screenshot-tested.** Needs a try on a phone: Focus depends on Google Play services downloading ML Kit's model, which only a device can show. |
 | M9 Polish and handoff | **Done; unit- and screenshot-tested.** Missing files with Relink, clearer errors, the licenses screen, and a checklist for the first run on a phone: [PHONE_TEST.md](PHONE_TEST.md). That run is what's next. |
 | M10 Video templates and built-in music | **Done; unit- and screenshot-tested.** Year in review, Race day and Personal best, cut on the beat of four built-in songs, and a song chooser in the editor. Needs a try on a phone: how the songs sound, and whether cuts land on the beat in the preview and in exports. |
@@ -36,6 +36,7 @@ An Android app for editing videos and photos, built for sports.
 | M18 Picture-in-picture | **Built; unit- and screenshot-tested.** Videos and photos from the gallery laid over the video, from the playhead, with the Layer tool: moved, sized, turned, keyframed and animated as any overlay; framed with square, rounded or round corners and a border; their sound mixed in at a volume of their own. Media3's compositor lays them over the main video, in the preview and in exports, each in a track of its own. Needs a try on a phone: whether a phone plays the main video and a layer at once smoothly, and whether exports place the layers exactly where the preview does. |
 | M19 Voice-over | **Built; unit- and screenshot-tested.** Voice-overs recorded in the video editor with the Voice tool: the video plays from the playhead without sound while the microphone records, until it's paused, stopped or at its end. Each take sits where it was recorded on a lane under the music, to drag, set the volume of or delete; takes can overlap. The music dips under voices unless that's turned off. The preview and exports mix them in, each in a sound track of its own. Needs a try on a phone: whether a voice lines up with the picture it was recorded over, and how the dip sounds. |
 | Performance | **Built; unit- and screenshot-tested.** The APK to try is now the optimized build: shrunk and optimized by R8, not debuggable, carrying the libraries' baseline profiles, and signed with the debug key so it installs over a debug build from the same computer. While the video plays, the editor draws again only what changes: the overlays when they look different, the time ten times a second, and the timeline without measuring its labels again at every frame. Needs a try on a phone: whether playback, scrolling and editing feel smooth. |
+| Paused preview fix | **Built; unit-tested.** A paused preview draws its frame again when a layer moves, or a look, framing or transition changes. It used to seek to where it was, which ExoPlayer skips, so a video or photo layer dragged while paused left its picture where it was until playback or a seek. A redraw now seeks a millisecond away and back, waits for its frame before the next one starts, and doesn't show the preview loading meanwhile. Needs a try on a phone: whether a layer's picture follows the finger while paused. |
 
 ### What exists
 The plain-Kotlin core is its own Gradle module, `:core`, not packages inside `:app` as first sketched below. The
@@ -546,6 +547,8 @@ After each milestone, `assembleDebug`, the unit tests and lint must pass before 
 - **Performance:** built (see Status); a try on a phone comes next.
   - The optimized build, installable for trying: R8 with names kept, and the debug key.
   - Playback draws again only what changes: overlays, the time, and the timeline's labels, measured once.
+- **Paused preview fix:** built (see Status); a try on a phone comes next.
+  - A paused frame drawn again for real, after a layer moves or a look changes: a seek away and back, one at a time.
 - **Next:** trying M12 to M19 on a phone, with [PHONE_TEST.md](PHONE_TEST.md), in the optimized build.
 
 ## Verification
