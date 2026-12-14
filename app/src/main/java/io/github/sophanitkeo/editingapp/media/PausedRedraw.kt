@@ -8,10 +8,7 @@ import androidx.media3.common.Player
 /**
  * Draws a paused player's frame again, for effects that changed what they draw: a new look, framing or transition, or
  * a picture-in-picture layer in a new place. Effects and the compositor take those as each frame comes through them,
- * so the frame has to come through again, decoded again: that takes a seek.
- *
- * ExoPlayer skips a seek to where it already is, and so do the players a composition plays on: a redraw seeks a
- * millisecond away and straight back. The frame shown is the same one, drawn anew.
+ * so the frame has to come through again: [redraw] brings it, by default with a seek (see [seekAwayAndBack]).
  *
  * While a finger or a slider keeps changing things, redraws follow one another as fast as their frames come: each
  * waits for the last one's frame to show, or for [timeoutMs] if it never does, and starts at least [intervalMs] after
@@ -20,12 +17,14 @@ import androidx.media3.common.Player
  * Use from the main thread only.
  *
  * @param onWaitingChanged called when [isWaiting] changes.
+ * @param redraw brings the frame through again. It may show it on a new player, which it then has this [follow].
  */
 internal class PausedRedraw(
     private val handler: Handler,
     private val onWaitingChanged: () -> Unit = {},
     private val intervalMs: Long = INTERVAL_MS,
     private val timeoutMs: Long = TIMEOUT_MS,
+    private val redraw: (Player) -> Unit = ::seekAwayAndBack,
 ) {
     private var player: Player? = null
     private var lastStartMs = Long.MIN_VALUE / 2
@@ -37,7 +36,7 @@ internal class PausedRedraw(
         override fun onRenderedFirstFrame() = frameShown()
     }
 
-    /** A redraw's seeks have gone out, and the frame they bring hasn't shown yet. */
+    /** A redraw has started, and the frame it brings hasn't shown yet. */
     var isWaiting: Boolean = false
         private set(value) {
             if (field == value) return
@@ -45,16 +44,25 @@ internal class PausedRedraw(
             onWaitingChanged()
         }
 
-    /** Redraws [player]'s frames from now on, and no longer the last player's. */
+    /** Redraws [player]'s frames from now on, and no longer the last player's: what was asked of that one is dropped. */
     fun attach(player: Player?) {
         cancel()
+        follow(player)
+    }
+
+    /**
+     * Waits for [player]'s frames from now on, in place of the last player's, keeping the redraw going: for a redraw
+     * that shows the frame on a new player.
+     */
+    fun follow(player: Player?) {
+        if (player === this.player) return
         this.player?.removeListener(listener)
         this.player = player
         player?.addListener(listener)
     }
 
     /**
-     * Draws the paused frame again: now, or once the last redraw's frame has shown and [intervalMs] have gone by since
+     * Draws the paused frame again: soon, or once the last redraw's frame has shown and [intervalMs] have gone by since
      * it started. Playback draws new frames anyway, so while playing this does nothing.
      */
     fun request() {
@@ -65,8 +73,8 @@ internal class PausedRedraw(
             return
         }
         handler.removeCallbacks(start)
-        val waitMs = lastStartMs + intervalMs - SystemClock.uptimeMillis()
-        if (waitMs <= 0) startNow() else handler.postDelayed(start, waitMs)
+        // Never straight away: whatever asked finishes first, and whatever it does next (such as play) can cancel this.
+        handler.postDelayed(start, (lastStartMs + intervalMs - SystemClock.uptimeMillis()).coerceAtLeast(0))
     }
 
     /** Forgets the redraws asked for and the frame waited for: what comes next, such as playback, draws anew anyway. */
@@ -84,9 +92,7 @@ internal class PausedRedraw(
         again = false
         isWaiting = true
         handler.postDelayed(giveUp, timeoutMs)
-        val at = player.currentPosition
-        player.seekTo(awayFrom(at, player.duration))
-        player.seekTo(at)
+        redraw(player)
     }
 
     private fun frameShown() {
@@ -105,6 +111,16 @@ internal class PausedRedraw(
 
         /** How long a redraw's frame is waited for before the next redraw may start without it. */
         const val TIMEOUT_MS: Long = 1_000L
+
+        /**
+         * Brings [player]'s paused frame through again, the same frame. ExoPlayer skips a seek to where it already is,
+         * and so do the players a composition plays on: this seeks a millisecond away and straight back.
+         */
+        fun seekAwayAndBack(player: Player) {
+            val at = player.currentPosition
+            player.seekTo(awayFrom(at, player.duration))
+            player.seekTo(at)
+        }
 
         /**
          * Where a redraw seeks first, a millisecond from [positionMs]: ahead, so a playhead at the start of a clip

@@ -67,7 +67,8 @@ class LayerCompositor(
 /**
  * The picture-in-picture layers as the preview shows them now: where each goes, as it moves and turns. The
  * preview's compositor reads them for every frame, so moving a layer or changing its keyframes shows without the
- * player loading the project again.
+ * player loading the project again. It reads them as each frame comes in, though, and frames it has already made keep
+ * the old places: a paused preview shows the new ones on a new player (see `PreviewController`).
  *
  * Written on the main thread and read on Media3's GL thread.
  */

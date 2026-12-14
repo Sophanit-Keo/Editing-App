@@ -138,14 +138,17 @@ different key: uninstall the old app first. That deletes its projects.
 - [ ] With nothing selected, tap Layer and pick a video: it appears in the middle, its long side half the canvas's
       short side, from the playhead, selected, for as long as it lasts or to the end of the video. Its bar on the
       timeline is yellow and reads Video layer.
-- [ ] Pause, then drag, pinch and turn it on the preview: the picture follows your fingers, a moment behind its
-      frame, and stays where you let go, without the preview showing it's loading. Then do the same while it plays.
+- [ ] Pause, then drag, pinch and turn it on the preview: the picture follows your fingers in small steps, a little
+      behind its frame, and lands where you let go, without the preview showing it's loading. Note whether the frame
+      itself still moves smoothly. Then do the same while it plays: the picture follows closely.
 - [ ] Play: the layer plays in step with the video, its sound mixed in. Drag Volume to half while paused, then play.
 - [ ] Shape: Rounded, then Circle, which shows the middle of the picture. Border: drag the slider and pick colors.
 - [ ] Animate: give it a slide in and a fade out, and two keyframes that move it across: the preview plays them.
 - [ ] Drag the start of its bar to the right: it starts later, and the footage at each moment of the video is the
       same as before. Drag its end past the end of its file: it stops there.
-- [ ] Tap Layer and pick a photo: it shows for three seconds, with Shape, Border and Animate but no Volume.
+- [ ] Tap Layer and pick a photo: it shows for three seconds, with Shape, Border and Animate but no Volume. Pause,
+      then drag and pinch it: its picture moves and grows as well. Do the same with a GIF.
+- [ ] While paused, change a layer's Shape and Border: the preview shows each change once you let go.
 - [ ] Put text and stats over a layer: they stay on top of it.
 - [ ] Undo and redo: one step for each slider drag, each shape and each border color.
 - [ ] Delete a layer's video from the gallery and reopen the project: its bar reads Missing: Video layer, the preview

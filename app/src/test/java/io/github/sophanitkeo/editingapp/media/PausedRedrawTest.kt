@@ -21,7 +21,8 @@ import java.time.Duration
 /**
  * Drawing a paused frame again, as the preview does when a layer moves or a look changes while it's paused: ExoPlayer
  * skips a seek to where it already is, so these check that each redraw really seeks, and that redraws keep up with a
- * finger without piling up.
+ * finger without piling up. A layered preview draws the frame on a new player instead (see [PreviewControllerTest]):
+ * the redraws then wait for that player's frame.
  */
 @RunWith(AndroidJUnit4::class)
 @OptIn(UnstableApi::class)
@@ -34,7 +35,9 @@ class PausedRedrawTest {
     @Test
     fun `a redraw seeks a millisecond away and back to where it was`() {
         redraw.request()
+        assertEquals("not straight away: what asked for it finishes first", emptyList<Long>(), player.seeks)
 
+        idle()
         assertEquals(listOf(1_501L, 1_500L), player.seeks)
         assertEquals(1_500L, player.currentPosition)
         assertTrue("waits for the frame", redraw.isWaiting)
@@ -54,6 +57,27 @@ class PausedRedrawTest {
     fun `nothing to redraw while playing`() {
         player.play()
         redraw.request()
+        idle()
+
+        assertEquals(emptyList<Long>(), player.seeks)
+        assertFalse(redraw.isWaiting)
+    }
+
+    @Test
+    fun `playback that starts before the redraw does makes it needless`() {
+        redraw.request()
+        player.play()
+        idle()
+
+        assertEquals(emptyList<Long>(), player.seeks)
+        assertFalse(redraw.isWaiting)
+    }
+
+    @Test
+    fun `a stopped player isn't redrawn`() {
+        player.stop()
+        redraw.request()
+        idle()
 
         assertEquals(emptyList<Long>(), player.seeks)
         assertFalse(redraw.isWaiting)
@@ -62,6 +86,7 @@ class PausedRedrawTest {
     @Test
     fun `changes while a frame is coming get one more redraw once it shows`() {
         redraw.request()
+        idle()
         repeat(5) { redraw.request() }
         idleFor(PausedRedraw.INTERVAL_MS * 3)
         assertEquals("nothing more before the frame shows", 2, player.seeks.size)
@@ -79,6 +104,7 @@ class PausedRedrawTest {
     @Test
     fun `redraws are spaced out`() {
         redraw.request()
+        idle()
         player.showFrame()
         redraw.request()
         assertEquals(2, player.seeks.size)
@@ -92,6 +118,7 @@ class PausedRedrawTest {
     @Test
     fun `a frame that never comes holds the next redraw back only so long`() {
         redraw.request()
+        idle()
         redraw.request()
 
         idleFor(PausedRedraw.TIMEOUT_MS - 1)
@@ -103,6 +130,7 @@ class PausedRedrawTest {
     @Test
     fun `cancelling forgets the redraws asked for`() {
         redraw.request()
+        idle()
         redraw.request()
         redraw.cancel()
         assertFalse(redraw.isWaiting)
@@ -113,17 +141,52 @@ class PausedRedrawTest {
     }
 
     @Test
+    fun `cancelling before a redraw starts drops it`() {
+        redraw.request()
+        redraw.cancel()
+        idleFor(PausedRedraw.TIMEOUT_MS)
+
+        assertEquals(emptyList<Long>(), player.seeks)
+    }
+
+    @Test
     fun `a new player takes over`() {
         val next = FakePlayer()
         redraw.request()
+        idle()
         redraw.attach(next)
         assertFalse("the old player's frame isn't waited for", redraw.isWaiting)
 
         idleFor(PausedRedraw.INTERVAL_MS)
         redraw.request()
+        idle()
         player.showFrame()
         assertEquals(2, player.seeks.size)
         assertEquals(listOf(1_501L, 1_500L), next.seeks)
+    }
+
+    @Test
+    fun `a redraw can show the frame on a new player, whose frame it then waits for`() {
+        val next = FakePlayer()
+        var redraws = 0
+        lateinit var renewing: PausedRedraw
+        renewing = PausedRedraw(Handler(Looper.getMainLooper()), redraw = { redraws++; renewing.follow(next) })
+        renewing.attach(player)
+
+        renewing.request()
+        idle()
+        assertEquals(1, redraws)
+        assertTrue(renewing.isWaiting)
+
+        renewing.request()
+        player.showFrame()
+        assertTrue("the old player's frames don't count", renewing.isWaiting)
+        idleFor(PausedRedraw.INTERVAL_MS * 2)
+        assertEquals("nothing more before the new player's frame shows", 1, redraws)
+
+        next.showFrame()
+        assertEquals("the change made meanwhile gets its redraw", 2, redraws)
+        assertEquals("no seeks of its own", emptyList<Long>(), player.seeks + next.seeks)
     }
 
     @Test
@@ -133,6 +196,8 @@ class PausedRedrawTest {
         assertTrue(PreviewState.of(player, redrawing = true).isReady)
         assertFalse("a seek of the user's, or the start, shows it loading", PreviewState.of(player).isReady)
     }
+
+    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
     private fun idleFor(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
 
@@ -161,6 +226,11 @@ class PausedRedrawTest {
 
         override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
             playing = playWhenReady
+            return Futures.immediateVoidFuture()
+        }
+
+        override fun handleStop(): ListenableFuture<*> {
+            stateNow = Player.STATE_IDLE
             return Futures.immediateVoidFuture()
         }
 
