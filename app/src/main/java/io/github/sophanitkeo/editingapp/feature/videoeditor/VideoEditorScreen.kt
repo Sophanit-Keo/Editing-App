@@ -105,6 +105,7 @@ import io.github.sophanitkeo.editingapp.feature.music.SongChooserActions
 import io.github.sophanitkeo.editingapp.feature.music.SongChooserContent
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayContext
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayLayer
+import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.rememberLayerLifts
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayPanel
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.MotionActions
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayPanelActions
@@ -497,6 +498,8 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
             onSelectOverlay = { viewModel.selectOverlay(it) },
             onTransformOverlay = viewModel::transformOverlay,
             onTransformOverlayEnd = viewModel::finishContinuousEdit,
+            onLiftLayer = viewModel::liftLayer,
+            onDropLayer = viewModel::dropLayer,
             overlayBars = OverlayBarActions(
                 onSelect = { viewModel.selectOverlay(it) },
                 onGrab = { viewModel.selectOverlay(it, showAtPlayhead = false) },
@@ -653,6 +656,13 @@ class VideoEditorActions(
     /** An overlay dragged, pinched or turned on the preview. Continuous, until [onTransformOverlayEnd]. */
     val onTransformOverlay: (overlayId: String, transform: Transform) -> Unit = { _, _ -> },
     val onTransformOverlayEnd: () -> Unit = {},
+    /**
+     * A video or photo layer the editor draws itself for now, as fingers move it over the paused preview: the preview
+     * leaves it out of its frames until [onDropLayer].
+     */
+    val onLiftLayer: (layerId: String) -> Unit = {},
+    /** A lifted layer put back into the preview's frames: gives the version of the frame that shows it there. */
+    val onDropLayer: (layerId: String) -> Long = { 0L },
     val overlayBars: OverlayBarActions = OverlayBarActions(),
     val overlayPanel: OverlayPanelActions = OverlayPanelActions(),
     /**
@@ -738,6 +748,7 @@ fun VideoEditorContent(
             ) {
                 // While the zoom panel is open, fingers on the preview frame the selected clip, not the overlays.
                 val framing = state.panel == EditorPanel.FRAMING && state.selectedClipId != null
+                val lifts = rememberLayerLifts(previewState, actions.onLiftLayer, actions.onDropLayer)
                 PreviewArea(
                     aspect = project.canvas.aspect.value,
                     previewState = previewState,
@@ -763,6 +774,7 @@ fun VideoEditorContent(
                                         onTransformEnd = actions.onTransformOverlayEnd,
                                         modifier = Modifier.fillMaxSize(),
                                         track = state.activityTrack,
+                                        lifts = lifts,
                                     )
                                 }
                                 if (framing) {

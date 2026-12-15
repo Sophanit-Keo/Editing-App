@@ -270,6 +270,18 @@ class ProjectJsonTest {
     }
 
     @Test
+    fun `an animated GIF layer is saved with how long it plays, and a still's or a video's isn't written at all`() {
+        val gif = photoLayer(320, 240, id = "g").copy(media = MediaInfo(320, 240, animationUs = 1_500_000))
+        val original = simple.copy(overlays = listOf(gif, videoLayer(), photoLayer()))
+        val text = ProjectJson.encode(original)
+        assertEquals(original, ProjectJson.decode(text))
+        val layers = tree(text).getValue("overlays").jsonArray.map { it.jsonObject.getValue("media").jsonObject }
+        assertEquals(1_500_000L, layers[0].getValue("animationUs").jsonPrimitive.long)
+        assertEquals(listOf(null, null), layers.drop(1).map { it["animationUs"] })
+        assertEquals(null, tree(text).getValue("clips").jsonArray[0].jsonObject.getValue("media").jsonObject["animationUs"])
+    }
+
+    @Test
     fun `a photo layer saved with only its photo shows the whole photo, unframed`() {
         val json = ProjectJson.encode(
             photo().copy(overlays = listOf(ImageOverlay(id = "i", startUs = 0, endUs = 0, sourceUri = "u", sourceWidth = 4, sourceHeight = 3))),

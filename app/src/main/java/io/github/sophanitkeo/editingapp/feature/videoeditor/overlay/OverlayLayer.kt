@@ -28,6 +28,8 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import io.github.sophanitkeo.editingapp.core.activity.ActivityTrack
@@ -62,6 +64,8 @@ fun OverlayLayer(
     modifier: Modifier = Modifier,
     /** The linked watch activity's data, for its live stats and route. */
     track: ActivityTrack? = null,
+    /** Draws the video and photo layers fingers move over a paused preview, which would follow them slowly. */
+    lifts: LayerLifts? = null,
 ) {
     val timeline = remember(project, track) { OverlayTimeline(project, track) }
     val scene = remember(timeline, playheadUs) { { timeline.sceneAt(shownTimeUs(playheadUs(), project.durationUs)) } }
@@ -74,6 +78,7 @@ fun OverlayLayer(
         onTransform = onTransform,
         onTransformEnd = onTransformEnd,
         modifier = modifier,
+        lifts = lifts,
     )
 }
 
@@ -87,6 +92,9 @@ fun OverlayLayer(
  * - Pinch and turn with two fingers to scale and turn the selected overlay; turns snap to quarter turns.
  *
  * Overlays [locked] in place stay where they are: fingers pass through them to what's under them.
+ *
+ * With [lifts], video and photo layers that fingers move over a paused preview are drawn here, under the overlays,
+ * while the preview leaves them out (see [LayerLifts]).
  */
 @Composable
 fun OverlayLayer(
@@ -99,8 +107,11 @@ fun OverlayLayer(
     onTransformEnd: () -> Unit,
     modifier: Modifier = Modifier,
     locked: Set<String> = emptySet(),
+    lifts: LayerLifts? = null,
 ) {
     var guides by remember { mutableStateOf(Guides()) }
+    // Where the canvas is in the window, for copies of the video frame under it.
+    val origin = remember { mutableStateOf(Offset.Zero) }
     val haptics = LocalHapticFeedback.current
     val frameColor = MaterialTheme.colorScheme.primary
     // Worked out again whenever what it reads changes, such as the playhead; drawing follows only when it differs.
@@ -110,10 +121,11 @@ fun OverlayLayer(
     Canvas(
         modifier
             .fillMaxSize()
+            .onGloballyPositioned { origin.value = it.positionInWindow() }
             // A layer of its own: drawing the overlays again leaves the rest of the screen as it is, and the
             // screen drawn again leaves the overlays.
             .graphicsLayer()
-            .pointerInput(enabled, renderer) {
+            .pointerInput(enabled, renderer, lifts) {
                 if (!enabled) return@pointerInput
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -122,12 +134,13 @@ fun OverlayLayer(
                     if (target.width <= 0 || target.height <= 0) return@awaitEachGesture
                     val shown = state.scene()
                     val slop = 12.dp.toPx()
-                    val hit = shown.items.asReversed().firstOrNull {
+                    val hitItem = shown.items.asReversed().firstOrNull {
                         it.overlay.id !in state.locked && renderer.hitTest(it, shown.sport, target, down.position.x, down.position.y, slop)
-                    }?.overlay
-                    val selected = shown.items
+                    }
+                    val hit = hitItem?.overlay
+                    val selectedItem = shown.items
                         .firstOrNull { it.overlay.id == state.selectedOverlayId && it.overlay.id !in state.locked }
-                        ?.overlay
+                    hitItem?.let { lifts?.press(it, target, origin.value) }
                     var moving: OverlayItem? = hit
                     var start: Transform? = hit?.transform
                     var rotation = hit?.transform?.rotationDegrees ?: 0f
@@ -135,50 +148,57 @@ fun OverlayLayer(
                     var travelled = Offset.Zero
                     val snapX = 8.dp.toPx() / target.width
                     val snapY = 8.dp.toPx() / target.height
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val pressed = event.changes.filter { it.pressed }
-                        if (pressed.isEmpty()) break
-                        if (pressed.size > 1 && moving == null && selected != null) {
-                            // Two fingers anywhere work on the selected overlay, even a small one.
-                            moving = selected
-                            start = selected.transform
-                            rotation = selected.transform.rotationDegrees
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val pressed = event.changes.filter { it.pressed }
+                            if (pressed.isEmpty()) break
+                            if (pressed.size > 1 && moving == null && selectedItem != null) {
+                                // Two fingers anywhere work on the selected overlay, even a small one.
+                                moving = selectedItem.overlay
+                                start = selectedItem.overlay.transform
+                                rotation = selectedItem.overlay.transform.rotationDegrees
+                                lifts?.press(selectedItem, target, origin.value)
+                            }
+                            val current = moving ?: continue
+                            travelled += event.calculatePan()
+                            if (!dragging && (pressed.size > 1 || travelled.getDistance() > viewConfiguration.touchSlop)) {
+                                dragging = true
+                                if (current.id != state.selectedOverlayId) state.onSelect(current.id)
+                                lifts?.moveStart(current.id)
+                            }
+                            if (!dragging) continue
+                            val base = start ?: current.transform
+                            val pan = event.calculatePan()
+                            rotation += event.calculateRotation()
+                            val rawX = base.centerX + pan.x / target.width
+                            val rawY = base.centerY + pan.y / target.height
+                            val next = OverlayPlacement.clamp(
+                                base.copy(
+                                    centerX = rawX,
+                                    centerY = rawY,
+                                    scale = base.scale * event.calculateZoom(),
+                                    rotationDegrees = rotation,
+                                ),
+                            )
+                            // The finger moves the raw position; what's shown snaps to the middle lines.
+                            start = next
+                            val snapped = next.copy(
+                                centerX = OverlayPlacement.snapToMiddle(next.centerX, snapX),
+                                centerY = OverlayPlacement.snapToMiddle(next.centerY, snapY),
+                                rotationDegrees = OverlayPlacement.snapRotation(next.rotationDegrees),
+                            )
+                            val nowGuides = Guides(vertical = snapped.centerX == 0.5f, horizontal = snapped.centerY == 0.5f)
+                            if (nowGuides != guides && (nowGuides.vertical || nowGuides.horizontal)) {
+                                haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                            }
+                            guides = nowGuides
+                            state.onTransform(current.id, snapped)
+                            event.changes.forEach { if (it.positionChange() != Offset.Zero) it.consume() }
                         }
-                        val current = moving ?: continue
-                        travelled += event.calculatePan()
-                        if (!dragging && (pressed.size > 1 || travelled.getDistance() > viewConfiguration.touchSlop)) {
-                            dragging = true
-                            if (current.id != state.selectedOverlayId) state.onSelect(current.id)
-                        }
-                        if (!dragging) continue
-                        val base = start ?: current.transform
-                        val pan = event.calculatePan()
-                        rotation += event.calculateRotation()
-                        val rawX = base.centerX + pan.x / target.width
-                        val rawY = base.centerY + pan.y / target.height
-                        val next = OverlayPlacement.clamp(
-                            base.copy(
-                                centerX = rawX,
-                                centerY = rawY,
-                                scale = base.scale * event.calculateZoom(),
-                                rotationDegrees = rotation,
-                            ),
-                        )
-                        // The finger moves the raw position; what's shown snaps to the middle lines.
-                        start = next
-                        val snapped = next.copy(
-                            centerX = OverlayPlacement.snapToMiddle(next.centerX, snapX),
-                            centerY = OverlayPlacement.snapToMiddle(next.centerY, snapY),
-                            rotationDegrees = OverlayPlacement.snapRotation(next.rotationDegrees),
-                        )
-                        val nowGuides = Guides(vertical = snapped.centerX == 0.5f, horizontal = snapped.centerY == 0.5f)
-                        if (nowGuides != guides && (nowGuides.vertical || nowGuides.horizontal)) {
-                            haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                        }
-                        guides = nowGuides
-                        state.onTransform(current.id, snapped)
-                        event.changes.forEach { if (it.positionChange() != Offset.Zero) it.consume() }
+                    } finally {
+                        // Before the end of the move, which may load the project again: the layer is back by then.
+                        lifts?.release()
                     }
                     guides = Guides()
                     when {
@@ -192,6 +212,7 @@ fun OverlayLayer(
         val target = OverlayTarget(size.width.toInt(), size.height.toInt(), placeholders = true)
         if (target.width <= 0 || target.height <= 0) return@Canvas
         val now = shown.value
+        lifts?.draw(this, now, target)
         drawIntoCanvas { renderer.draw(it.nativeCanvas, now, target) }
         val selected = now.items.firstOrNull { it.overlay.id == selectedOverlayId } ?: return@Canvas
         renderer.corners(selected, now.sport, target)?.let { drawSelection(it, frameColor, movable = selected.overlay.id !in locked) }

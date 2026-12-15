@@ -20,6 +20,11 @@ data class MediaInfo(
     val frameRate: Float = 0f,
     val hasAudio: Boolean = false,
     val isHdr: Boolean = false,
+    /**
+     * How long one play-through of a moving picture, an animated GIF, lasts, in microseconds. It plays over and over.
+     * 0 for a still picture or a video.
+     */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val animationUs: Long = 0,
 ) {
     /** Width as the viewer sees it, after applying [rotationDegrees]. */
     val displayWidth: Int get() = if (rotationDegrees % 180 == 0) width else height

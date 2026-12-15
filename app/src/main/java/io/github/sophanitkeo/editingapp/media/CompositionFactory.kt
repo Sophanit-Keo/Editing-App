@@ -12,6 +12,7 @@ import androidx.media3.common.util.SpeedProviderUtil
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.Presentation
 import androidx.media3.effect.RgbMatrix
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
@@ -30,6 +31,7 @@ import io.github.sophanitkeo.editingapp.media.audio.MusicGain
 import io.github.sophanitkeo.editingapp.media.effects.ClipFinish
 import io.github.sophanitkeo.editingapp.media.effects.ClipFrames
 import io.github.sophanitkeo.editingapp.media.effects.ClipFraming
+import io.github.sophanitkeo.editingapp.media.effects.GifOverlay
 import io.github.sophanitkeo.editingapp.media.effects.LayerCompositor
 import io.github.sophanitkeo.editingapp.media.effects.LayerFrame
 import io.github.sophanitkeo.editingapp.media.effects.LiveClips
@@ -53,6 +55,9 @@ enum class Purpose { PREVIEW, EXPORT }
  * video (see [LayerCompositor]). Its sequences go: a clear still that times the compositor's output, the layers from
  * the top down, the main video, the song, and the voice-overs, a sequence for each of their tracks. Without layers
  * there's no compositor: the main video, the song and the voice-overs.
+ *
+ * An animated GIF layer is a clear still with the GIF's frames drawn over it (see [GifOverlay]): Media3 shows only a
+ * GIF's first frame.
  */
 @OptIn(UnstableApi::class)
 object CompositionFactory {
@@ -66,6 +71,7 @@ object CompositionFactory {
      *   preview whose looks, framing and transitions change while it plays. Without it, the plan's are fixed.
      * @param liveLayers where the layers' places are read for each frame, for a preview whose layers move while it
      *   plays. Without it, the plan's are fixed.
+     * @param gifs where animated GIF layers are read from, to play them. Without it, they show their first frame.
      */
     fun create(
         plan: RenderPlan,
@@ -73,6 +79,7 @@ object CompositionFactory {
         timelineLayer: TimelineLayer? = null,
         liveClips: LiveClips? = null,
         liveLayers: LiveLayers? = null,
+        gifs: GifSource? = null,
     ): Composition {
         require(plan.segments.isNotEmpty()) { "A composition needs at least one clip" }
         val items = plan.segments.map { item(plan, it, purpose) }
@@ -91,7 +98,7 @@ object CompositionFactory {
         val sequences = buildList {
             if (layers.isNotEmpty()) {
                 add(clockSequence(plan, purpose))
-                layers.asReversed().forEach { add(layerSequence(plan, it, purpose)) }
+                layers.asReversed().forEach { add(layerSequence(plan, it, purpose, gifs)) }
             }
             add(main)
             plan.music?.let(::musicSequence)?.let(::add)
@@ -214,21 +221,25 @@ object CompositionFactory {
      * lasts as long as the video, and the compositor hides it outside its time. Its sound is silent but for its
      * video's, like the main video's.
      */
-    private fun layerSequence(plan: RenderPlan, layer: LayerPlan, purpose: Purpose): EditedMediaItemSequence {
+    private fun layerSequence(plan: RenderPlan, layer: LayerPlan, purpose: Purpose, gifs: GifSource?): EditedMediaItemSequence {
         val builder = EditedMediaItemSequence.Builder(AUDIO_AND_VIDEO)
         if (layer.startUs > 0) builder.addGap(layer.startUs)
-        builder.addItem(layerItem(plan, layer, purpose))
+        builder.addItem(layerItem(plan, layer, purpose, gifs))
         val afterUs = plan.durationUs - layer.endUs
         if (afterUs > 0) builder.addGap(afterUs)
         return builder.build()
     }
 
-    /** A layer's video, the part of it that shows, or its photo, for as long as it shows. */
-    private fun layerItem(plan: RenderPlan, layer: LayerPlan, purpose: Purpose): EditedMediaItem {
+    /**
+     * A layer's video, the part of it that shows, or its photo, for as long as it shows. An animated GIF is played from
+     * [gifs], if given, over a clear still.
+     */
+    private fun layerItem(plan: RenderPlan, layer: LayerPlan, purpose: Purpose, gifs: GifSource?): EditedMediaItem {
         val overlay = layer.overlay
+        val gif = gifs?.takeIf { overlay.isAnimated && overlay.media.width > 0 && overlay.media.height > 0 }
         val photoMs = Util.usToMs(layer.lengthUs).coerceAtLeast(1)
         val mediaItem = MediaItem.Builder()
-            .setUri(overlay.uri)
+            .setUri(if (gif != null) CLOCK_URI else overlay.uri)
             .setMediaId(overlay.id)
             .apply {
                 if (overlay.isVideo) {
@@ -236,17 +247,22 @@ object CompositionFactory {
                 } else {
                     setImageDurationMs(photoMs)
                     // Like the main video's stills (see PreviewImages).
-                    if (purpose == Purpose.PREVIEW) setMimeType(MimeTypes.APPLICATION_EXTERNALLY_LOADED_IMAGE)
+                    if (purpose == Purpose.PREVIEW) {
+                        setMimeType(MimeTypes.APPLICATION_EXTERNALLY_LOADED_IMAGE)
+                    } else if (gif != null) {
+                        setMimeType(MimeTypes.IMAGE_PNG)
+                    }
                 }
             }
             .build()
         val audio: List<AudioProcessor> =
             if (overlay.hasSound && overlay.volume < 1f) listOf(GainProcessor(ConstantGain(overlay.volume))) else emptyList()
         val frame = LayerFrame(layer.look, layer.drawnSize.width, layer.drawnSize.height)
+        val video = if (gif != null) gifEffects(layer, gif) + frame else listOf(frame)
         val builder = EditedMediaItem.Builder(mediaItem)
             // As for the main video: a video's full length, before clipping.
             .setDurationUs(if (overlay.isVideo) overlay.sourceDurationUs.coerceAtLeast(1) else Util.msToUs(photoMs))
-            .setEffects(Effects(audio, listOf(frame)))
+            .setEffects(Effects(audio, video))
         if (!overlay.hasSound) builder.setRemoveAudio(true)
         if (!overlay.isVideo) {
             builder.setFrameRate(imageFrameRate(plan, purpose))
@@ -254,6 +270,19 @@ object CompositionFactory {
             builder.setFrameRate(plan.maxFrameRate)
         }
         return builder.build()
+    }
+
+    /**
+     * An animated GIF layer's picture, on the clear still that stands in for it: the still made the GIF's size, then
+     * the GIF's frame for each moment drawn over it, from the layer's start, over and over. [LayerFrame] frames it
+     * after, as it frames a photo.
+     */
+    private fun gifEffects(layer: LayerPlan, gifs: GifSource): List<Effect> {
+        val overlay = layer.overlay
+        return listOf(
+            Presentation.createForWidthAndHeight(overlay.media.width, overlay.media.height, Presentation.LAYOUT_STRETCH_TO_FIT),
+            OverlayEffect(listOf(GifOverlay(gifs, overlay.uri, layer.startUs))),
+        )
     }
 
     /** How many frames a second a still plays at. */
@@ -315,7 +344,7 @@ object CompositionFactory {
             .build()
     }
 
-    /** The clear still behind [clockSequence]: a 2×2 PNG, clear all over. */
+    /** The clear still behind [clockSequence] and animated GIF layers: a 2×2 PNG, clear all over. */
     internal const val CLOCK_URI: String =
         "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAC0lEQVR42mNgQAcAABIAAeRVjecAAAAASUVORK5CYII="
 

@@ -98,6 +98,24 @@ object MediaLayers {
         )
     }
 
+    /**
+     * How round the outside of [layer]'s frame is, border included, where the frame is [box] large (see [frameSize]):
+     * the radius of its corners there, 0 for square ones and half the box's short side for a circle.
+     */
+    fun outerCorner(layer: MediaOverlay, box: SizeF): Float {
+        val picture = pictureSize(layer)
+        val side = min(picture.width, picture.height)
+        // As the layer's frames are drawn: see look() and LayerFrame.
+        val corner = when (layer.shape) {
+            ImageShape.RECTANGLE -> 0f
+            ImageShape.ROUNDED -> CORNER * side
+            ImageShape.CIRCLE -> side / 2f
+        }
+        if (corner <= 0f) return 0f
+        val scale = box.width / sourceFrameSize(layer).width
+        return min((min(corner, side / 2f) + borderPixels(layer, picture)) * scale, min(box.width, box.height) / 2f)
+    }
+
     /** A border of [color]: picking a color for a layer without one gives it one. */
     fun setBorderColor(layer: MediaOverlay, color: Rgba): MediaOverlay =
         layer.copy(borderColor = color, border = if (layer.border > 0f) layer.border else DEFAULT_BORDER)

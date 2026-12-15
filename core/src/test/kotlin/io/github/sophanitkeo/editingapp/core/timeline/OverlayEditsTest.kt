@@ -225,6 +225,22 @@ class OverlayFactoryTest {
         assertEquals(7 * SEC to 10 * SEC, photo.startUs to photo.endUs)
         assertEquals(0L, photo.sourceDurationUs)
         assertFalse(photo.hasSound)
+        assertFalse(photo.isAnimated)
+    }
+
+    @Test
+    fun `an animated GIF layer shows for the usual time, or once through if it's longer`() {
+        val short = MediaInfo(320, 240, animationUs = SEC / 2)
+        val gif = OverlayFactory.layer("g", tenSeconds, 2 * SEC, "content://media/g", MediaKind.IMAGE, short)
+        assertEquals(2 * SEC to 5 * SEC, gif.startUs to gif.endUs)
+        assertTrue(gif.isAnimated)
+        assertFalse(gif.isVideo || gif.hasSound)
+        assertEquals(Long.MAX_VALUE, gif.maxLengthUs, "it plays over and over for as long as it's made to show")
+
+        val long = OverlayFactory.layer("h", tenSeconds, 2 * SEC, "content://media/h", MediaKind.IMAGE, short.copy(animationUs = 7 * SEC))
+        assertEquals(2 * SEC to 9 * SEC, long.startUs to long.endUs)
+        val longer = OverlayFactory.layer("i", tenSeconds, 2 * SEC, "content://media/i", MediaKind.IMAGE, short.copy(animationUs = 20 * SEC))
+        assertEquals(0L to 10 * SEC, longer.startUs to longer.endUs, "pulled back to fit the timeline")
     }
 
     @Test

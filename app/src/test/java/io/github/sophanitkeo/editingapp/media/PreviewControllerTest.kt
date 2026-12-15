@@ -300,6 +300,84 @@ class PreviewControllerTest {
         assertTrue(players.last.released)
     }
 
+    @Test
+    fun `a frame counts as drawn once the player shows it`() {
+        controller.show(composition, positionUs = 0, layered = true)
+        idle()
+        assertFalse("nothing on screen yet", controller.state.value.isCurrent)
+
+        players.last.showFrame()
+        val shown = controller.state.value
+        assertTrue(shown.isCurrent)
+
+        val version = controller.redraw()
+        assertTrue(version > shown.drawnVersion)
+        assertFalse(controller.state.value.isCurrent)
+        idle()
+        assertFalse("the new player hasn't shown it yet", controller.state.value.isCurrent)
+
+        players.last.showFrame()
+        assertEquals(version, controller.state.value.drawnVersion)
+        assertTrue(controller.state.value.isCurrent)
+    }
+
+    @Test
+    fun `a frame that was being drawn before the last change isn't the one asked for`() {
+        controller.show(composition, positionUs = 0, layered = true)
+        players.last.showFrame()
+        val first = controller.redraw()
+        idle()
+        val second = controller.redraw()
+
+        players.last.showFrame()
+        assertEquals("the first change's frame", first, controller.state.value.drawnVersion)
+        assertFalse(controller.state.value.isCurrent)
+
+        idleFor(PreviewController.RENEW_INTERVAL_MS)
+        players.last.showFrame()
+        assertEquals(second, controller.state.value.drawnVersion)
+        assertTrue(controller.state.value.isCurrent)
+    }
+
+    @Test
+    fun `a seek in a layered preview is on screen once a new player shows it`() {
+        controller.show(composition, positionUs = 0, layered = true)
+        players.last.showFrame()
+
+        controller.seekTo(3_000_000)
+        assertFalse(controller.state.value.isCurrent)
+        players.last.showFrame()
+        assertFalse("the old player's frame is from before the seek", controller.state.value.isCurrent)
+
+        idle()
+        players.last.showFrame()
+        assertTrue(controller.state.value.isCurrent)
+    }
+
+    @Test
+    fun `a plain preview's seek is on screen once it shows`() {
+        controller.show(composition, positionUs = 0)
+        players.last.showFrame()
+
+        controller.seekTo(3_000_000)
+        assertFalse(controller.state.value.isCurrent)
+        players.last.showFrame()
+        assertTrue(controller.state.value.isCurrent)
+    }
+
+    @Test
+    fun `playing frames are drawn as things are now`() {
+        controller.show(composition, positionUs = 0, layered = true)
+        players.last.showFrame()
+        controller.play()
+        idle()
+        assertTrue(controller.state.value.isPlaying)
+
+        val version = controller.redraw()
+        assertTrue(controller.state.value.isCurrent)
+        assertEquals(version, controller.state.value.drawnVersion)
+    }
+
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
     private fun idleFor(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))

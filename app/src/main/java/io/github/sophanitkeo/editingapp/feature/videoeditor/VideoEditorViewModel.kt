@@ -1301,6 +1301,15 @@ class VideoEditorViewModel(
         editContinuously { MotionEdits.transformAt(it, overlayId, _playheadUs.value, OverlayPlacement.clamp(transform)) }
     }
 
+    /**
+     * Leaves the video or photo layer [layerId] out of the preview's frames while fingers move it and the editor draws
+     * it itself (see [ProjectPreview.liftLayer]).
+     */
+    fun liftLayer(layerId: String) = preview.liftLayer(layerId)
+
+    /** Puts a lifted layer back into the preview's frames: gives the version of the frame that shows it there. */
+    fun dropLayer(layerId: String): Long = preview.dropLayer(layerId)
+
     /** Changes when an overlay shows, as a finger drags its ends on the timeline. Continuous. */
     fun setOverlayTiming(overlayId: String, startUs: Long, endUs: Long) {
         editContinuously { VideoEdits.setOverlayTiming(it, overlayId, startUs, endUs) }

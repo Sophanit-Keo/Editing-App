@@ -10,6 +10,7 @@ import io.github.sophanitkeo.editingapp.core.model.RectF
 import io.github.sophanitkeo.editingapp.core.model.Rgba
 import io.github.sophanitkeo.editingapp.core.model.Size
 import io.github.sophanitkeo.editingapp.core.model.Transform
+import io.github.sophanitkeo.editingapp.core.photo.SizeF
 import io.github.sophanitkeo.editingapp.core.photoLayer
 import io.github.sophanitkeo.editingapp.core.videoLayer
 import kotlin.math.abs
@@ -97,6 +98,21 @@ class MediaLayersTest {
         assertRectEquals(NormalizedRect(0.25f, 0f, 0.75f, 1f), circle.region)
 
         assertEquals(0f, MediaLayers.look(videoLayer(), Size(1920, 1080)).border)
+    }
+
+    @Test
+    fun `a frame's outside corners are as round as its look draws them, at any size`() {
+        val rounded = videoLayer(1000, 500).copy(border = 0.05f, shape = ImageShape.ROUNDED)
+        // The frame is 1050×550 in the file's pixels: twice that here.
+        assertNear((MediaLayers.CORNER * 500f + 25f) * 2f, MediaLayers.outerCorner(rounded, SizeF(2100f, 1100f)))
+        assertNear(MediaLayers.CORNER * 500f / 2f, MediaLayers.outerCorner(rounded.copy(border = 0f), SizeF(500f, 250f)))
+
+        assertEquals(0f, MediaLayers.outerCorner(rounded.copy(shape = ImageShape.RECTANGLE), SizeF(2100f, 1100f)))
+
+        // A circle is round all the way, border and all.
+        val circle = rounded.copy(shape = ImageShape.CIRCLE)
+        assertNear(137.5f, MediaLayers.outerCorner(circle, SizeF(275f, 275f)))
+        assertNear(50f, MediaLayers.outerCorner(circle.copy(border = 0f), SizeF(100f, 100f)))
     }
 
     @Test

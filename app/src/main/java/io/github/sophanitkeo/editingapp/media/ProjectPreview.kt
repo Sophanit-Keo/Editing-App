@@ -62,6 +62,19 @@ interface ProjectPreview {
     fun setMuted(muted: Boolean)
 
     /**
+     * Leaves the picture-in-picture layer [layerId] out of the frames, while the editor draws it itself: a paused
+     * frame with layers takes too long to draw again to follow a finger moving one. [dropLayer] puts it back.
+     */
+    fun liftLayer(layerId: String) {}
+
+    /**
+     * Puts a layer [liftLayer] left out back into the frames.
+     *
+     * @return the version of the frame that shows it back (see [PreviewState.drawnVersion]).
+     */
+    fun dropLayer(layerId: String): Long = state.value.drawnVersion
+
+    /**
      * Frees the decoders for something that needs them more, such as an export, keeping the last frame on screen.
      * The next [show] loads the project again.
      */
@@ -91,6 +104,16 @@ enum class PreviewChange {
             else -> RELOAD
         }
 
+        /**
+         * Whether [next] draws different frames from [shown], leaving out the [lifted] layers: what they draw isn't in
+         * the frames anyway (see [ProjectPreview.liftLayer]).
+         */
+        fun changesFrames(shown: RenderPlan, next: RenderPlan, lifted: Set<String>): Boolean =
+            if (lifted.isEmpty()) shown != next else shown.without(lifted) != next.without(lifted)
+
+        private fun RenderPlan.without(layerIds: Set<String>): RenderPlan =
+            copy(layers = layers.filter { it.overlay.id !in layerIds })
+
         private fun RenderPlan.withoutLiveParts(): RenderPlan = copy(
             segments = segments.map {
                 it.copy(
@@ -116,6 +139,7 @@ enum class PreviewChange {
 class PlayerPreview(context: Context, private val shortEdge: Int = DEFAULT_SHORT_EDGE) : ProjectPreview {
 
     private val images = PreviewImages(context)
+    private val gifs = GifFiles(context)
     private val controller = PreviewController(context, images)
     private val live = LiveClips()
     private val liveLayers = LiveLayers()
@@ -137,7 +161,7 @@ class PlayerPreview(context: Context, private val shortEdge: Int = DEFAULT_SHORT
         live.set(plan)
         liveLayers.set(plan)
         images.setCanvas(plan.width, plan.height, plan.fit, zooms)
-        val composition = CompositionFactory.create(plan, Purpose.PREVIEW, liveClips = live, liveLayers = liveLayers)
+        val composition = CompositionFactory.create(plan, Purpose.PREVIEW, liveClips = live, liveLayers = liveLayers, gifs = gifs)
         controller.show(composition, positionUs, layered = plan.layers.isNotEmpty())
         shownPlan = plan
         loadedZooms = zooms
@@ -162,11 +186,13 @@ class PlayerPreview(context: Context, private val shortEdge: Int = DEFAULT_SHORT
         when (PreviewChange.between(shownPlan, plan)) {
             PreviewChange.NONE -> Unit
             PreviewChange.LIVE -> {
+                val shown = shownPlan
                 live.set(plan)
                 liveLayers.set(plan)
                 shownPlan = plan
-                // Playing frames pick up the new looks, framing, transitions and places; a paused frame is drawn again.
-                controller.redraw()
+                // Playing frames pick up the new looks, framing, transitions and places; a paused frame is drawn again,
+                // unless all that moved is a layer left out of it.
+                if (shown == null || PreviewChange.changesFrames(shown, plan, liveLayers.hidden)) controller.redraw()
             }
             PreviewChange.RELOAD -> return false
         }
@@ -183,16 +209,31 @@ class PlayerPreview(context: Context, private val shortEdge: Int = DEFAULT_SHORT
 
     override fun setMuted(muted: Boolean) = controller.setVolume(if (muted) 0f else 1f)
 
+    override fun liftLayer(layerId: String) {
+        if (layerId in liveLayers.hidden) return
+        liveLayers.hidden += layerId
+        controller.redraw()
+    }
+
+    override fun dropLayer(layerId: String): Long {
+        if (layerId !in liveLayers.hidden) return controller.state.value.drawnVersion
+        liveLayers.hidden -= layerId
+        return controller.redraw()
+    }
+
     override fun stop() {
         controller.stop()
         // An export is likely next, and needs the memory more.
         images.clear()
+        gifs.clear()
         shownPlan = null
     }
 
     override fun release() {
         controller.release()
         images.release()
+        gifs.clear()
+        liveLayers.hidden = emptySet()
         shownPlan = null
     }
 

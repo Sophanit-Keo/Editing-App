@@ -122,6 +122,35 @@ class LayerCompositorTest {
     }
 
     @Test
+    fun `a hidden layer isn't drawn until it's shown again, wherever it is`() {
+        val project = VideoProject(
+            id = "p",
+            name = "Test",
+            createdAtEpochMs = 0,
+            updatedAtEpochMs = 0,
+            clips = listOf(Clip.video("a", "content://media/a", 10 * sec, landscape)),
+            overlays = listOf(layer("l"), layer("k")),
+        )
+        val plan = RenderPlanner.plan(project)
+        val live = LiveLayers().apply { set(plan) }
+        val compositor = LayerCompositor(plan.width, plan.height, plan.layers, live)
+
+        live.hidden = setOf("l")
+        val hidden = compositor.getOverlaySettings(compositor.inputOf("l"), 3 * sec)
+        assertEquals(0f, hidden.alphaScale)
+        assertEquals("the others are drawn", 1f, compositor.getOverlaySettings(compositor.inputOf("k"), 3 * sec).alphaScale)
+
+        live.set(RenderPlanner.plan(VideoEdits.moveOverlay(project, "l", Transform(centerX = 0.75f))))
+        assertEquals(0f, compositor.getOverlaySettings(compositor.inputOf("l"), 3 * sec).alphaScale)
+        live.hidden = emptySet()
+        val shown = compositor.getOverlaySettings(compositor.inputOf("l"), 3 * sec)
+        assertEquals(1f, shown.alphaScale)
+        assertEquals(0.5f, shown.backgroundFrameAnchor.first, 1e-6f)
+    }
+
+    private fun LayerCompositor.inputOf(layerId: String): Int = (1..mainInput).first { layerAt(it)?.overlay?.id == layerId }
+
+    @Test
     fun `Media3 draws a layer where the editor shows it`() {
         // At scale 1 its long edge is half the canvas's short edge: 540×303.75 px, here with its middle at (480, 270).
         val placed = plan(layer("l", Transform(centerX = 0.25f, centerY = 0.25f)))

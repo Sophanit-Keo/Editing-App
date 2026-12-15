@@ -6,6 +6,7 @@ import androidx.media3.common.VideoCompositorSettings
 import androidx.media3.common.audio.GainProcessor
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.Presentation
 import androidx.media3.effect.RgbMatrix
 import androidx.media3.transformer.Composition
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -463,6 +464,38 @@ class CompositionFactoryTest {
     }
 
     @Test
+    fun `an animated GIF layer plays its frames over a clear still, and shows its first frame without a source of GIFs`() {
+        val gif = photoLayer.copy(id = "g", uri = "content://media/g", media = MediaInfo(width = 320, height = 240, animationUs = 1_500_000))
+        val plan = RenderPlanner.plan(project.copy(overlays = listOf(gif)))
+        val gifs = GifSource { null }
+        for (purpose in Purpose.entries) {
+            val item = CompositionFactory.create(plan, purpose, gifs = gifs).sequences[1].editedMediaItems.first()
+            val media = item.mediaItem.localConfiguration!!
+            assertEquals("g", item.mediaItem.mediaId)
+            assertEquals(CompositionFactory.CLOCK_URI, media.uri.toString())
+            val type = if (purpose == Purpose.PREVIEW) MimeTypes.APPLICATION_EXTERNALLY_LOADED_IMAGE else MimeTypes.IMAGE_PNG
+            assertEquals(type, media.mimeType)
+            assertEquals(4_000L, media.imageDurationMs)
+            assertTrue(item.removeAudio)
+            // The clear still, made the GIF's size whatever size it's decoded at; the GIF's frames over it; then framed.
+            val (size, frames, frame) = item.effects.videoEffects
+            assertEquals(Media3Size(320, 240), (size as Presentation).configure(2, 2))
+            assertEquals(Media3Size(320, 240), size.configure(1080, 1920))
+            assertTrue(frames is OverlayEffect)
+            assertTrue(frame is LayerFrame)
+        }
+
+        val still = CompositionFactory.create(plan, Purpose.PREVIEW).sequences[1].editedMediaItems.first()
+        assertEquals("content://media/g", still.mediaItem.localConfiguration!!.uri.toString())
+        assertTrue(still.effects.videoEffects.single() is LayerFrame)
+        // A still and a video play as they always have.
+        val layers = CompositionFactory.create(RenderPlanner.plan(layered), Purpose.PREVIEW, gifs = gifs).sequences
+        assertEquals("content://media/i", layers[1].editedMediaItems[0].mediaItem.localConfiguration!!.uri.toString())
+        assertTrue(layers[1].editedMediaItems[0].effects.videoEffects.single() is LayerFrame)
+        assertTrue(layers[2].editedMediaItems[1].effects.videoEffects.single() is LayerFrame)
+    }
+
+    @Test
     fun `a layer that starts at the start and plays to the end has no gaps, and a full volume needs no gain`() {
         val whole = videoLayer.copy(startUs = 0, endUs = 17 * sec, volume = 1f)
         val composition = CompositionFactory.create(RenderPlanner.plan(project.copy(overlays = listOf(whole))), Purpose.PREVIEW)
@@ -549,6 +582,21 @@ class CompositionFactoryTest {
         assertEquals(PreviewChange.RELOAD, change { it.withTiming(3 * sec, 8 * sec) })
         val added = layered.copy(overlays = layered.overlays + photoLayer.copy(id = "j"))
         assertEquals(PreviewChange.RELOAD, PreviewChange.between(shown, RenderPlanner.plan(added)))
+    }
+
+    @Test
+    fun `a lifted layer's moves draw no new frames, but anything else does`() {
+        val shown = RenderPlanner.plan(layered)
+        val moved = RenderPlanner.plan(VideoEdits.updateOverlay(layered, videoLayer.copy(transform = Transform(centerX = 0.2f))))
+        val lifted = setOf(videoLayer.id)
+        assertTrue(PreviewChange.changesFrames(shown, moved, lifted = emptySet()))
+        assertFalse("the editor draws it while it's lifted", PreviewChange.changesFrames(shown, moved, lifted))
+        assertFalse(PreviewChange.changesFrames(shown, shown, lifted = emptySet()))
+
+        val other = RenderPlanner.plan(VideoEdits.updateOverlay(layered, photoLayer.copy(transform = Transform(centerY = 0.8f))))
+        assertTrue("another layer moved", PreviewChange.changesFrames(shown, other, lifted))
+        val graded = RenderPlanner.plan(layered.copy(clips = layered.clips.map { it.copy(look = Look(FilterId.MATTE)) }))
+        assertTrue("a new look", PreviewChange.changesFrames(shown, graded, lifted))
     }
 
     @Test

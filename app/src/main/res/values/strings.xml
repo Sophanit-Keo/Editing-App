@@ -572,6 +572,7 @@
     <string name="overlay_image_cut_out">Cut-out photo</string>
     <string name="overlay_video_layer">Video layer</string>
     <string name="overlay_photo_layer">Photo layer</string>
+    <string name="overlay_gif_layer">GIF layer</string>
     <string name="layer_missing">Missing: %1$s</string>
     <string name="route_sticker_stats_full">Four stats fit under the route: take one away to add another.</string>
     <string name="activity_sync_overlap">%1$s of your footage was filmed during the activity.</string>

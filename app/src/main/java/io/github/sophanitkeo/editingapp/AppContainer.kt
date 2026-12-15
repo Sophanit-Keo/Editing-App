@@ -33,6 +33,8 @@ import io.github.sophanitkeo.editingapp.feature.activity.ActivityServices
 import io.github.sophanitkeo.editingapp.garmin.AndroidGarminKeyStore
 import io.github.sophanitkeo.editingapp.garmin.GarminClient
 import io.github.sophanitkeo.editingapp.media.CompositionFactory
+import io.github.sophanitkeo.editingapp.media.GifFiles
+import io.github.sophanitkeo.editingapp.media.GifSource
 import io.github.sophanitkeo.editingapp.media.Purpose
 import io.github.sophanitkeo.editingapp.media.VideoExporter
 import io.github.sophanitkeo.editingapp.media.effects.OverlayTimelineLayer
@@ -168,7 +170,8 @@ class AppContainer(context: Context) {
             loadProject = { id -> projectRepository.load(id) as? VideoProject },
             render = { project, plan, output, onProgress ->
                 val track = project.activity?.let { activityStore.track(project.id, it) }
-                render(exporter, plan, overlayLayer(project, track), output, onProgress)
+                // Read afresh for each export, and let go of after it.
+                render(exporter, plan, overlayLayer(project, track), GifFiles(appContext), output, onProgress)
             },
             save = gallerySaver::saveVideo,
             workDir = workDir,
@@ -210,11 +213,12 @@ private suspend fun render(
     exporter: VideoExporter,
     plan: RenderPlan,
     overlays: TimelineLayer?,
+    gifs: GifSource,
     output: File,
     onProgress: (Float) -> Unit,
 ) {
     try {
-        exporter.export(CompositionFactory.create(plan, Purpose.EXPORT, overlays), plan, output, onProgress)
+        exporter.export(CompositionFactory.create(plan, Purpose.EXPORT, overlays, gifs = gifs), plan, output, onProgress)
     } catch (e: ExportException) {
         throw ExportError(ExportErrors.failureFor(e), e)
     }

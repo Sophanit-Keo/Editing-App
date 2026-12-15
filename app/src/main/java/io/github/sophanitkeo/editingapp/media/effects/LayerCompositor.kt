@@ -70,10 +70,15 @@ class LayerCompositor(
  * player loading the project again. It reads them as each frame comes in, though, and frames it has already made keep
  * the old places: a paused preview shows the new ones on a new player (see `PreviewController`).
  *
+ * Layers can be [hidden] too, while the editor draws them itself (see `PlayerPreview.liftLayer`).
+ *
  * Written on the main thread and read on Media3's GL thread.
  */
 class LiveLayers {
     private val layers = ConcurrentHashMap<String, LayerPlan>()
+
+    /** The layers left out of frames for now, by id. */
+    @Volatile var hidden: Set<String> = emptySet()
 
     /** Takes the layers of [plan]. */
     fun set(plan: RenderPlan) {
@@ -82,6 +87,9 @@ class LiveLayers {
         layers.keys.retainAll(ids)
     }
 
-    /** Where the layer goes at [timelineUs], or null if there's no such layer. */
-    fun placementAt(layerId: String, timelineUs: Long): LayerPlacement? = layers[layerId]?.placementAt(timelineUs)
+    /** Where the layer goes at [timelineUs], or null if there's no such layer. A hidden layer goes nowhere. */
+    fun placementAt(layerId: String, timelineUs: Long): LayerPlacement? {
+        if (layerId in hidden) return LayerPlacement.HIDDEN
+        return layers[layerId]?.placementAt(timelineUs)
+    }
 }

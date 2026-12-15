@@ -35,23 +35,33 @@ data class PreviewState(
     val hasEnded: Boolean = false,
     /** Why playback stopped, if it stopped on an error. */
     val problem: PreviewProblem? = null,
+    /**
+     * Which frame is on screen. Frames are counted as they're asked for: for each new version of the project, seek
+     * and redraw. This is the count when the frame on screen was asked for.
+     */
+    val drawnVersion: Long = 0,
+    /** Whether the frame on screen is the last one asked for: it shows the project as it is now. */
+    val isCurrent: Boolean = true,
 ) {
     companion object {
         /**
          * What [player] is doing. While a paused frame is [redrawing] (see [PausedRedraw]), the player buffers for a
          * moment, but the frame on screen stays: that's no reason to show it loading.
          */
-        fun of(player: Player, redrawing: Boolean = false): PreviewState = PreviewState(
-            isPlaying = player.isPlaying,
-            playWhenReady = player.playWhenReady,
-            isReady = when (player.playbackState) {
-                Player.STATE_READY, Player.STATE_ENDED -> true
-                Player.STATE_BUFFERING -> redrawing
-                else -> false
-            },
-            hasEnded = player.playbackState == Player.STATE_ENDED,
-            problem = player.playerError?.let { PreviewProblem.of(it.errorCode) },
-        )
+        fun of(player: Player, redrawing: Boolean = false, drawnVersion: Long = 0, isCurrent: Boolean = true): PreviewState =
+            PreviewState(
+                isPlaying = player.isPlaying,
+                playWhenReady = player.playWhenReady,
+                isReady = when (player.playbackState) {
+                    Player.STATE_READY, Player.STATE_ENDED -> true
+                    Player.STATE_BUFFERING -> redrawing
+                    else -> false
+                },
+                hasEnded = player.playbackState == Player.STATE_ENDED,
+                problem = player.playerError?.let { PreviewProblem.of(it.errorCode) },
+                drawnVersion = drawnVersion,
+                isCurrent = isCurrent,
+            )
     }
 }
 
@@ -112,6 +122,9 @@ internal interface PreviewPlayers {
  * then, and a paused player goes on showing them: each layered composition gets a new player, and so does a paused
  * layered frame that has to be drawn again, such as when a layer moves (see [redraw]). Show [player] as it changes.
  *
+ * [state] says which frame is on screen (see [PreviewState.drawnVersion]): a frame counts as drawn once the player
+ * shows the first frame of what drew it.
+ *
  * Use from the main thread only.
  */
 @OptIn(UnstableApi::class)
@@ -135,10 +148,22 @@ class PreviewController internal constructor(private val players: PreviewPlayers
     /** What the player shows: a new player shows it again. */
     private var composition: Composition? = null
 
+    /** The frames asked for so far (see [PreviewState.drawnVersion]). */
+    private var askedVersion = 0L
+
+    /** The version of the frame being drawn: what had been asked for when its drawing started. */
+    private var drawingVersion = 0L
+
+    /** The version of the frame on screen. */
+    private var drawnVersion = 0L
+
     private val handler = Handler(Looper.getMainLooper())
 
     /** Redraws a paused frame of a plain composition: Media3 draws it anew after a seek. */
-    private val seekRedraws = PausedRedraw(handler, onWaitingChanged = ::publishState)
+    private val seekRedraws = PausedRedraw(handler, onWaitingChanged = ::publishState) { player ->
+        drawingVersion = askedVersion
+        PausedRedraw.seekAwayAndBack(player)
+    }
 
     /**
      * Redraws a paused frame of a layered composition: on a new player, at the same moment. That takes longer than a
@@ -149,11 +174,19 @@ class PreviewController internal constructor(private val players: PreviewPlayers
         onWaitingChanged = ::publishState,
         intervalMs = RENEW_INTERVAL_MS,
         timeoutMs = RENEW_TIMEOUT_MS,
-        redraw = { renew() },
+        redraw = {
+            drawingVersion = askedVersion
+            renew()
+        },
     )
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) = publishState()
+
+        override fun onRenderedFirstFrame() {
+            drawnVersion = drawingVersion
+            publishState()
+        }
 
         override fun onPlayerError(error: PlaybackException) {
             Log.w(TAG, "The preview stopped: ${error.errorCodeName}", error)
@@ -176,6 +209,7 @@ class PreviewController internal constructor(private val players: PreviewPlayers
     fun show(composition: Composition, positionUs: Long, layered: Boolean = false) {
         // The new composition's first frame is drawn anyway.
         cancelRedraws()
+        drawingVersion = ++askedVersion
         // A layered player would show frames its compositor made for the last composition first, and a paused one
         // would go on showing them.
         if (layered || layered != this.layered) replacePlayer(layered)
@@ -195,6 +229,7 @@ class PreviewController internal constructor(private val players: PreviewPlayers
         if (composition == null) return
         // Playback draws new frames: nothing to redraw.
         cancelRedraws()
+        drawingVersion = askedVersion
         if (current.playbackState == Player.STATE_ENDED) current.seekTo(0)
         current.play()
     }
@@ -205,10 +240,14 @@ class PreviewController internal constructor(private val players: PreviewPlayers
         if (composition == null) return
         // The frame sought draws through the effects as they are now...
         seekRedraws.cancel()
+        askedVersion++
+        if (!layered) drawingVersion = askedVersion
         current.seekTo(Util.usToMs(positionUs.coerceAtLeast(0)))
-        // ...but a layered player's compositor shows one it made before the seek: a new player shows the one sought.
-        // While scrubbing, a frame a moment off will do, and the seek that ends it gets a new player.
+        // ...but a layered player's compositor shows one it made before the seek: a new player shows the one sought,
+        // and only its frame is the one asked for. While scrubbing, a frame a moment off will do, and the seek that
+        // ends it gets a new player.
         if (layered && !isScrubbing) renewals.request()
+        publishState()
     }
 
     /** How loud the preview plays, 0..1: 0 while a voice-over records, so the microphone doesn't hear it. */
@@ -230,10 +269,17 @@ class PreviewController internal constructor(private val players: PreviewPlayers
      * frames come while a finger or slider moves, and once more for the last change (see [PausedRedraw]). A plain
      * composition's frame is drawn again with a seek; a layered one's on a new player. Playback draws new frames
      * anyway.
+     *
+     * @return the version of the frame that shows the change (see [PreviewState.drawnVersion]).
      */
-    fun redraw() {
-        if (composition == null) return
+    fun redraw(): Long {
+        if (composition == null) return askedVersion
+        askedVersion++
+        // Playing frames are drawn as things are now.
+        if (current.isPlaying) drawingVersion = askedVersion
         if (layered) renewals.request() else seekRedraws.request()
+        publishState()
+        return askedVersion
     }
 
     fun release() {
@@ -279,7 +325,14 @@ class PreviewController internal constructor(private val players: PreviewPlayers
     }
 
     private fun publishState() {
-        _state.value = PreviewState.of(current, redrawing = seekRedraws.isWaiting || renewals.isWaiting)
+        // Each frame of playback is drawn as things are when it's made.
+        if (current.isPlaying) drawnVersion = maxOf(drawnVersion, drawingVersion)
+        _state.value = PreviewState.of(
+            current,
+            redrawing = seekRedraws.isWaiting || renewals.isWaiting,
+            drawnVersion = drawnVersion,
+            isCurrent = drawnVersion >= askedVersion,
+        )
     }
 
     internal companion object {

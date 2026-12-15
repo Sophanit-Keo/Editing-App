@@ -319,6 +319,9 @@ data class MediaOverlay(
 ) : OverlayItem {
     val isVideo: Boolean get() = kind == MediaKind.VIDEO
 
+    /** Whether it's a moving picture, an animated GIF, which plays over and over for as long as it shows. */
+    val isAnimated: Boolean get() = kind == MediaKind.IMAGE && media.animationUs > 0
+
     /** Whether its sound plays: a video with sound, not muted. */
     val hasSound: Boolean get() = isVideo && media.hasAudio && volume > 0f
 
