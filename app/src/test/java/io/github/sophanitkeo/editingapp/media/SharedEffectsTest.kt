@@ -4,8 +4,12 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.sophanitkeo.editingapp.core.model.Adjustments
 import io.github.sophanitkeo.editingapp.core.model.CanvasSpec
 import io.github.sophanitkeo.editingapp.core.model.Clip
+import io.github.sophanitkeo.editingapp.core.model.ClipKeyframes
+import io.github.sophanitkeo.editingapp.core.model.Easing
 import io.github.sophanitkeo.editingapp.core.model.FilterId
 import io.github.sophanitkeo.editingapp.core.model.FitMode
+import io.github.sophanitkeo.editingapp.core.model.Framing
+import io.github.sophanitkeo.editingapp.core.model.Key
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
 import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
@@ -153,5 +157,74 @@ class SharedEffectsTest {
         assertEquals(TransitionFrame(TransitionType.SPIN, 1f, arriving = true), frames.finishAt(2 * sec).transition)
         live.set(plainPlan)
         assertNull(frames.finishAt(2 * sec).transition)
+    }
+
+    @Test
+    fun `an export's frames are framed as their clip's keyframes say, at the moment of its source they show`() {
+        // a zooms from 1x to 3x over its 2 s, toward its right; b stays at 2x.
+        val framed = project.copy(
+            clips = listOf(
+                project.clips[0].copy(
+                    keyframes = ClipKeyframes(
+                        framing = listOf(Key(0, Framing(), Easing.LINEAR), Key(2 * sec, Framing(3f, 0.75f, 0.5f))),
+                    ),
+                ),
+                project.clips[1].copy(framing = Framing(zoom = 2f)),
+            ),
+        )
+        val frames = ClipFrames(RenderPlanner.plan(framed), times)
+        assertTrue(frames.hasFraming)
+        assertEquals(Framing(), frames.framingAt(0))
+        assertEquals(Framing(2f, 0.625f, 0.5f), frames.framingAt(sec))
+        assertEquals(Framing(zoom = 2f), frames.framingAt(3 * sec))
+        assertFalse(ClipFrames(plan, times).hasFraming)
+    }
+
+    @Test
+    fun `a fitted picture zoomed in covers more of the frame, so its bars shrink`() {
+        val zoomed = project.copy(clips = project.clips.map { it.copy(framing = Framing(zoom = 2f)) })
+        val frames = ClipFrames(RenderPlanner.plan(zoomed), times)
+        // Fitted, the landscape picture is as wide as the frame and 0.316 as tall; twice that is 0.633, in the middle.
+        val content = frames.finishAt(sec).content
+        assertEquals(0f, content.left, 1e-4f)
+        assertEquals(1f, content.right, 1e-4f)
+        assertEquals(0.5f - 0.31640625f, content.top, 1e-4f)
+        assertEquals(0.5f + 0.31640625f, content.bottom, 1e-4f)
+        // One that fills the frame covers it however it's framed.
+        assertEquals(NormalizedRect.FULL, frames.finishAt(3 * sec).content)
+    }
+
+    @Test
+    fun `a vignette that keyframes bring in needs the frames finished`() {
+        val plain = project.copy(canvas = CanvasSpec(fit = FitMode.FILL), clips = project.clips.map { it.copy(look = Look()) })
+        val vignetted = plain.copy(
+            clips = plain.clips.map {
+                val vignette = Look(adjustments = Adjustments(vignette = 1f))
+                it.copy(keyframes = ClipKeyframes(look = listOf(Key(0, Look()), Key(2 * sec, vignette))))
+            },
+        )
+        val frames = ClipFrames(RenderPlanner.plan(vignetted), times)
+        assertTrue(frames.hasColors)
+        assertTrue(frames.hasFinish)
+        assertEquals(0f, frames.finishAt(0).vignette)
+        assertTrue(frames.finishAt(sec).vignette in 0.1f..0.9f)
+    }
+
+    @Test
+    fun `a preview's frames read their clip's framing as they're drawn`() {
+        val live = LiveClips().apply { set(plan) }
+        val frames = ClipFrames(plan, times, live)
+        assertTrue(frames.hasFraming)
+        assertEquals(Framing.NONE, frames.framingAt(3 * sec))
+
+        val framed = project.copy(
+            clips = project.clips.map {
+                it.copy(keyframes = ClipKeyframes(framing = listOf(Key(0, Framing(), Easing.LINEAR), Key(2 * sec, Framing(zoom = 3f)))))
+            },
+        )
+        live.set(RenderPlanner.plan(framed))
+        assertEquals(2f, frames.framingAt(3 * sec).zoom, 1e-4f)
+        live.set(RenderPlanner.plan(project.copy(clips = project.clips.map { it.copy(framing = Framing(zoom = 4f)) })))
+        assertEquals(Framing(zoom = 4f), frames.framingAt(3 * sec))
     }
 }

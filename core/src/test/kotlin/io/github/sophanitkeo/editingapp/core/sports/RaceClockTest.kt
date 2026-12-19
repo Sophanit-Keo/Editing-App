@@ -5,12 +5,17 @@ import io.github.sophanitkeo.editingapp.core.image
 import io.github.sophanitkeo.editingapp.core.model.ClockFormat
 import io.github.sophanitkeo.editingapp.core.model.RaceClockConfig
 import io.github.sophanitkeo.editingapp.core.project
+import io.github.sophanitkeo.editingapp.core.timeline.ClipKeyEdits
+import io.github.sophanitkeo.editingapp.core.timeline.SpeedRampPreset
+import io.github.sophanitkeo.editingapp.core.timeline.TimelineMath
 import io.github.sophanitkeo.editingapp.core.timeline.VideoEdits
 import io.github.sophanitkeo.editingapp.core.video
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class RaceClockTest {
     private val gun = 1_700_000_000_000L
@@ -33,6 +38,17 @@ class RaceClockTest {
     fun `the clock runs at real speed during slow motion`() {
         val slow = VideoEdits.setSpeed(project(a), "a", 0.5f)
         assertEquals(65 * SEC, RaceClock.raceTimeUsAt(slow, config, 10 * SEC))
+    }
+
+    @Test
+    fun `the clock runs at real speed through a speed ramp`() {
+        // Hero time around 5 s of a: however fast it plays, the clock shows the moment filmed.
+        val ramped = ClipKeyEdits.applySpeedRamp(project(a), "a", SpeedRampPreset.HERO, 5 * SEC)
+        for (sourceUs in listOf(SEC, 4_500_000L, 5 * SEC, 9 * SEC)) {
+            val timelineUs = TimelineMath.toTimelineUs(ramped.clips, "a", sourceUs)!!
+            val raceUs = RaceClock.raceTimeUsAt(ramped, config, timelineUs)!!
+            assertTrue(abs(raceUs - (60 * SEC + sourceUs)) < 10, "at $sourceUs of a: $raceUs")
+        }
     }
 
     @Test

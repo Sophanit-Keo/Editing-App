@@ -16,13 +16,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -30,19 +34,30 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.sophanitkeo.editingapp.core.model.Adjustments
+import io.github.sophanitkeo.editingapp.core.model.Animation
+import io.github.sophanitkeo.editingapp.core.model.AnimationKind
 import io.github.sophanitkeo.editingapp.core.model.AspectRatio
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
 import io.github.sophanitkeo.editingapp.core.model.CanvasSpec
 import io.github.sophanitkeo.editingapp.core.model.Clip
+import io.github.sophanitkeo.editingapp.core.model.ClipKeyframes
 import io.github.sophanitkeo.editingapp.core.model.ClipTime
 import io.github.sophanitkeo.editingapp.core.model.Competitor
 import io.github.sophanitkeo.editingapp.core.model.FilterId
 import io.github.sophanitkeo.editingapp.core.model.FitMode
 import io.github.sophanitkeo.editingapp.core.model.FontId
+import io.github.sophanitkeo.editingapp.core.model.Framing
+import io.github.sophanitkeo.editingapp.core.model.ImageShape
+import io.github.sophanitkeo.editingapp.core.model.Key
+import io.github.sophanitkeo.editingapp.core.model.Keyframe
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
+import io.github.sophanitkeo.editingapp.core.model.MediaKind
+import io.github.sophanitkeo.editingapp.core.model.MediaOverlay
+import io.github.sophanitkeo.editingapp.core.model.Motion
 import io.github.sophanitkeo.editingapp.core.model.MusicTrack
+import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.Player
 import io.github.sophanitkeo.editingapp.core.model.Rgba
 import io.github.sophanitkeo.editingapp.core.model.ScoreEvent
@@ -60,11 +75,18 @@ import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.Transition
 import io.github.sophanitkeo.editingapp.core.model.TransitionType
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import io.github.sophanitkeo.editingapp.core.model.VoiceOver
+import io.github.sophanitkeo.editingapp.core.timeline.ClipKeyEdits
+import io.github.sophanitkeo.editingapp.core.timeline.FramingPreset
+import io.github.sophanitkeo.editingapp.core.timeline.SpeedRampPreset
+import io.github.sophanitkeo.editingapp.core.timeline.TimelineMath
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayPanelActions
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.StickerSheetContent
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.MusicPanelActions
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.TransitionPanelActions
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.VoicePanelActions
 import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.MusicLaneActions
+import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.VoiceLaneActions
 import io.github.sophanitkeo.editingapp.media.PreviewProblem
 import io.github.sophanitkeo.editingapp.media.PreviewState
 import io.github.sophanitkeo.editingapp.render.OverlayFonts
@@ -72,6 +94,7 @@ import io.github.sophanitkeo.editingapp.render.OverlayRenderer
 import io.github.sophanitkeo.editingapp.render.OverlayStrings
 import io.github.sophanitkeo.editingapp.ui.theme.EditingAppTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -148,6 +171,7 @@ class VideoEditorScreenshotTest {
         overlayRenderer: OverlayRenderer? = null,
         playheadUs: Long = 7_500_000L,
         previewState: PreviewState = PreviewState(isReady = true),
+        voiceLevel: Float = 0f,
     ) {
         compose.setContent {
             EditingAppTheme {
@@ -167,6 +191,7 @@ class VideoEditorScreenshotTest {
                         }
                     },
                     overlayRenderer = overlayRenderer,
+                    voiceLevel = { voiceLevel },
                 )
             }
         }
@@ -199,9 +224,33 @@ class VideoEditorScreenshotTest {
     @Test
     fun speedPanel() {
         val slow = project.copy(clips = project.clips.map { if (it.id == "rally") it.copy(speed = 0.25f) else it })
-        show(VideoEditorUiState(loading = false, project = slow, selectedClipId = "rally", panel = EditorPanel.SPEED))
+        val ramps = mutableListOf<SpeedRampPreset>()
+        show(
+            VideoEditorUiState(loading = false, project = slow, selectedClipId = "rally", panel = EditorPanel.SPEED),
+            VideoEditorActions(speedPanel = SpeedPanelActions(onRamp = { ramps += it })),
+        )
         compose.onNodeWithText("Filmed at 120 fps: stays smooth down to 0.25×.").assertExists()
         compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_speed.png")
+        compose.onNodeWithText("Bullet time").performScrollTo().performClick()
+        assertEquals(listOf(SpeedRampPreset.BULLET), ramps)
+    }
+
+    @Test
+    fun speedRamp() {
+        // The rally slows to 0.3x around 3 s of its file and speeds back up: the playhead is in its slow part.
+        val hero = ClipKeyEdits.applySpeedRamp(project, "rally", SpeedRampPreset.HERO, 3_000_000)
+        var reset = false
+        show(
+            VideoEditorUiState(loading = false, project = hero, selectedClipId = "rally", panel = EditorPanel.SPEED),
+            VideoEditorActions(speedPanel = SpeedPanelActions(onReset = { reset = true })),
+            playheadUs = TimelineMath.toTimelineUs(hero.clips, "rally", 3_000_000)!!,
+        )
+        compose.onNodeWithText("0.3×").assertExists()
+        compose.onNodeWithContentDescription("Add keyframe").assertExists()
+        compose.onNodeWithText("Filmed at 120 fps: stays smooth down to 0.25×.").assertExists()
+        compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_speed_ramp.png")
+        compose.onNodeWithContentDescription("Back to normal speed").performClick()
+        assertTrue(reset)
     }
 
     @Test
@@ -224,6 +273,39 @@ class VideoEditorScreenshotTest {
         show(VideoEditorUiState(loading = false, project = withOverlays, selectedOverlayId = "text"), overlayRenderer = renderer)
         compose.onNodeWithText("Font").performClick()
         compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_text_font.png")
+    }
+
+    /** MATCH POINT pops in, then rises and grows into place over its first 1.5 s. */
+    private val keyframed = withOverlays.copy(
+        overlays = withOverlays.overlays.map { overlay ->
+            if (overlay.id != "text") return@map overlay
+            overlay.withMotion(
+                Motion(
+                    keyframes = listOf(
+                        Keyframe(0, Transform(centerY = 0.62f)),
+                        Keyframe(1_500_000, Transform(centerY = 0.45f, scale = 1.3f)),
+                    ),
+                    enter = Animation(AnimationKind.POP),
+                ),
+            )
+        },
+    )
+
+    @Test
+    fun keyframes() {
+        show(VideoEditorUiState(loading = false, project = keyframed, selectedOverlayId = "text"), overlayRenderer = renderer)
+        // At 7.5 s, the playhead is on the text's second keyframe.
+        compose.onNodeWithContentDescription("Keyframe options").assertExists()
+        compose.onNodeWithContentDescription("Next keyframe").assertIsNotEnabled()
+        compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_keyframes.png")
+    }
+
+    @Test
+    fun animatePanel() {
+        show(VideoEditorUiState(loading = false, project = keyframed, selectedOverlayId = "text"), overlayRenderer = renderer)
+        compose.onNodeWithText("Animate").performScrollTo().performClick()
+        compose.onNodeWithText("In: Pop").assertExists()
+        compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_animate.png")
     }
 
     @Test
@@ -265,6 +347,35 @@ class VideoEditorScreenshotTest {
         compose.onNodeWithText("Warmth").performClick()
         compose.onNodeWithText("+35").assertExists()
         compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_look_adjust.png")
+    }
+
+    @Test
+    fun framingPanel() {
+        val presets = mutableListOf<FramingPreset>()
+        val gestures = mutableListOf<FramingGesture>()
+        // The photo slowly closes in on its right side over its 3 s.
+        val closingIn = project.copy(
+            clips = project.clips.map {
+                if (it.id != "photo") return@map it
+                it.copy(keyframes = ClipKeyframes(framing = listOf(Key(0, Framing()), Key(3_000_000, Framing(1.6f, 0.62f, 0.45f)))))
+            },
+        )
+        show(
+            VideoEditorUiState(loading = false, project = closingIn, selectedClipId = "photo", panel = EditorPanel.FRAMING),
+            VideoEditorActions(onFrame = { gestures += it }, framingPanel = FramingPanelActions(onPreset = { presets += it })),
+            playheadUs = 17_500_000L,
+        )
+        // Halfway between its keyframes, a third larger, and a keyframe can be added there.
+        compose.onNodeWithText("1.3×").assertExists()
+        compose.onNodeWithContentDescription("Add keyframe").assertExists()
+        compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_framing.png")
+
+        compose.onNodeWithText("Pan left").performScrollTo().performClick()
+        assertEquals(listOf(FramingPreset.PAN_LEFT), presets)
+        // A finger on the preview moves the picture.
+        compose.onNodeWithText("PREVIEW").performTouchInput { swipeRight() }
+        assertTrue(gestures.isNotEmpty())
+        assertTrue(gestures.all { it.dx > 0f && it.zoom == 1f })
     }
 
     @Test
@@ -439,6 +550,109 @@ class VideoEditorScreenshotTest {
         compose.onNodeWithContentDescription("Timeline", substring = true).performTouchInput {
             click(Offset(centerX, 104.dp.toPx()))
         }
+    }
+
+    /** Taps the voice-over lane at the playhead, under the music lane. */
+    private fun tapVoiceLane() {
+        compose.onNodeWithContentDescription("Timeline", substring = true).performTouchInput {
+            click(Offset(centerX, 124.dp.toPx()))
+        }
+    }
+
+    /** A song that goes down under two voice-overs: one over the rally, one over the celebration. */
+    private val withVoices = project.copy(
+        music = MusicTrack(uri = "content://media/vamos", title = "Vamos (stadium mix)", sourceDurationUs = 60_000_000, volume = 0.8f),
+        voiceOvers = listOf(
+            VoiceOver("v1", "file:///projects/p/voice/v1.m4a", startUs = 1_000_000, durationUs = 4_000_000),
+            VoiceOver("v2", "file:///projects/p/voice/v2.m4a", startUs = 13_000_000, durationUs = 2_500_000, volume = 0.8f),
+        ),
+    )
+
+    @Test
+    fun recordingVoiceOver() {
+        var stopped = 0
+        show(
+            VideoEditorUiState(
+                loading = false,
+                project = withVoices,
+                canUndo = true,
+                panel = EditorPanel.VOICE,
+                recording = VoiceRecording(startUs = 7_000_000),
+            ),
+            VideoEditorActions(voicePanel = VoicePanelActions(onStop = { stopped++ })),
+            playheadUs = 9_500_000L,
+            voiceLevel = 0.2f,
+        )
+        compose.onNodeWithText("Recording 0:02.5").assertExists()
+        // Nothing else changes while recording.
+        compose.onNodeWithContentDescription("Undo").assertIsNotEnabled()
+        compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_voice_recording.png")
+        compose.onNodeWithContentDescription("Stop").performClick()
+        assertEquals(1, stopped)
+    }
+
+    @Test
+    fun voiceOverPanel() {
+        var recorded = 0
+        val ducks = mutableListOf<Boolean>()
+        show(
+            VideoEditorUiState(loading = false, project = withVoices, panel = EditorPanel.VOICE),
+            VideoEditorActions(voicePanel = VoicePanelActions(onRecord = { recorded++ }, onDuck = { ducks += it })),
+        )
+        compose.onNodeWithText("Lower music while you talk").performClick()
+        compose.onNodeWithContentDescription("Record").performClick()
+        assertEquals(listOf(false), ducks)
+        assertEquals(1, recorded)
+    }
+
+    @Test
+    fun voiceOverSelected() {
+        var deleted = 0
+        val selected = mutableListOf<String>()
+        show(
+            VideoEditorUiState(loading = false, project = withVoices, selectedVoiceId = "v1"),
+            VideoEditorActions(
+                voicePanel = VoicePanelActions(onDelete = { deleted++ }),
+                voiceLane = VoiceLaneActions(onSelect = { selected += it }),
+            ),
+            playheadUs = 3_000_000L,
+        )
+        compose.onNodeWithText("Voice 1").assertExists()
+        compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_voice.png")
+        compose.onNodeWithContentDescription("Delete voice-over").performClick()
+        assertEquals(1, deleted)
+        tapVoiceLane()
+        assertEquals(listOf("v1"), selected)
+    }
+
+    /** A video of the crowd over the rally from 6 s to 12 s, top right, in a rounded frame with a white border. */
+    private val crowd = MediaOverlay(
+        id = "crowd",
+        startUs = 6_000_000,
+        endUs = 12_000_000,
+        transform = Transform(centerX = 0.7f, centerY = 0.3f),
+        uri = "content://media/crowd",
+        kind = MediaKind.VIDEO,
+        media = MediaInfo(1920, 1080, frameRate = 30f, hasAudio = true),
+        sourceDurationUs = 6_000_000,
+        shape = ImageShape.ROUNDED,
+        border = 0.03f,
+    )
+
+    @Test
+    fun layerSelected() {
+        val updated = mutableListOf<OverlayItem>()
+        show(
+            VideoEditorUiState(loading = false, project = withOverlays.copy(overlays = withOverlays.overlays + crowd), selectedOverlayId = "crowd"),
+            VideoEditorActions(overlayPanel = OverlayPanelActions(onUpdate = { updated += it })),
+            renderer,
+        )
+        // Its sound comes first, open: it's a video with sound.
+        compose.onNode(hasText("Volume") and isSelected()).assertExists()
+        compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_layer.png")
+        compose.onNodeWithText("Shape").performClick()
+        compose.onNodeWithText("Circle").performClick()
+        assertEquals(ImageShape.CIRCLE, (updated.single() as MediaOverlay).shape)
     }
 
     @Test

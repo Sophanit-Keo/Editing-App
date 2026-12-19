@@ -37,7 +37,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -102,7 +107,16 @@ internal fun PanelFrame(
     }
 }
 
-/** The frame of an overlay's panel: [PanelFrame] with Delete. */
+/**
+ * A tab that every overlay panel shows after its own: what all overlays have in common there, such as how they move
+ * on a video. Its [key] says which overlay it's for: another overlay's panel opens on its own first tab.
+ */
+internal class SharedTab(@StringRes val label: Int, val key: Any, val content: @Composable () -> Unit)
+
+/** The [SharedTab] overlay panels show, if any. */
+internal val LocalSharedTab = compositionLocalOf<SharedTab?> { null }
+
+/** The frame of an overlay's panel: [PanelFrame] with Delete, and the [LocalSharedTab] after the panel's own tabs. */
 @Composable
 internal fun OverlayPanelFrame(
     @StringRes tabs: List<Int>,
@@ -112,19 +126,27 @@ internal fun OverlayPanelFrame(
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
-) = PanelFrame(
-    tabs = tabs,
-    tab = tab,
-    onTab = onTab,
-    onDone = onDone,
-    modifier = modifier,
-    actions = {
-        IconButton(onClick = onDelete) {
-            Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_delete_overlay))
-        }
-    },
-    content = content,
-)
+) {
+    val shared = LocalSharedTab.current
+    var sharedOpen by rememberSaveable(shared?.key) { mutableStateOf(false) }
+    val showShared = shared != null && sharedOpen
+    PanelFrame(
+        tabs = if (shared == null) tabs else tabs + shared.label,
+        tab = if (showShared) tabs.size else tab,
+        onTab = { index ->
+            sharedOpen = shared != null && index == tabs.size
+            if (!sharedOpen) onTab(index)
+        },
+        onDone = onDone,
+        modifier = modifier,
+        actions = {
+            IconButton(onClick = onDelete) {
+                Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_delete_overlay))
+            }
+        },
+        content = { if (shared != null && sharedOpen) shared.content() else content() },
+    )
+}
 
 @Composable
 private fun PanelTab(label: String, selected: Boolean, onClick: () -> Unit) {

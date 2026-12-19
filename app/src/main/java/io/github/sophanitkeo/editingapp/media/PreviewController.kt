@@ -3,7 +3,6 @@ package io.github.sophanitkeo.editingapp.media
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.PlaybackException
@@ -11,6 +10,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
+import androidx.media3.effect.DefaultVideoFrameProcessor
+import androidx.media3.effect.MultipleInputVideoGraph
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -34,7 +35,35 @@ data class PreviewState(
     val hasEnded: Boolean = false,
     /** Why playback stopped, if it stopped on an error. */
     val problem: PreviewProblem? = null,
-)
+    /**
+     * Which frame is on screen. Frames are counted as they're asked for: for each new version of the project, seek
+     * and redraw. This is the count when the frame on screen was asked for.
+     */
+    val drawnVersion: Long = 0,
+    /** Whether the frame on screen is the last one asked for: it shows the project as it is now. */
+    val isCurrent: Boolean = true,
+) {
+    companion object {
+        /**
+         * What [player] is doing. While a paused frame is [redrawing] (see [PausedRedraw]), the player buffers for a
+         * moment, but the frame on screen stays: that's no reason to show it loading.
+         */
+        fun of(player: Player, redrawing: Boolean = false, drawnVersion: Long = 0, isCurrent: Boolean = true): PreviewState =
+            PreviewState(
+                isPlaying = player.isPlaying,
+                playWhenReady = player.playWhenReady,
+                isReady = when (player.playbackState) {
+                    Player.STATE_READY, Player.STATE_ENDED -> true
+                    Player.STATE_BUFFERING -> redrawing
+                    else -> false
+                },
+                hasEnded = player.playbackState == Player.STATE_ENDED,
+                problem = player.playerError?.let { PreviewProblem.of(it.errorCode) },
+                drawnVersion = drawnVersion,
+                isCurrent = isCurrent,
+            )
+    }
+}
 
 /** Why the preview stopped on an error, in terms people can act on. */
 enum class PreviewProblem {
@@ -70,49 +99,93 @@ enum class PreviewProblem {
 }
 
 /**
+ * Makes and drives the players a [PreviewController] shows: Media3's [CompositionPlayer]s, or stand-ins in tests.
+ */
+@OptIn(UnstableApi::class)
+internal interface PreviewPlayers {
+    /** A new player, made to composite several videos if [layered]. */
+    fun build(layered: Boolean): Player
+
+    /** Gives [player], one of [build]'s, [composition] to show, from [startPositionMs]. */
+    fun setComposition(player: Player, composition: Composition, startPositionMs: Long)
+
+    /** Turns [player]'s scrubbing mode on or off: it trades exactness for speed while the user drags the timeline. */
+    fun setScrubbing(player: Player, scrubbing: Boolean)
+}
+
+/**
  * The editor's live preview: Media3's [CompositionPlayer] playing the project. Each change to the project gives it
  * a new composition, and playback carries on from the same moment. Times are timeline microseconds.
  *
- * Use from the main thread only.
+ * A composition with picture-in-picture layers needs a player that composites several videos, which is slower to
+ * draw each frame. Its compositor also keeps the frames it has made through a seek, with the layers where they were
+ * then, and a paused player goes on showing them: each layered composition gets a new player, and so does a paused
+ * layered frame that has to be drawn again, such as when a layer moves (see [redraw]). Show [player] as it changes.
  *
- * @param images decodes the stills of preview compositions (see [Purpose.PREVIEW]); without it, only video plays.
+ * [state] says which frame is on screen (see [PreviewState.drawnVersion]): a frame counts as drawn once the player
+ * shows the first frame of what drew it.
+ *
+ * Use from the main thread only.
  */
-@OptIn(UnstableApi::class, ExperimentalApi::class)
-class PreviewController(context: Context, images: PreviewImages? = null) {
+@OptIn(UnstableApi::class)
+class PreviewController internal constructor(private val players: PreviewPlayers) {
 
-    // CompositionPlayer is marked experimental in Media3, which is why it needs the opt-in above.
-    val player: CompositionPlayer = CompositionPlayer.Builder(context)
-        .setLoadControl(loadControl())
-        .apply {
-            if (images != null) {
-                setMediaSourceFactory(mediaSources(context, images))
-                setImageDecoderFactory(images.decoderFactory)
-            }
-        }
-        .build()
+    /** @param images decodes the stills of preview compositions (see [Purpose.PREVIEW]); without it, only video plays. */
+    constructor(context: Context, images: PreviewImages? = null) : this(CompositionPlayers(context, images))
+
+    private var layered = false
+    private var isScrubbing = false
+    private var volume = 1f
+    private var current: Player = players.build(layered = false)
+    private val _player = MutableStateFlow(current)
+
+    /** The player showing the project now. */
+    val player: StateFlow<Player> = _player.asStateFlow()
 
     private val _state = MutableStateFlow(PreviewState())
     val state: StateFlow<PreviewState> = _state.asStateFlow()
 
-    private var hasComposition = false
+    /** What the player shows: a new player shows it again. */
+    private var composition: Composition? = null
+
+    /** The frames asked for so far (see [PreviewState.drawnVersion]). */
+    private var askedVersion = 0L
+
+    /** The version of the frame being drawn: what had been asked for when its drawing started. */
+    private var drawingVersion = 0L
+
+    /** The version of the frame on screen. */
+    private var drawnVersion = 0L
 
     private val handler = Handler(Looper.getMainLooper())
-    private var lastRedrawAtMs = 0L
-    private val redrawNow = Runnable {
-        lastRedrawAtMs = SystemClock.uptimeMillis()
-        // Seeking to where it is makes the player decode the frame again and send it through the effects.
-        if (hasComposition && !player.isPlaying) player.seekTo(player.currentPosition)
+
+    /** Redraws a paused frame of a plain composition: Media3 draws it anew after a seek. */
+    private val seekRedraws = PausedRedraw(handler, onWaitingChanged = ::publishState) { player ->
+        drawingVersion = askedVersion
+        PausedRedraw.seekAwayAndBack(player)
     }
 
+    /**
+     * Redraws a paused frame of a layered composition: on a new player, at the same moment. That takes longer than a
+     * seek, so these come further apart, and their frames are waited for longer.
+     */
+    private val renewals = PausedRedraw(
+        handler,
+        onWaitingChanged = ::publishState,
+        intervalMs = RENEW_INTERVAL_MS,
+        timeoutMs = RENEW_TIMEOUT_MS,
+        redraw = {
+            drawingVersion = askedVersion
+            renew()
+        },
+    )
+
     private val listener = object : Player.Listener {
-        override fun onEvents(player: Player, events: Player.Events) {
-            _state.value = PreviewState(
-                isPlaying = player.isPlaying,
-                playWhenReady = player.playWhenReady,
-                isReady = player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_ENDED,
-                hasEnded = player.playbackState == Player.STATE_ENDED,
-                problem = player.playerError?.let { PreviewProblem.of(it.errorCode) },
-            )
+        override fun onEvents(player: Player, events: Player.Events) = publishState()
+
+        override fun onRenderedFirstFrame() {
+            drawnVersion = drawingVersion
+            publishState()
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -121,61 +194,187 @@ class PreviewController(context: Context, images: PreviewImages? = null) {
     }
 
     init {
-        player.addListener(listener)
+        current.addListener(listener)
+        seekRedraws.attach(current)
+        renewals.attach(current)
     }
 
     /** The playhead, in timeline microseconds. */
-    val positionUs: Long get() = Util.msToUs(player.currentPosition)
+    val positionUs: Long get() = Util.msToUs(current.currentPosition)
 
-    /** Shows [composition], starting at [positionUs]. Keeps playing if it was playing. */
-    fun show(composition: Composition, positionUs: Long) {
-        player.setComposition(composition, Util.usToMs(positionUs.coerceAtLeast(0)))
-        hasComposition = true
+    /**
+     * Shows [composition], starting at [positionUs]. Keeps playing if it was playing. [layered] says whether it has
+     * picture-in-picture layers, which need a player of their own.
+     */
+    fun show(composition: Composition, positionUs: Long, layered: Boolean = false) {
+        // The new composition's first frame is drawn anyway.
+        cancelRedraws()
+        drawingVersion = ++askedVersion
+        // A layered player would show frames its compositor made for the last composition first, and a paused one
+        // would go on showing them.
+        if (layered || layered != this.layered) replacePlayer(layered)
+        this.composition = composition
+        players.setComposition(current, composition, Util.usToMs(positionUs.coerceAtLeast(0)))
         // A new player, a stopped one and one that hit an error all wait for prepare(); prepare() clears the error.
-        if (player.playbackState == Player.STATE_IDLE) player.prepare()
+        if (current.playbackState == Player.STATE_IDLE) current.prepare()
     }
 
     /** Lets go of the decoders, keeping the last frame on screen. The next [show] starts them again. */
     fun stop() {
-        if (hasComposition) player.stop()
+        cancelRedraws()
+        if (composition != null) current.stop()
     }
 
     fun play() {
-        if (!hasComposition) return
-        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
-        player.play()
+        if (composition == null) return
+        // Playback draws new frames: nothing to redraw.
+        cancelRedraws()
+        drawingVersion = askedVersion
+        if (current.playbackState == Player.STATE_ENDED) current.seekTo(0)
+        current.play()
     }
 
-    fun pause() = player.pause()
+    fun pause() = current.pause()
 
     fun seekTo(positionUs: Long) {
-        if (hasComposition) player.seekTo(Util.usToMs(positionUs.coerceAtLeast(0)))
+        if (composition == null) return
+        // The frame sought draws through the effects as they are now...
+        seekRedraws.cancel()
+        askedVersion++
+        if (!layered) drawingVersion = askedVersion
+        current.seekTo(Util.usToMs(positionUs.coerceAtLeast(0)))
+        // ...but a layered player's compositor shows one it made before the seek: a new player shows the one sought,
+        // and only its frame is the one asked for. While scrubbing, a frame a moment off will do, and the seek that
+        // ends it gets a new player.
+        if (layered && !isScrubbing) renewals.request()
+        publishState()
+    }
+
+    /** How loud the preview plays, 0..1: 0 while a voice-over records, so the microphone doesn't hear it. */
+    fun setVolume(volume: Float) {
+        this.volume = volume.coerceIn(0f, 1f)
+        current.volume = this.volume
     }
 
     /** Scrubbing mode trades exactness for speed while the user drags the timeline. */
-    fun setScrubbing(scrubbing: Boolean) = player.setScrubbingModeEnabled(scrubbing)
+    fun setScrubbing(scrubbing: Boolean) {
+        isScrubbing = scrubbing
+        // The scrubbing seeks draw new frames, and its last seek gets a redraw of its own if it needs one.
+        if (scrubbing) cancelRedraws()
+        players.setScrubbing(current, scrubbing)
+    }
 
     /**
-     * Draws the paused frame again, for an effect that changed what it draws. While a slider moves this happens at
-     * most every [REDRAW_INTERVAL_MS], and once more for the last change. Playback draws new frames anyway.
+     * Draws the paused frame again, for an effect that changed what it draws, such as a layer moved: as often as the
+     * frames come while a finger or slider moves, and once more for the last change (see [PausedRedraw]). A plain
+     * composition's frame is drawn again with a seek; a layered one's on a new player. Playback draws new frames
+     * anyway.
+     *
+     * @return the version of the frame that shows the change (see [PreviewState.drawnVersion]).
      */
-    fun redraw() {
-        if (!hasComposition || player.isPlaying) return
-        handler.removeCallbacks(redrawNow)
-        val waitMs = lastRedrawAtMs + REDRAW_INTERVAL_MS - SystemClock.uptimeMillis()
-        if (waitMs <= 0) redrawNow.run() else handler.postDelayed(redrawNow, waitMs)
+    fun redraw(): Long {
+        if (composition == null) return askedVersion
+        askedVersion++
+        // Playing frames are drawn as things are now.
+        if (current.isPlaying) drawingVersion = askedVersion
+        if (layered) renewals.request() else seekRedraws.request()
+        publishState()
+        return askedVersion
     }
 
     fun release() {
-        handler.removeCallbacks(redrawNow)
-        player.removeListener(listener)
-        player.release()
-        hasComposition = false
+        seekRedraws.attach(null)
+        renewals.attach(null)
+        current.removeListener(listener)
+        current.release()
+        composition = null
     }
 
-    private companion object {
-        const val TAG = "PreviewController"
+    private fun cancelRedraws() {
+        seekRedraws.cancel()
+        renewals.cancel()
+    }
 
+    /** Shows the composition again on a new player, from the same moment, paused as it is. */
+    private fun renew() {
+        val composition = composition ?: return
+        val positionMs = current.currentPosition
+        replacePlayer(layered)
+        players.setComposition(current, composition, positionMs)
+        current.prepare()
+    }
+
+    /**
+     * Swaps the player for a new one, which composites [layered] videos or not, playing on if it was playing. Redraws
+     * under way go on with the new player.
+     */
+    private fun replacePlayer(layered: Boolean) {
+        val playWhenReady = current.playWhenReady
+        current.removeListener(listener)
+        current.release()
+        this.layered = layered
+        current = players.build(layered).apply {
+            addListener(listener)
+            this.playWhenReady = playWhenReady
+            volume = this@PreviewController.volume
+        }
+        if (isScrubbing) players.setScrubbing(current, true)
+        seekRedraws.follow(current)
+        renewals.follow(current)
+        _player.value = current
+    }
+
+    private fun publishState() {
+        // Each frame of playback is drawn as things are when it's made.
+        if (current.isPlaying) drawnVersion = maxOf(drawnVersion, drawingVersion)
+        _state.value = PreviewState.of(
+            current,
+            redrawing = seekRedraws.isWaiting || renewals.isWaiting,
+            drawnVersion = drawnVersion,
+            isCurrent = drawnVersion >= askedVersion,
+        )
+    }
+
+    internal companion object {
+        private const val TAG = "PreviewController"
+
+        /**
+         * A new player for a layered frame at most this often: each one costs the old player's release on the main
+         * thread, and decoders started afresh.
+         */
+        const val RENEW_INTERVAL_MS: Long = 250L
+
+        /** How long a new player's first frame is waited for before the next one may start without it. */
+        const val RENEW_TIMEOUT_MS: Long = 3_000L
+    }
+}
+
+/** Media3's composition players, with [images] loading their stills, if given. */
+@OptIn(UnstableApi::class, ExperimentalApi::class)
+private class CompositionPlayers(private val context: Context, private val images: PreviewImages?) : PreviewPlayers {
+
+    // CompositionPlayer is marked experimental in Media3, which is why it needs the opt-in above.
+    override fun build(layered: Boolean): Player = CompositionPlayer.Builder(context)
+        .setLoadControl(loadControl())
+        .apply {
+            if (images != null) {
+                setMediaSourceFactory(mediaSources(context, images))
+                setImageDecoderFactory(images.decoderFactory)
+            }
+            // Media3's compositor lays the layers over the main video (see LayerCompositor).
+            if (layered) {
+                setVideoGraphFactory(MultipleInputVideoGraph.Factory(DefaultVideoFrameProcessor.Factory.Builder().build()))
+            }
+        }
+        .build()
+
+    override fun setComposition(player: Player, composition: Composition, startPositionMs: Long) =
+        (player as CompositionPlayer).setComposition(composition, startPositionMs)
+
+    override fun setScrubbing(player: Player, scrubbing: Boolean) =
+        (player as CompositionPlayer).setScrubbingModeEnabled(scrubbing)
+
+    private companion object {
         /**
          * Reads a few seconds ahead: plenty for files on the phone, and it bounds how many stills are decoded ahead
          * of time (the player gets a still ready as soon as it reads that far). Media3's default reads 50 s ahead.
@@ -198,8 +397,5 @@ class PreviewController(context: Context, images: PreviewImages? = null) {
                 .setEnableClippingInMediaPeriod(true)
                 .setExternalImageLoader(images)
         }
-
-        /** A decode for each redraw: often enough to follow a finger, rarely enough to keep up. */
-        const val REDRAW_INTERVAL_MS = 100L
     }
 }

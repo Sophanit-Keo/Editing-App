@@ -18,8 +18,16 @@ import androidx.media3.exoplayer.image.ExternallyLoadedImageDecoder.ExternalImag
 import androidx.media3.exoplayer.source.ExternalLoader.LoadRequest
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.sophanitkeo.editingapp.core.model.CanvasSpec
+import io.github.sophanitkeo.editingapp.core.model.Clip
+import io.github.sophanitkeo.editingapp.core.model.ClipKeyframes
 import io.github.sophanitkeo.editingapp.core.model.FitMode
+import io.github.sophanitkeo.editingapp.core.model.Framing
+import io.github.sophanitkeo.editingapp.core.model.Key
+import io.github.sophanitkeo.editingapp.core.model.MediaInfo
 import io.github.sophanitkeo.editingapp.core.model.Size
+import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import io.github.sophanitkeo.editingapp.core.render.RenderPlanner
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -76,6 +84,49 @@ class PreviewImagesTest {
         // Never enlarged.
         val small = PreviewImages.decode(png(40, 30), Size(100, 200), FitMode.FILL, anyUri)
         assertEquals(40 to 30, small.width to small.height)
+    }
+
+    @Test
+    fun `a photo zoomed into is decoded larger, up to a limit`() {
+        val photo = png(400, 300)
+        val zoomed = PreviewImages.decode(photo, Size(100, 200), FitMode.FIT, anyUri, zoom = 2f)
+        assertEquals(200 to 150, zoomed.width to zoomed.height)
+        // Never past the photo's own size.
+        val far = PreviewImages.decode(photo, Size(100, 200), FitMode.FIT, anyUri, zoom = 5f)
+        assertEquals(400 to 300, far.width to far.height)
+    }
+
+    @Test
+    fun `stills are decoded for the furthest their clips zoom in, in steps`() {
+        val sec = 1_000_000L
+        fun photo(id: String, uri: String, framing: Framing = Framing.NONE, vararg keys: Key<Framing>) =
+            Clip.image(id, uri, 3 * sec).copy(framing = framing, keyframes = ClipKeyframes(framing = keys.toList()))
+        val project = VideoProject(
+            id = "p",
+            name = "Test",
+            createdAtEpochMs = 0,
+            updatedAtEpochMs = 0,
+            canvas = CanvasSpec(),
+            clips = listOf(
+                photo("a", "content://a"),
+                photo("b", "content://b", Framing(zoom = 1.3f)),
+                photo("c", "content://c", Framing.NONE, Key(0, Framing()), Key(sec, Framing(zoom = 2.04f))),
+                // The same photo again, zoomed further: decoded once, for the further.
+                photo("d", "content://b", Framing(zoom = 2.6f)),
+                // A video is decoded by its own decoder, at its own size.
+                Clip.video("e", "content://e", 3 * sec, MediaInfo(width = 1920, height = 1080)).copy(framing = Framing(zoom = 4f)),
+            ),
+        )
+        assertEquals(mapOf("content://b" to 3f, "content://c" to 2f), PreviewImages.zooms(RenderPlanner.plan(project)))
+    }
+
+    @Test
+    fun `a still zoomed into further is decoded again, larger`() {
+        val uri = file("photo.png", png(400, 300))
+        images.setCanvas(100, 200, FitMode.FIT)
+        assertEquals(100, images.resolve(ExternalImageRequest(uri)).get(5, TimeUnit.SECONDS).width)
+        images.setCanvas(100, 200, FitMode.FIT, mapOf(uri.toString() to 2f))
+        assertEquals(200, images.resolve(ExternalImageRequest(uri)).get(5, TimeUnit.SECONDS).width)
     }
 
     @Test

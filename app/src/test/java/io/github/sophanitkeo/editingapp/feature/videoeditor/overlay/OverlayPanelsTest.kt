@@ -1,17 +1,24 @@
 package io.github.sophanitkeo.editingapp.feature.videoeditor.overlay
 
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.sophanitkeo.editingapp.core.activity.ActivityStats
+import io.github.sophanitkeo.editingapp.core.model.ActivityLink
+import io.github.sophanitkeo.editingapp.core.model.ActivitySummary
 import io.github.sophanitkeo.editingapp.core.model.Clip
 import io.github.sophanitkeo.editingapp.core.model.ClockFormat
 import io.github.sophanitkeo.editingapp.core.model.Competitor
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
+import io.github.sophanitkeo.editingapp.core.model.RouteStickerOverlay
 import io.github.sophanitkeo.editingapp.core.model.Rgba
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardConfig
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardKind
@@ -23,6 +30,7 @@ import io.github.sophanitkeo.editingapp.core.model.StatsOverlay
 import io.github.sophanitkeo.editingapp.core.model.TextOverlay
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import io.github.sophanitkeo.editingapp.core.photo.PhotoOverlays
 import io.github.sophanitkeo.editingapp.ui.theme.EditingAppTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -186,5 +194,69 @@ class OverlayPanelsTest {
         // White text gets a black outline.
         assertEquals(Rgba.BLACK, (updates.last() as TextOverlay).style.outline?.color)
         assertNull((updates.first() as TextOverlay).style.outline)
+    }
+
+    /** A run with a route, a heart rate and a climb, but no power meter or cadence. */
+    private val run = ActivityLink(
+        file = "run.fit",
+        name = "Morning run",
+        sport = Sport.RUNNING,
+        startEpochMs = 0,
+        endEpochMs = 3_000_000,
+        summary = ActivitySummary(distanceM = 10_010.0, timerTimeS = 2_890.0, elevationGainM = 42.0, avgHeartRate = 151.0),
+        hasRoute = true,
+    )
+
+    private fun showOnPhoto(overlay: OverlayItem) {
+        compose.setContent {
+            EditingAppTheme {
+                OverlayPanel(
+                    overlay = overlay,
+                    context = OverlayContext.Photo(Sport.RUNNING, run),
+                    actions = OverlayPanelActions(onUpdate = { updates += it }),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `a route sticker shows the activity's own stats, filled in`() {
+        val sticker = PhotoOverlays.routeSticker("s", ActivityStats.stickerFields(Sport.RUNNING, run.summary), UnitSystem.METRIC)
+        showOnPhoto(sticker)
+
+        // Only what the activity has: nothing to type.
+        compose.onNodeWithText("Power").assertDoesNotExist()
+        compose.onNodeWithText("Cadence").assertDoesNotExist()
+        compose.onNodeWithText("Heart rate").performScrollTo().performClick()
+        val added = updates.last() as RouteStickerOverlay
+        assertEquals(listOf(StatType.DISTANCE, StatType.PACE, StatType.TIME, StatType.HEART_RATE), added.fields.map { it.stat })
+        assertEquals(151.0, added.fields.last().value!!, 0.0)
+
+        // Stats keep their order under the route, whichever is picked first.
+        compose.onNodeWithText("Elev gain").performScrollTo().performClick()
+        assertEquals(
+            listOf(StatType.DISTANCE, StatType.PACE, StatType.ELEVATION_GAIN, StatType.TIME),
+            (updates.last() as RouteStickerOverlay).fields.map { it.stat },
+        )
+        compose.onNodeWithText("Pace").performScrollTo().performClick()
+        assertEquals(listOf(StatType.DISTANCE, StatType.TIME), (updates.last() as RouteStickerOverlay).fields.map { it.stat })
+
+        compose.onNodeWithText("Imperial").performScrollTo().performClick()
+        assertEquals(UnitSystem.IMPERIAL, (updates.last() as RouteStickerOverlay).units)
+        compose.onNodeWithText("Color").performClick()
+        compose.onNodeWithContentDescription("Black").performScrollTo().performClick()
+        assertEquals(Rgba.BLACK, (updates.last() as RouteStickerOverlay).color)
+    }
+
+    @Test
+    fun `four stats fill a route sticker`() {
+        val fields = listOf(StatType.DISTANCE, StatType.PACE, StatType.ELEVATION_GAIN, StatType.TIME)
+            .map { StatField(it, ActivityStats.total(it, run.summary)) }
+        showOnPhoto(PhotoOverlays.routeSticker("s", fields, UnitSystem.METRIC))
+
+        compose.onNodeWithText("Four stats fit under the route", substring = true).assertExists()
+        compose.onNodeWithText("Heart rate").assertIsNotEnabled()
+        compose.onNodeWithText("Time").assertIsEnabled().performScrollTo().performClick()
+        assertEquals(3, (updates.single() as RouteStickerOverlay).fields.size)
     }
 }

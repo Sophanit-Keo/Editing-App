@@ -10,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -56,7 +57,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -78,13 +81,19 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.sophanitkeo.editingapp.LocalAppContainer
 import io.github.sophanitkeo.editingapp.R
+import io.github.sophanitkeo.editingapp.core.model.ImageOverlay
 import io.github.sophanitkeo.editingapp.core.model.NormalizedRect
 import io.github.sophanitkeo.editingapp.core.model.PhotoProject
 import io.github.sophanitkeo.editingapp.core.model.Transform
+import io.github.sophanitkeo.editingapp.core.photo.ImageLayers
 import io.github.sophanitkeo.editingapp.core.photo.PhotoGeometry
 import io.github.sophanitkeo.editingapp.core.photo.PhotoScene
 import io.github.sophanitkeo.editingapp.export.MediaIntents
 import io.github.sophanitkeo.editingapp.export.SavedPhoto
+import io.github.sophanitkeo.editingapp.feature.activity.ActivityPanelActions
+import io.github.sophanitkeo.editingapp.feature.activity.ActivitySheetHost
+import io.github.sophanitkeo.editingapp.feature.activity.ActivityTimerDialog
+import io.github.sophanitkeo.editingapp.feature.activity.PhotoActivityPanel
 import io.github.sophanitkeo.editingapp.feature.videoeditor.CompactButtonPadding
 import io.github.sophanitkeo.editingapp.feature.videoeditor.MissingProject
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayContext
@@ -98,6 +107,7 @@ import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.LookPanel
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.LookPanelActions
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.LookThumbnail
 import io.github.sophanitkeo.editingapp.photo.PhotoDecoder
+import io.github.sophanitkeo.editingapp.render.LayerImages
 import io.github.sophanitkeo.editingapp.render.OverlayRenderer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -121,27 +131,44 @@ fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
             keepAccess = { container.mediaAccess.keep(it) },
             canRead = { uri -> withContext(Dispatchers.IO) { container.mediaAccess.canRead(uri.toUri()) } },
             saveScope = container.appScope,
-            placeNew = placer::place,
+            placeNew = { project, overlay ->
+                placer.place(project, overlay, container.activityStore.cachedTrack(projectId, project.activity))
+            },
             statsUnits = { container.settingsRepository.settings.first().units },
             templateWords = { sport -> TemplateText.words(appContext.resources, sport) },
             masker = container.subjectMasker,
+            layerMasks = container.layerMasks,
+            makeLayerPicture = { layer, longEdge -> container.layerPictureMaker.make(projectId, layer, longEdge) },
             exportPhoto = container.photoExporter::export,
+            exportGif = container.routeGifExporter::export,
+            activities = container.activityServices,
         )
     }
-    val overlayRenderer = remember(container) { container.overlayRenderer() }
+    val overlayRenderer = remember(container, viewModel) { container.overlayRenderer(viewModel.layerPictures) }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val preview by viewModel.preview.collectAsStateWithLifecycle()
+    val picturesVersion by viewModel.layerPictures.version.collectAsStateWithLifecycle()
+    val unreadableLayers by viewModel.layerPictures.unreadable.collectAsStateWithLifecycle()
+    val layerCropPhoto by viewModel.layerCropPhoto.collectAsStateWithLifecycle()
     val exportState by viewModel.exportState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val resources = LocalResources.current
     var addingText by rememberSaveable { mutableStateOf(false) }
     var pickingSticker by rememberSaveable { mutableStateOf(false) }
+    var settingTimer by rememberSaveable { mutableStateOf<Long?>(null) }
+    var timerKnown by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(viewModel) {
         viewModel.messageFlow.collect { message ->
             val text = when (message) {
                 PhotoMessage.SaveFailed -> resources.getString(R.string.message_save_failed)
                 PhotoMessage.RelinkFailed -> resources.getString(R.string.message_relink_failed)
+                PhotoMessage.ActivityLinked -> resources.getString(R.string.message_activity_linked)
+                PhotoMessage.ActivityTimeNotFound -> resources.getString(R.string.message_activity_time_not_found)
+                is PhotoMessage.PhotosSkipped ->
+                    resources.getQuantityString(R.plurals.message_photos_skipped, message.count, message.count)
+                is PhotoMessage.LayersUnreadable ->
+                    resources.getQuantityString(R.plurals.message_layers_unreadable, message.count, message.count)
             }
             snackbarHostState.showSnackbar(text)
         }
@@ -161,6 +188,14 @@ fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
     val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) viewModel.relink(uri)
     }
+    val pickLayerPhotos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(ImageLayers.MAX_ADDED)) { uris ->
+        if (uris.isNotEmpty()) viewModel.addPhotos(uris)
+    }
+    val pickReplacement = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) viewModel.replaceLayerPhoto(uri)
+    }
+    val photosOnly = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+    val addPhotos = { pickLayerPhotos.launch(photosOnly) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.saveNow() }
     // Meanwhile, the photo may have been deleted, or come back.
@@ -172,7 +207,7 @@ fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
     val exportedProject = state.project
     if (exportState.sheetOpen && exportedProject != null) {
         // While the photo is being saved, the sheet stays open to show how it went.
-        val saving by rememberUpdatedState(exportState.status == PhotoExportStatus.Saving)
+        val saving by rememberUpdatedState(exportState.status.isBusy)
         ModalBottomSheet(
             onDismissRequest = { if (!saving) viewModel.closeExport() },
             sheetState = rememberBottomSheetState(
@@ -224,17 +259,36 @@ fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
         }
     }
 
+    ActivitySheetHost(
+        picker = viewModel.activityPicker,
+        units = state.units,
+        onPickGarmin = viewModel::pickGarminActivity,
+        onPickFile = viewModel::pickActivityFile,
+    )
+    settingTimer?.let { initial ->
+        ActivityTimerDialog(
+            title = R.string.activity_photo_timer_title,
+            initialMs = initial.takeIf { timerKnown },
+            onConfirm = {
+                viewModel.syncActivityAt(it)
+                settingTimer = null
+            },
+            onDismiss = { settingTimer = null },
+        )
+    }
+
     PhotoEditorContent(
         state = state,
         preview = preview,
         snackbarHostState = snackbarHostState,
         overlayRenderer = overlayRenderer,
+        layers = LayerPreviews(viewModel.layerPictures, picturesVersion, unreadableLayers, layerCropPhoto),
         actions = PhotoEditorActions(
             onBack = onBack,
             onExport = viewModel::openExport,
             onUndo = viewModel::undo,
             onRedo = viewModel::redo,
-            onRelink = { pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            onRelink = { pickPhoto.launch(photosOnly) },
             tools = PhotoTools(
                 onCrop = { viewModel.openPanel(PhotoPanel.CROP) },
                 onLook = { viewModel.openPanel(PhotoPanel.LOOK) },
@@ -244,6 +298,9 @@ fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
                 onScore = viewModel::addScoreboard,
                 onStats = viewModel::addStats,
                 onStickers = { pickingSticker = true },
+                onPhotos = addPhotos,
+                onWatch = viewModel::openActivity,
+                onLayers = viewModel::openLayers,
             ),
             onClosePanel = viewModel::closePanel,
             onCrop = viewModel::changeCrop,
@@ -269,6 +326,31 @@ fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
                 onDone = viewModel::closePanel,
             ),
             templatesPanel = TemplatesPanelActions(onTemplate = viewModel::applyTemplate, onDone = viewModel::closePanel),
+            layersPanel = LayersPanelActions(
+                onSelect = viewModel::selectOverlay,
+                onReorder = viewModel::reorderLayer,
+                onHidden = viewModel::setLayerHidden,
+                onLocked = viewModel::setLayerLocked,
+                onAddPhotos = addPhotos,
+                onDone = viewModel::closePanel,
+            ),
+            imageLayerPanel = ImageLayerPanelActions(
+                onUpdate = viewModel::updateOverlay,
+                onChange = viewModel::changeOverlay,
+                onChangeFinished = viewModel::finishContinuousEdit,
+                onCutOut = viewModel::setLayerCutOut,
+                onCrop = viewModel::openLayerCrop,
+                onReplace = { pickReplacement.launch(photosOnly) },
+                onDelete = viewModel::deleteSelectedOverlay,
+                onDone = { viewModel.selectOverlay(null) },
+            ),
+            onLayerCrop = viewModel::changeLayerCrop,
+            onLayerCropEnd = viewModel::finishContinuousEdit,
+            layerCropPanel = LayerCropPanelActions(
+                onAspect = viewModel::setLayerCropAspect,
+                onReset = viewModel::resetLayerCrop,
+                onDone = viewModel::closePanel,
+            ),
             onSelectOverlay = viewModel::selectOverlay,
             onTransformOverlay = viewModel::transformOverlay,
             onTransformOverlayEnd = viewModel::finishContinuousEdit,
@@ -276,6 +358,23 @@ fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
                 onUpdate = viewModel::updateOverlay,
                 onDelete = viewModel::deleteSelectedOverlay,
                 onDone = { viewModel.selectOverlay(null) },
+            ),
+            activityPanel = ActivityPanelActions(
+                onAddTotals = viewModel::addActivityTotals,
+                onAddMomentStats = viewModel::addActivityMoment,
+                onAddRoute = viewModel::addActivityRoute,
+                onAddRouteSticker = viewModel::addActivityRouteSticker,
+                onSaveGif = viewModel::openGifExport,
+                onSetTimer = {
+                    val reading = viewModel.activityTimerAtPhoto()
+                    timerKnown = reading != null
+                    settingTimer = reading ?: 0L
+                },
+                onApplyOffset = viewModel::setActivityOffset,
+                onResetSync = viewModel::resetActivitySync,
+                onChange = viewModel::openActivitySheet,
+                onRemove = viewModel::unlinkActivity,
+                onDone = viewModel::closePanel,
             ),
         ),
     )
@@ -298,12 +397,33 @@ class PhotoEditorActions(
     val lookPanel: LookPanelActions = LookPanelActions(),
     val focusPanel: FocusPanelActions = FocusPanelActions(),
     val templatesPanel: TemplatesPanelActions = TemplatesPanelActions(),
+    val layersPanel: LayersPanelActions = LayersPanelActions(),
+    /** The selected photo layer's panel. */
+    val imageLayerPanel: ImageLayerPanelActions = ImageLayerPanelActions(),
+    /** A photo layer's crop box moved or resized by a finger. Continuous, until [onLayerCropEnd]. */
+    val onLayerCrop: (NormalizedRect) -> Unit = {},
+    val onLayerCropEnd: () -> Unit = {},
+    val layerCropPanel: LayerCropPanelActions = LayerCropPanelActions(),
     /** A tap on an overlay on the photo, or on nothing (null). */
     val onSelectOverlay: (String?) -> Unit = {},
     /** An overlay dragged, pinched or turned on the photo. Continuous, until [onTransformOverlayEnd]. */
     val onTransformOverlay: (overlayId: String, transform: Transform) -> Unit = { _, _ -> },
     val onTransformOverlayEnd: () -> Unit = {},
     val overlayPanel: OverlayPanelActions = OverlayPanelActions(),
+    /** The linked watch activity's panel. */
+    val activityPanel: ActivityPanelActions = ActivityPanelActions(),
+)
+
+/**
+ * What the editor shows of its photo layers: their [pictures], which the overlay renderer draws on the photo and the
+ * Layers list shows small; a [version] that goes up as pictures arrive, to draw them; the layers whose photos are
+ * [unreadable]; and the whole photo of the layer being cropped, [cropPhoto].
+ */
+data class LayerPreviews(
+    val pictures: LayerImages? = null,
+    val version: Int = 0,
+    val unreadable: Set<String> = emptySet(),
+    val cropPhoto: PhotoPreviewState = PhotoPreviewState.Loading,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -315,6 +435,7 @@ fun PhotoEditorContent(
     actions: PhotoEditorActions,
     /** Draws the overlays over the photo. Without one, the photo shows alone. */
     overlayRenderer: OverlayRenderer? = null,
+    layers: LayerPreviews = LayerPreviews(),
 ) {
     var comparing by remember { mutableStateOf(false) }
     Scaffold(
@@ -373,18 +494,31 @@ fun PhotoEditorContent(
                     .fillMaxSize()
                     .padding(padding),
             ) {
-                PhotoArea(
-                    state = state,
-                    project = project,
-                    preview = preview,
-                    comparing = comparing,
-                    overlayRenderer = overlayRenderer,
-                    actions = actions,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                )
-                BottomTools(state, project, preview, overlayRenderer, actions)
+                val croppedLayer = (state.selectedOverlay as? ImageOverlay)?.takeIf { state.panel == PhotoPanel.LAYER_CROP }
+                if (croppedLayer != null) {
+                    LayerCropArea(
+                        layer = croppedLayer,
+                        photo = layers.cropPhoto,
+                        actions = actions,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    )
+                } else {
+                    PhotoArea(
+                        state = state,
+                        project = project,
+                        preview = preview,
+                        comparing = comparing,
+                        overlayRenderer = overlayRenderer,
+                        picturesVersion = layers.version,
+                        actions = actions,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    )
+                }
+                BottomTools(state, project, preview, overlayRenderer, layers, actions)
             }
         }
     }
@@ -401,6 +535,7 @@ private fun PhotoArea(
     preview: PhotoPreviewState,
     comparing: Boolean,
     overlayRenderer: OverlayRenderer?,
+    picturesVersion: Int,
     actions: PhotoEditorActions,
     modifier: Modifier = Modifier,
 ) {
@@ -437,8 +572,10 @@ private fun PhotoArea(
                 }
             }
             if (overlayRenderer != null && !cropping && !comparing) {
+                // A new scene as photo layers' pictures arrive, so they're drawn.
+                val scene = remember(project, state.activityTrack, picturesVersion) { PhotoScene.of(project, state.activityTrack) }
                 OverlayLayer(
-                    scene = { PhotoScene.of(project) },
+                    scene = { scene },
                     selectedOverlayId = state.selectedOverlayId,
                     renderer = overlayRenderer,
                     enabled = true,
@@ -446,7 +583,43 @@ private fun PhotoArea(
                     onTransform = actions.onTransformOverlay,
                     onTransformEnd = actions.onTransformOverlayEnd,
                     modifier = Modifier.fillMaxSize(),
+                    locked = project.lockedOverlayIds,
                 )
+            }
+        }
+    }
+}
+
+/** A photo layer's whole photo, as large as fits, under its crop box. */
+@Composable
+private fun LayerCropArea(layer: ImageOverlay, photo: PhotoPreviewState, actions: PhotoEditorActions, modifier: Modifier = Modifier) {
+    val aspect = if (layer.sourceWidth > 0 && layer.sourceHeight > 0) layer.sourceWidth.toFloat() / layer.sourceHeight else 1f
+    Box(modifier.padding(horizontal = 16.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .aspectRatio(aspect, matchHeightConstraintsFirst = aspect < 1f)
+                .background(Color.Black),
+            contentAlignment = Alignment.Center,
+        ) {
+            when (photo) {
+                PhotoPreviewState.Loading -> CircularProgressIndicator(Modifier.size(32.dp), strokeWidth = 3.dp)
+                is PhotoPreviewState.Failed -> Icon(
+                    if (photo.missing) Icons.Filled.LinkOff else Icons.Filled.BrokenImage,
+                    contentDescription = stringResource(R.string.image_unreadable),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(48.dp),
+                )
+                is PhotoPreviewState.Ready -> {
+                    val image = remember(photo.photo) { photo.photo.bitmap.asImageBitmap() }
+                    Image(image, contentDescription = null, contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize())
+                    CropBox(
+                        crop = layer.crop.rect,
+                        ratio = ImageLayers.normalizedCropRatio(layer),
+                        onChange = actions.onLayerCrop,
+                        onChangeEnd = actions.onLayerCropEnd,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
         }
     }
@@ -534,6 +707,7 @@ private fun BottomTools(
     project: PhotoProject,
     preview: PhotoPreviewState,
     overlayRenderer: OverlayRenderer?,
+    layers: LayerPreviews,
     actions: PhotoEditorActions,
 ) {
     val overlay = state.selectedOverlay
@@ -545,6 +719,7 @@ private fun BottomTools(
     ) {
         when {
             state.panel == PhotoPanel.CROP -> CropPanel(project, actions.cropPanel)
+            state.panel == PhotoPanel.LAYER_CROP && overlay is ImageOverlay -> LayerCropPanel(overlay, actions.layerCropPanel)
             state.panel == PhotoPanel.LOOK ->
                 LookPanel(project.look, LookThumbnail(project.sourceUri), actions.lookPanel, applyToAll = false)
             state.panel == PhotoPanel.FOCUS -> FocusPanel(project, state.subject, actions.focusPanel)
@@ -556,7 +731,26 @@ private fun BottomTools(
                 renderer = overlayRenderer,
                 actions = actions.templatesPanel,
             )
-            overlay != null -> OverlayPanel(overlay, OverlayContext.Photo(project.sport), actions.overlayPanel)
+            state.panel == PhotoPanel.LAYERS -> {
+                // A new lambda as pictures arrive, so the list shows them.
+                val pictures = layers.pictures
+                val thumbnail = remember(pictures, layers.version) { { layer: ImageOverlay -> pictures?.picture(layer)?.bitmap } }
+                LayersPanel(project, actions.layersPanel, thumbnail = thumbnail)
+            }
+            state.panel == PhotoPanel.ACTIVITY && project.activity != null -> PhotoActivityPanel(
+                project = project,
+                track = state.activityTrack,
+                unreadable = state.activityUnreadable,
+                units = state.units,
+                actions = actions.activityPanel,
+            )
+            overlay is ImageOverlay -> ImageLayerPanel(
+                layer = overlay,
+                cutOut = state.cutOut?.takeIf { it.layerId == overlay.id }?.status,
+                unreadable = overlay.id in layers.unreadable,
+                actions = actions.imageLayerPanel,
+            )
+            overlay != null -> OverlayPanel(overlay, OverlayContext.Photo(project.sport, project.activity), actions.overlayPanel)
             else -> PhotoToolbar(actions.tools)
         }
     }

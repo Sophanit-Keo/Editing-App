@@ -80,15 +80,16 @@ class PhotoEditorScreenTest {
                     onScore = { calls += "score" },
                     onStats = { calls += "stats" },
                     onStickers = { calls += "stickers" },
+                    onPhotos = { calls += "photos" },
                 ),
             ),
         )
 
-        for (tool in listOf("Templates", "Crop", "Look", "Focus", "Text", "Score", "Stats", "Stickers")) {
+        for (tool in listOf("Templates", "Crop", "Look", "Focus", "Text", "Score", "Stats", "Stickers", "Photos")) {
             compose.onNodeWithText(tool).performScrollTo().performClick()
         }
 
-        assertEquals(listOf("templates", "crop", "look", "focus", "text", "score", "stats", "stickers"), calls)
+        assertEquals(listOf("templates", "crop", "look", "focus", "text", "score", "stats", "stickers", "photos"), calls)
     }
 
     @Test

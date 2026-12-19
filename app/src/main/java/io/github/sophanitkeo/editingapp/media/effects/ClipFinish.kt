@@ -24,8 +24,8 @@ import java.io.IOException
  * One of these serves all the clips, reading how to finish each frame from [frameAt] as it's drawn, so nothing is
  * set up again at a cut.
  *
- * It comes after Media3's `Presentation`, which places each picture in the frame and leaves the frame clear around
- * it: the bars show through there. The shaders are `res/raw/clip_finish_vertex.glsl` and `clip_finish_fragment.glsl`.
+ * It comes after [ClipFraming], which places each picture in the frame and leaves the frame clear around it: the
+ * bars show through there. The shaders are `res/raw/clip_finish_vertex.glsl` and `clip_finish_fragment.glsl`.
  *
  * @param frameAt how to finish the frame at a composition time.
  */

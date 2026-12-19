@@ -21,16 +21,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoAwesomeMosaic
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.Insights
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.PhotoFilter
 import androidx.compose.material.icons.filled.Rotate90DegreesCw
 import androidx.compose.material.icons.filled.Scoreboard
 import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.Watch
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -38,16 +41,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -81,6 +84,12 @@ class PhotoTools(
     val onScore: () -> Unit = {},
     val onStats: () -> Unit = {},
     val onStickers: () -> Unit = {},
+    /** Pick photos to add on the photo as layers. */
+    val onPhotos: () -> Unit = {},
+    /** The linked watch activity, or a way to link one. */
+    val onWatch: () -> Unit = {},
+    /** Everything on the photo, to reorder, hide or lock. */
+    val onLayers: () -> Unit = {},
 )
 
 @Composable
@@ -99,7 +108,10 @@ fun PhotoToolbar(tools: PhotoTools, modifier: Modifier = Modifier) {
         ToolButton(Icons.Filled.TextFields, R.string.tool_text, tools.onText, enabled = true)
         ToolButton(Icons.Filled.Scoreboard, R.string.tool_score, tools.onScore, enabled = true)
         ToolButton(Icons.Filled.Insights, R.string.tool_stats, tools.onStats, enabled = true)
+        ToolButton(Icons.Filled.Watch, R.string.tool_watch, tools.onWatch, enabled = true)
         ToolButton(Icons.Filled.EmojiEvents, R.string.tool_stickers, tools.onStickers, enabled = true)
+        ToolButton(Icons.Filled.AddPhotoAlternate, R.string.tool_photos, tools.onPhotos, enabled = true)
+        ToolButton(Icons.Filled.Layers, R.string.tool_layers, tools.onLayers, enabled = true)
     }
 }
 
@@ -146,8 +158,9 @@ fun CropPanel(project: PhotoProject, actions: CropPanelActions, modifier: Modifi
     }
 }
 
+/** A crop shape's name on its chip. */
 @Composable
-private fun aspectLabel(aspect: CropAspect): String = when (aspect) {
+internal fun aspectLabel(aspect: CropAspect): String = when (aspect) {
     CropAspect.FREE -> stringResource(R.string.crop_free)
     CropAspect.ORIGINAL -> stringResource(R.string.crop_original)
     else -> "${aspect.width}:${aspect.height}"

@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.sophanitkeo.editingapp.R
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import io.github.sophanitkeo.editingapp.core.render.GainPoint
 import io.github.sophanitkeo.editingapp.core.render.RenderPlanner
 
 /** The song under the video as the timeline shows it. */
@@ -44,10 +45,8 @@ data class MusicBar(
     val endUs: Long,
     /** Where the song starts again, when it repeats. */
     val repeatsUs: List<Long>,
-    /** 0..1 */
-    val volume: Float,
-    val fadeInUs: Long,
-    val fadeOutUs: Long,
+    /** How loud the song is (0..1) where its volume bends, from the start to [endUs]: fades, and dips under voices. */
+    val levels: List<GainPoint>,
 )
 
 /** What the music lane can ask for. Defaults do nothing. */
@@ -65,7 +64,7 @@ val MusicBarColor = Color(0xFF52C98B)
 @Composable
 fun rememberMusicBar(project: VideoProject, missing: Boolean = false): MusicBar? {
     val untitled = stringResource(R.string.music_untitled)
-    val bar = remember(project.music, project.clips, untitled) { musicBar(project, untitled) }
+    val bar = remember(project.music, project.clips, project.voiceOvers, untitled) { musicBar(project, untitled) }
     val missingLabel = bar?.let { stringResource(R.string.music_missing, it.label) }
     return if (missing && missingLabel != null) bar.copy(label = missingLabel) else bar
 }
@@ -79,15 +78,14 @@ fun musicBar(project: VideoProject, untitled: String): MusicBar? {
         label = music.title.ifBlank { untitled },
         endUs = plan?.playedUs ?: 0L,
         repeatsUs = plan?.pieces.orEmpty().drop(1).map { it.timelineStartUs },
-        volume = plan?.volume ?: music.volume,
-        fadeInUs = plan?.fadeInUs ?: 0L,
-        fadeOutUs = plan?.fadeOutUs ?: 0L,
+        levels = plan?.levels().orEmpty(),
     )
 }
 
 /**
  * The music lane under the overlay lanes, [topPx] from the top, with a bar [barHeightPx] tall: the song with its
- * volume drawn over time (fades included) and a line where it repeats, or a prompt to add one.
+ * volume drawn over time (fades and dips under voice-overs included) and a line where it repeats, or a prompt to add
+ * one.
  */
 @Composable
 internal fun MusicLane(
@@ -131,12 +129,11 @@ internal fun MusicLane(
         val bottom = topPx + barHeightPx
         val width = right - videoLeft
         drawRoundRect(MusicBarColor.copy(alpha = if (selected) 0.4f else 0.25f), Offset(videoLeft, topPx), Size(width, barHeightPx), radius)
-        // How loud the song is along the video: up over the fade-in, level, down over the fade-out.
-        val level = bottom - (barHeightPx - 2.dp.toPx()) * music.volume
+        // How loud the song is along the video: up over the fade-in, down under voice-overs and over the fade-out.
+        val full = barHeightPx - 2.dp.toPx()
         val volume = Path().apply {
             moveTo(videoLeft, bottom)
-            lineTo(geometry.xOf(music.fadeInUs, playhead), level)
-            lineTo(geometry.xOf(music.endUs - music.fadeOutUs, playhead), level)
+            music.levels.forEach { point -> lineTo(geometry.xOf(point.atUs, playhead), bottom - full * point.gain) }
             lineTo(right, bottom)
             close()
         }

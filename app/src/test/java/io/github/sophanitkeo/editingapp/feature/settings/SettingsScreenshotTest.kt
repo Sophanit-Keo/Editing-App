@@ -1,5 +1,8 @@
 package io.github.sophanitkeo.editingapp.feature.settings
 
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -28,7 +31,7 @@ class SettingsScreenshotTest {
 
     private val taps = mutableListOf<Any>()
 
-    private fun show(settings: AppSettings?) {
+    private fun show(settings: AppSettings?, garmin: GarminSettingsState = GarminSettingsState()) {
         compose.setContent {
             EditingAppTheme {
                 SettingsContent(
@@ -38,6 +41,13 @@ class SettingsScreenshotTest {
                     onUnits = { taps += it },
                     onSport = { taps += it },
                     onLicenses = { taps += "licenses" },
+                    garmin = garmin,
+                    garminActions = GarminSettingsActions(
+                        onEnterKey = { taps += "enter key" },
+                        onCloseKeyEntry = { taps += "close key" },
+                        onConnect = { taps += "key $it" },
+                        onDisconnect = { taps += "disconnect" },
+                    ),
                 )
             }
         }
@@ -58,6 +68,30 @@ class SettingsScreenshotTest {
         compose.onNodeWithText("Open-source licenses").performScrollTo().performClick()
 
         assertEquals(listOf(UnitSystem.IMPERIAL, Sport.TENNIS, "licenses"), taps)
+    }
+
+    @Test
+    fun garminConnectsWithAKey() {
+        show(AppSettings(UnitSystem.METRIC, Sport.RUNNING))
+
+        compose.onNodeWithText("Link your watch activities to videos and photos").performScrollTo()
+        compose.onNodeWithText("Connect").performClick()
+
+        assertEquals(listOf<Any>("enter key"), taps)
+    }
+
+    @Test
+    fun garminDisconnectsOnceConfirmed() {
+        show(AppSettings(UnitSystem.METRIC, Sport.RUNNING), GarminSettingsState(connected = true))
+        compose.onNodeWithText("Connected with your personal API key").performScrollTo()
+        compose.onRoot().captureRoboImage("src/test/screenshots/settings_garmin_connected.png")
+
+        compose.onNodeWithText("Disconnect").performClick()
+        compose.onNodeWithText("Disconnect Garmin?").assertExists()
+        assertEquals(emptyList<Any>(), taps)
+        compose.onNode(hasText("Disconnect") and hasAnyAncestor(isDialog())).performClick()
+
+        assertEquals(listOf<Any>("disconnect"), taps)
     }
 
     @Test

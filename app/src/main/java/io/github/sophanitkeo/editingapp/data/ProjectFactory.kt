@@ -33,7 +33,8 @@ class ProjectFactory(
     fun clips(media: List<ProbedMedia>): List<Clip> = media.map { item ->
         when (item.kind) {
             MediaKind.VIDEO -> Clip.video(newId(), item.uri, item.durationUs, item.info, item.recordedAtEpochMs)
-            MediaKind.IMAGE -> Clip.image(newId(), item.uri, media = item.info)
+            // A photo's capture time places it in a watch activity.
+            MediaKind.IMAGE -> Clip.image(newId(), item.uri, media = item.info).copy(recordedAtEpochMs = item.recordedAtEpochMs)
         }
     }
 
@@ -50,6 +51,7 @@ class ProjectFactory(
             sourceUri = image.uri,
             sourceWidth = image.info.displayWidth,
             sourceHeight = image.info.displayHeight,
+            takenAtEpochMs = image.recordedAtEpochMs,
         )
     }
 }

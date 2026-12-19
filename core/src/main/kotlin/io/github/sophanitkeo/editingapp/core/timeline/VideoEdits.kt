@@ -1,5 +1,6 @@
 package io.github.sophanitkeo.editingapp.core.timeline
 
+import io.github.sophanitkeo.editingapp.core.activity.ActivitySync
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.CanvasSpec
 import io.github.sophanitkeo.editingapp.core.model.Clip
@@ -8,6 +9,7 @@ import io.github.sophanitkeo.editingapp.core.model.FrozenFrame
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
 import io.github.sophanitkeo.editingapp.core.model.MediaKind
+import io.github.sophanitkeo.editingapp.core.model.MediaOverlay
 import io.github.sophanitkeo.editingapp.core.model.MusicTrack
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.Player
@@ -17,10 +19,10 @@ import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
 import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.Transition
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
+import io.github.sophanitkeo.editingapp.core.render.ClipMotion
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToLong
 
 /**
  * Every edit to a [VideoProject], as a pure function that returns the updated project.
@@ -94,7 +96,7 @@ object VideoEdits {
         val trimmed = if (clip.isImage) {
             clip.copy(trimStartUs = 0, trimEndUs = (endUs - startUs).coerceIn(MIN_CLIP_DURATION_US, MAX_IMAGE_DURATION_US))
         } else {
-            val minLength = minSourceLengthUs(clip.speed)
+            val minLength = minSourceLengthUs(fastestSpeed(clip))
             if (clip.sourceDurationUs < minLength) return project
             val start = startUs.coerceIn(0, clip.sourceDurationUs - minLength)
             val end = endUs.coerceIn(start + minLength, clip.sourceDurationUs)
@@ -107,7 +109,7 @@ object VideoEdits {
      * Points every clip that plays [oldUri] at the file [file] stands for instead, such as the same video picked
      * again after it was moved: [file] is a clip of the new file as it would be added. Trims stay where they were
      * as far as the new file's length allows, and so does everything else about the clips. Freeze frames taken from
-     * the old file and the race clock's setting for it follow too.
+     * the old file and the race clock's and watch activity's settings for it follow too.
      *
      * Only clips of the same kind as [file] change: a video can't stand in for a photo.
      */
@@ -130,7 +132,8 @@ object VideoEdits {
             val moved = if (file.uri in anchors) anchors - oldUri else anchors - oldUri + (file.uri to anchor)
             overlay.copy(clock = overlay.clock.copy(anchorsUs = moved))
         }
-        return clampOverlays(project.copy(clips = clips, overlays = overlays))
+        val activity = project.activity?.let { ActivitySync.relink(it, oldUri, file.uri) }
+        return clampOverlays(project.copy(clips = clips, overlays = overlays, activity = activity))
     }
 
     /** True when [splitAt] would split the clip at [timelineUs] (it's not too close to an edge). */
@@ -234,6 +237,11 @@ object VideoEdits {
             badge = Badge.REPLAY,
             volume = if (muteAudio) 0f else clip.volume,
             transition = null,
+            // A replay plays at its own speed, all the way through.
+            keyframes = clip.keyframes.copy(
+                volume = if (muteAudio) emptyList() else clip.keyframes.volume,
+                speed = emptyList(),
+            ),
         )
         val remainingUs = TimelineMath.durationUs(clip) - location.offsetUs
         return if (remainingUs >= MIN_CLIP_DURATION_US) {
@@ -279,7 +287,9 @@ object VideoEdits {
             sourceDurationUs = 0,
             trimStartUs = 0,
             trimEndUs = durationUs.coerceIn(MIN_CLIP_DURATION_US, MAX_IMAGE_DURATION_US),
-            look = clip.look,
+            // The still looks as the video did at that moment, and stays that way.
+            look = ClipMotion.lookAt(clip, location.sourceUs),
+            framing = ClipMotion.framingAt(clip, location.sourceUs),
             frozenFrom = FrozenFrame(clip.uri, location.sourceUs, clip.recordedAtEpochMs),
             media = MediaInfo(width = clip.media.displayWidth, height = clip.media.displayHeight),
         )
@@ -340,13 +350,34 @@ object VideoEdits {
         )
     }
 
+    /**
+     * Shows an overlay from [startUs] to [endUs], kept inside the timeline. A video layer also keeps to its file: its
+     * start, dragged, goes back no further than the file's beginning, and its end goes no further than the file's end.
+     */
     fun setOverlayTiming(project: VideoProject, overlayId: String, startUs: Long, endUs: Long): VideoProject {
         val overlay = project.overlays.find { it.id == overlayId } ?: return project
         val total = project.durationUs
         if (total <= 0) return project
         val minLength = min(MIN_OVERLAY_DURATION_US, total)
-        val start = startUs.coerceIn(0, total - minLength)
-        val end = endUs.coerceIn(start + minLength, total)
+        var start = startUs.coerceIn(0, total - minLength)
+        var end = endUs.coerceIn(start + minLength, total)
+        if (overlay is MediaOverlay && overlay.isVideo) {
+            val startDragged = endUs == overlay.endUs && startUs != overlay.startUs
+            val endDragged = startUs == overlay.startUs && endUs != overlay.endUs
+            when {
+                startDragged -> {
+                    end = overlay.endUs
+                    val earliest = max(0, overlay.startUs - overlay.trimStartUs)
+                    start = startUs.coerceIn(earliest, max(earliest, end - minLength))
+                }
+                endDragged -> {
+                    start = overlay.startUs
+                    val latest = min(total, start + overlay.maxLengthUs).coerceAtLeast(start + 1)
+                    end = endUs.coerceIn(min(start + minLength, latest), latest)
+                }
+                else -> end = min(end, start + overlay.maxLengthUs).coerceAtLeast(start + 1)
+            }
+        }
         return updateOverlay(project, overlay.withTiming(start, end))
     }
 
@@ -410,12 +441,16 @@ object VideoEdits {
     /** Source length that lasts at least [MIN_CLIP_DURATION_US] on the timeline at [speed]. */
     internal fun minSourceLengthUs(speed: Float): Long = ceil(MIN_CLIP_DURATION_US * speed.toDouble()).toLong()
 
+    /** The fastest [clip] plays anywhere: its speed, or its fastest speed keyframe. */
+    internal fun fastestSpeed(clip: Clip): Float =
+        clip.keyframes.speed.maxOfOrNull { it.value }?.takeUnless { clip.isImage }?.coerceIn(MIN_SPEED, MAX_SPEED) ?: clip.speed
+
     private fun relinked(clip: Clip, file: Clip): Clip {
         val moved = clip.copy(uri = file.uri, media = file.media, recordedAtEpochMs = file.recordedAtEpochMs)
         if (clip.isImage) return moved
         val durationUs = file.sourceDurationUs
         val end = clip.trimEndUs.coerceAtMost(durationUs)
-        val start = clip.trimStartUs.coerceAtMost(max(0, end - minSourceLengthUs(clip.speed)))
+        val start = clip.trimStartUs.coerceAtMost(max(0, end - minSourceLengthUs(fastestSpeed(clip))))
         return moved.copy(sourceDurationUs = durationUs, trimStartUs = start, trimEndUs = max(end, start + 1))
     }
 
@@ -431,10 +466,15 @@ object VideoEdits {
         if (clip.isImage) {
             splitSourceUs = offsetUs
             first = clip.copy(trimEndUs = offsetUs, transition = null)
-            second = clip.copy(id = newId, trimStartUs = 0, trimEndUs = clip.trimEndUs - offsetUs)
+            // A photo's keyframes count from when it starts showing, which for the second part is the split.
+            second = clip.copy(
+                id = newId,
+                trimStartUs = 0,
+                trimEndUs = clip.trimEndUs - offsetUs,
+                keyframes = clip.keyframes.shifted(-offsetUs),
+            )
         } else {
-            splitSourceUs = (clip.trimStartUs + (offsetUs * clip.speed.toDouble()).roundToLong())
-                .coerceIn(clip.trimStartUs + 1, clip.trimEndUs - 1)
+            splitSourceUs = ClipMotion.sourceUs(clip, offsetUs).coerceIn(clip.trimStartUs + 1, clip.trimEndUs - 1)
             first = clip.copy(trimEndUs = splitSourceUs, transition = null)
             second = clip.copy(id = newId, trimStartUs = splitSourceUs)
         }

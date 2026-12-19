@@ -1,6 +1,7 @@
 package io.github.sophanitkeo.editingapp.feature.videoeditor.panels
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -55,6 +56,7 @@ const val MAX_FADE_US: Long = 5_000_000L
 /**
  * The song under the video: how loud it is next to the clips' own sound, where in the song the video starts, whether
  * it repeats, and its fades. When the song's file is [missing], it says so first, with a way to choose a song again.
+ * With [hasVoices], whether it goes down while voice-overs play.
  */
 @Composable
 fun MusicPanel(
@@ -63,6 +65,7 @@ fun MusicPanel(
     actions: MusicPanelActions,
     modifier: Modifier = Modifier,
     missing: Boolean = false,
+    hasVoices: Boolean = false,
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     PanelFrame(
@@ -97,6 +100,13 @@ fun MusicPanel(
                     onValueChange = actions.onVideoVolume,
                     onValueChangeFinished = actions.onChangeFinished,
                 )
+                if (hasVoices) {
+                    Box(Modifier.padding(horizontal = 16.dp)) {
+                        ChoiceChip(music.duckUnderVoice, R.string.voice_duck) {
+                            actions.onPick(music.copy(duckUnderVoice = !music.duckUnderVoice))
+                        }
+                    }
+                }
             }
             1 -> StartTab(music, actions)
             else -> Column {

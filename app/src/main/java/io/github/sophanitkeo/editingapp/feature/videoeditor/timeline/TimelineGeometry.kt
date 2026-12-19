@@ -2,6 +2,8 @@ package io.github.sophanitkeo.editingapp.feature.videoeditor.timeline
 
 import io.github.sophanitkeo.editingapp.core.model.Clip
 import io.github.sophanitkeo.editingapp.core.model.Transition
+import io.github.sophanitkeo.editingapp.core.render.ClipMotion
+import io.github.sophanitkeo.editingapp.core.render.SpeedRamp
 import io.github.sophanitkeo.editingapp.core.render.TransitionMath
 import io.github.sophanitkeo.editingapp.core.timeline.TimelineMath
 import io.github.sophanitkeo.editingapp.feature.videoeditor.TrimEdge
@@ -97,6 +99,10 @@ class TimelineGeometry(
             val clipStart = startsUs[index]
             val clipEnd = endUs(index)
             if (clipEnd <= fromUs || clipStart >= toUs) return@forEachIndexed
+            if (SpeedRamp.of(clip) != null) {
+                rampTiles(clip, clipStart, clipEnd, fromUs, toUs, minTilePx, result)
+                return@forEachIndexed
+            }
             val speed = clip.speed.toDouble()
             val step = Thumbnails.stepUs(clip.speed, pxPerUs, minTilePx)
             // The visible part of the clip, in source time.
@@ -123,6 +129,62 @@ class TimelineGeometry(
             }
         }
         return result
+    }
+
+    /**
+     * Thumbnails of a clip with a speed ramp: each one's step follows how fast the clip plays there, so they stay
+     * about as wide as at one speed. They run on from the clip's start, each ending on its own step's grid of the
+     * source, so the same frames come back while trimming and scrolling.
+     */
+    private fun rampTiles(
+        clip: Clip,
+        clipStart: Long,
+        clipEnd: Long,
+        fromUs: Long,
+        toUs: Long,
+        minTilePx: Float,
+        into: MutableList<ThumbnailTile>,
+    ) {
+        fun stepAt(sourceUs: Long) = Thumbnails.stepUs(ClipMotion.speedAt(clip, sourceUs), pxPerUs, minTilePx)
+        val firstStep = stepAt(clip.trimStartUs)
+        var tileStart = clip.trimStartUs / firstStep * firstStep
+        while (tileStart < clip.trimEndUs) {
+            val from = max(tileStart, clip.trimStartUs)
+            val step = stepAt(from)
+            // On to this step's grid, at least a step away, so no tile is a sliver.
+            var tileEnd = (tileStart / step + 1) * step
+            if (tileEnd - tileStart < step) tileEnd += step
+            val to = min(tileEnd, clip.trimEndUs)
+            val startUs = clipStart + ClipMotion.offsetUs(clip, from)
+            if (startUs >= toUs) return
+            val endUs = min(clipEnd, clipStart + ClipMotion.offsetUs(clip, to))
+            if (endUs > fromUs && endUs > startUs) {
+                into += ThumbnailTile(
+                    clipId = clip.id,
+                    uri = clip.uri,
+                    isImage = clip.isImage,
+                    frameUs = tileStart,
+                    startUs = startUs,
+                    endUs = endUs,
+                    atClipStart = from == clip.trimStartUs,
+                    atClipEnd = to == clip.trimEndUs,
+                )
+            }
+            tileStart = tileEnd
+        }
+    }
+}
+
+/**
+ * How far in its source dragging a trim handle [timelineDeltaUs] along the timeline moves [edge] of [clip]: the moment
+ * of the source under the finger comes to the edge, at whatever speeds the clip plays there, ramp or not. Past the
+ * clip's ends it goes on at the speed it has there.
+ */
+internal fun trimDeltaUs(clip: Clip, edge: TrimEdge, timelineDeltaUs: Float): Long {
+    val deltaUs = timelineDeltaUs.roundToLong()
+    return when (edge) {
+        TrimEdge.START -> ClipMotion.sourceUs(clip, deltaUs) - clip.trimStartUs
+        TrimEdge.END -> ClipMotion.sourceUs(clip, TimelineMath.durationUs(clip) + deltaUs) - clip.trimEndUs
     }
 }
 

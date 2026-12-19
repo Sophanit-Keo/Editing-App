@@ -12,6 +12,7 @@ import android.util.Log
 import androidx.exifinterface.media.ExifInterface
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
 import io.github.sophanitkeo.editingapp.core.model.MediaKind
+import io.github.sophanitkeo.editingapp.media.GifFiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -41,7 +42,10 @@ data class ProbedAudio(
     val durationUs: Long,
 )
 
-/** Reads size, length, rotation, frame rate, audio and HDR facts from photos and videos, and the length of songs. */
+/**
+ * Reads size, length, rotation, frame rate, audio and HDR facts from photos and videos, how long animated GIFs play,
+ * and the length of songs.
+ */
 class MediaProbe(private val context: Context) {
 
     /** Facts about [uri], or null if it isn't a photo or video the app can read. */
@@ -176,6 +180,7 @@ class MediaProbe(private val context: Context) {
                 width = bounds.outWidth,
                 height = bounds.outHeight,
                 rotationDegrees = exif?.rotationDegrees ?: 0,
+                animationUs = animationUs(uri),
             ),
             recordedAtEpochMs = exif?.let {
                 parseExifDate(
@@ -186,6 +191,9 @@ class MediaProbe(private val context: Context) {
             },
         )
     }
+
+    /** How long one play-through of the picture at [uri] lasts, if it's an animated GIF the app can play; 0 if not. */
+    private fun animationUs(uri: Uri): Long = GifFiles.read(context, uri)?.takeIf { it.isAnimated }?.durationUs ?: 0L
 
     private fun MediaMetadataRetriever.number(key: Int): Double? =
         extractMetadata(key)?.trim()?.toDoubleOrNull()

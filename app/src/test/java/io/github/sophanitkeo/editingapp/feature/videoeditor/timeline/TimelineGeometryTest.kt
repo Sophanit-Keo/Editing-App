@@ -2,8 +2,12 @@ package io.github.sophanitkeo.editingapp.feature.videoeditor.timeline
 
 import androidx.compose.ui.graphics.Color
 import io.github.sophanitkeo.editingapp.core.model.Clip
+import io.github.sophanitkeo.editingapp.core.model.ClipKeyframes
+import io.github.sophanitkeo.editingapp.core.model.Easing
+import io.github.sophanitkeo.editingapp.core.model.Key
 import io.github.sophanitkeo.editingapp.core.model.Transition
 import io.github.sophanitkeo.editingapp.core.model.TransitionType
+import io.github.sophanitkeo.editingapp.core.timeline.TimelineMath
 import io.github.sophanitkeo.editingapp.feature.videoeditor.SpeedScale
 import io.github.sophanitkeo.editingapp.feature.videoeditor.TrimEdge
 import io.github.sophanitkeo.editingapp.feature.videoeditor.fpsLabel
@@ -173,6 +177,52 @@ class TimelineGeometryTest {
         assertEquals(1_800_000L, tiles.last().endUs)
         assertTrue(tiles.first().atClipStart)
         assertTrue(tiles.last().atClipEnd)
+    }
+
+    // r plays 0..4 s of its file at 2x, then 4..8 s at half speed: for 2 s, then 8 s.
+    private val ramped = Clip.video("r", "content://r", 8_000_000).copy(
+        keyframes = ClipKeyframes(speed = listOf(Key(0, 2f, Easing.HOLD), Key(4_000_000, 0.5f))),
+    )
+
+    @Test
+    fun `a ramped clip's thumbnails follow its speeds, each on its own step of the source`() {
+        val tiles = TimelineGeometry(listOf(ramped), pxPerUs, 1000f).tiles(0, 20_000_000, 40f)
+        // At 2x a second of the file is 50 px; at half speed a quarter of a second is.
+        val frames = (0L until 4L).map { it * 1_000_000 } + (0L until 16L).map { 4_000_000 + it * 250_000 }
+        assertEquals(frames, tiles.map { it.frameUs })
+        assertEquals(listOf(0L, 500_000L, 1_000_000L, 1_500_000L), tiles.take(4).map { it.startUs })
+        assertTrue(tiles.all { (it.endUs - it.startUs) * pxPerUs in 49f..51f })
+        assertTrue(tiles.zipWithNext().all { (one, next) -> one.endUs == next.startUs })
+        assertTrue(tiles.first().atClipStart)
+        assertTrue(tiles.last().atClipEnd)
+        assertEquals(TimelineMath.durationUs(ramped), tiles.last().endUs)
+
+        // Trimmed, it keeps the frames it had; scrolled, it shows just the ones in view.
+        val trimmed = TimelineGeometry(listOf(ramped.copy(trimStartUs = 1_200_000)), pxPerUs, 1000f).tiles(0, 20_000_000, 40f)
+        assertEquals(frames.drop(1), trimmed.map { it.frameUs })
+        val inView = TimelineGeometry(listOf(ramped), pxPerUs, 1000f).tiles(5_000_000, 6_000_000, 40f)
+        assertEquals(tiles.filter { it.endUs > 5_000_000 && it.startUs < 6_000_000 }, inView)
+    }
+
+    @Test
+    fun `trim handles follow the finger through a ramp`() {
+        // The end dragged 1 s in takes off half a second of the file at half speed; the start dragged 1 s in, 2 s at 2x.
+        assertEquals(-500_000L, trimDeltaUs(ramped, TrimEdge.END, -1_000_000f))
+        assertEquals(2_000_000L, trimDeltaUs(ramped, TrimEdge.START, 1_000_000f))
+        // Past the clip's start, at the speed it has there.
+        assertEquals(-1_000_000L, trimDeltaUs(ramped, TrimEdge.START, -500_000f))
+        // At one speed, as fast as the clip plays.
+        assertEquals(1_000_000L, trimDeltaUs(b, TrimEdge.END, 500_000f))
+        assertEquals(-250_000L, trimDeltaUs(a, TrimEdge.START, -250_000f))
+    }
+
+    @Test
+    fun `clips show their speed, and a ramp from its slowest to its fastest`() {
+        assertEquals("0.5×–2×", speedRangeLabel(ramped))
+        assertEquals("2×", speedRangeLabel(b))
+        assertNull(speedRangeLabel(a))
+        assertNull(speedRangeLabel(c))
+        assertEquals("0.5×", speedRangeLabel(a.copy(keyframes = ClipKeyframes(speed = listOf(Key(0, 0.5f))))))
     }
 
     @Test

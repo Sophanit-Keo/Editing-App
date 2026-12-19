@@ -6,6 +6,7 @@ import androidx.media3.common.audio.GainProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import io.github.sophanitkeo.editingapp.core.render.MusicPlan
+import io.github.sophanitkeo.editingapp.core.render.VolumeTrack
 import kotlin.math.max
 
 /** A fixed volume, for a clip's own sound. */
@@ -19,6 +20,25 @@ class ConstantGain(private val gain: Float) : GainProcessor.GainProvider {
 
     override fun isUnityUntil(samplePosition: Long, sampleRate: Int): Long =
         if (gain == 1f) C.TIME_END_OF_SOURCE else C.TIME_UNSET
+}
+
+/**
+ * A clip's own sound as its volume keyframes change it. Sample positions count from the start of the clip as it plays,
+ * after its speed, even after a seek; [sourceUs] takes such a moment back to the moment of the clip's source the
+ * keyframes are at, through the clip's trim and speed or speed ramp (see `RenderSegment.sourceUs`). Media3 makes one
+ * of these per clip, and reads it from one thread, as [VolumeTrack] needs.
+ */
+@OptIn(UnstableApi::class)
+class KeyedGain(
+    private val track: VolumeTrack,
+    private val sourceUs: (offsetUs: Long) -> Long,
+) : GainProcessor.GainProvider {
+
+    override fun getGainFactorAtSamplePosition(samplePosition: Long, sampleRate: Int): Float =
+        track.at(sourceUs(Util.sampleCountToDurationUs(samplePosition, sampleRate)))
+
+    override fun isUnityUntil(samplePosition: Long, sampleRate: Int): Long =
+        if (track.isUnity) C.TIME_END_OF_SOURCE else C.TIME_UNSET
 }
 
 /**

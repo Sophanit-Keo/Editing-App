@@ -3,6 +3,8 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 plugins {
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.kotlin.serialization)
+    // Activity files written like a watch writes them, and a GIF reader, for the app's tests too.
+    `java-test-fixtures`
 }
 
 java {

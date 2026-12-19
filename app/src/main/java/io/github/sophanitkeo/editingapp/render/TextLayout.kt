@@ -2,9 +2,11 @@ package io.github.sophanitkeo.editingapp.render
 
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import androidx.core.graphics.withClip
 import androidx.core.graphics.withTranslation
 import io.github.sophanitkeo.editingapp.core.model.TextAlign
 import io.github.sophanitkeo.editingapp.core.model.TextOverlay
@@ -24,12 +26,51 @@ internal class TextLayout private constructor(
     override val boxHeight: Float,
 ) : ItemLayout {
 
-    override fun draw(canvas: Canvas) {
+    override fun draw(canvas: Canvas) = draw(canvas, 1f)
+
+    /** Typing in, the box shows from the start and the letters one by one, in reading order. */
+    override fun draw(canvas: Canvas, reveal: Float) {
         boxPaint?.let { canvas.drawRoundRect(-boxWidth / 2f, -boxHeight / 2f, boxWidth / 2f, boxHeight / 2f, corner, corner, it) }
+        val typed = if (reveal >= 1f) fill.text.length else (fill.text.length * reveal).toInt()
+        if (typed <= 0) return
         canvas.withTranslation(-fill.width / 2f, -fill.height / 2f) {
-            stroke?.draw(this)
-            fill.draw(this)
+            if (typed >= fill.text.length) {
+                stroke?.draw(this)
+                fill.draw(this)
+            } else {
+                withClip(typedPart(typed)) {
+                    stroke?.draw(this)
+                    fill.draw(this)
+                }
+            }
         }
+    }
+
+    /**
+     * Where the first [count] letters are: whole lines, then the start of the line being typed. Shadows and outlines
+     * reach past the text, so the area reaches well past it too, except toward letters still to come.
+     */
+    private fun typedPart(count: Int): Path {
+        val path = Path()
+        val reach = fill.width + boxWidth + boxHeight
+        val lastLine = fill.lineCount - 1
+        for (line in 0..lastLine) {
+            val start = fill.getLineStart(line)
+            if (count <= start) break
+            val top = if (line == 0) -reach else fill.getLineTop(line).toFloat()
+            val bottom = if (line == lastLine) fill.height + reach else fill.getLineBottom(line).toFloat()
+            if (count >= fill.getLineEnd(line)) {
+                path.addRect(-reach, top, fill.width + reach, bottom, Path.Direction.CW)
+            } else {
+                val x = fill.getPrimaryHorizontal(count)
+                if (fill.getParagraphDirection(line) == Layout.DIR_RIGHT_TO_LEFT) {
+                    path.addRect(x, top, fill.width + reach, bottom, Path.Direction.CW)
+                } else {
+                    path.addRect(-reach, top, x, bottom, Path.Direction.CW)
+                }
+            }
+        }
+        return path
     }
 
     companion object {
