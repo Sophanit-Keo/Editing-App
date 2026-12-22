@@ -6,3 +6,4 @@ gradlew text eol=lf
 *.jpg binary
 *.mp4 binary
 *.ttf binary
+*.keystore binary

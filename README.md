@@ -262,7 +262,7 @@ You need:
 | `./gradlew :app:recordRoborazziDebug` | Updates the reference screenshots after an intended UI change. |
 | `./gradlew :app:lintDebug` | Android lint. Any error fails the build. |
 | `./gradlew :app:assembleDebug` | Builds `app/build/outputs/apk/debug/app-debug.apk`. |
-| `./gradlew :app:assembleRelease` | Builds the optimized `app/build/outputs/apk/release/app-release.apk`, the one to try on a phone. Signed with the debug key until the app has a release key. |
+| `./gradlew :app:assembleRelease` | Builds the optimized `app/build/outputs/apk/release/app-release.apk`, the one to try on a phone. Signed with the test key in the project, `app/test.keystore`, as the debug build is, so each build installs over the one before. A release for a store will need a key of its own. |
 | `./gradlew :app:connectedDebugAndroidTest` | Tests on a connected phone or a running emulator. |
 
 Every push runs all of these on GitHub Actions, including the device tests on an emulator. Each run keeps both APKs

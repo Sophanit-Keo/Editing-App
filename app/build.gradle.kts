@@ -21,13 +21,25 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        // Every build is signed with the key in the project, whichever computer makes it, so each installs over the one
+        // before and keeps its projects. Anyone can have this key: it's only for trying the app. A release for a store
+        // needs a key of its own, kept out of the project.
+        getByName("debug") {
+            storeFile = file("test.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // The app has no release key yet. Signed with the debug key, the optimized build installs on a phone for
-            // trying, and over a debug build made on the same computer, keeping its projects.
+            // The app has no release key yet. Signed with the test key, the optimized build installs on a phone for
+            // trying, over any other test build.
             signingConfig = signingConfigs.getByName("debug")
         }
     }

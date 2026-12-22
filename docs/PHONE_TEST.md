@@ -28,9 +28,12 @@ GitHub Actions doesn't start jobs for this repository. So this checklist is the 
    Google Play Protect may warn that it doesn't know the developer: this is a test build, so tap "Install anyway".
 3. With a computer instead: `adb install -r app-release.apk`.
 
-Both APKs are signed with the debug key of the computer that built them, so either installs over the other, or over
-an older one, made on the same computer, and the projects stay. An APK built on another computer is signed with a
-different key: uninstall the old app first. That deletes its projects.
+Every APK is signed with the test key in the project, whichever computer builds it, so each installs over the one
+before, and the projects stay. Only an app installed before December 22, 2026 has another key: uninstall it first.
+That deletes its projects; what it exported stays in the gallery.
+
+The project is public, and its test key with it: anyone could make an APK that a phone takes for a newer version of
+this app. So install only those you built yourself, or got from someone you trust.
 
 ## Checklist
 
