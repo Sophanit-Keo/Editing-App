@@ -519,6 +519,7 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
                 onChangeFinished = viewModel::finishContinuousEdit,
                 onDelete = viewModel::deleteSelectedOverlay,
                 onDuplicate = viewModel::duplicateSelectedOverlay,
+                onPickTextStyle = viewModel::pickTextStyle,
                 onDone = { viewModel.selectOverlay(null) },
                 onScorePoint = { viewModel.scorePoint(it) },
                 onUndoPoint = viewModel::undoPoint,
@@ -768,6 +769,7 @@ fun VideoEditorContent(
                 val framing = state.panel == EditorPanel.FRAMING && state.selectedClipId != null
                 val lifts = rememberLayerLifts(previewState, actions.onLiftLayer, actions.onDropLayer)
                 val typingWords = rememberTypingWords(state.selectedOverlayId)
+                val playing = rememberUpdatedState(previewState.isPlaying)
                 PreviewArea(
                     aspect = project.canvas.aspect.value,
                     previewState = previewState,
@@ -854,7 +856,7 @@ fun VideoEditorContent(
                     recordingFromUs = state.recording?.startUs,
                 )
                 Spacer(Modifier.height(4.dp))
-                BottomTools(state, playheadUs, actions, units, voiceLevel, typingWords)
+                BottomTools(state, playheadUs, { playing.value }, actions, units, voiceLevel, typingWords)
             }
         }
     }
@@ -1068,6 +1070,7 @@ internal val ToolsMinHeight = 120.dp
 private fun BottomTools(
     state: VideoEditorUiState,
     playheadUs: () -> Long,
+    isPlaying: () -> Boolean,
     actions: VideoEditorActions,
     units: UnitSystem,
     voiceLevel: () -> Float,
@@ -1146,8 +1149,12 @@ private fun BottomTools(
                 label = stringResource(R.string.voice_label, project.voiceOvers.indexOf(voice) + 1),
                 actions = actions.voicePanel,
             )
-            overlay != null ->
-                OverlayPanel(overlay, OverlayContext.Video(project, playheadUs), actions.overlayPanel, typingWords = typingWords)
+            overlay != null -> OverlayPanel(
+                overlay,
+                OverlayContext.Video(project, playheadUs, isPlaying),
+                actions.overlayPanel,
+                typingWords = typingWords,
+            )
             else -> EditorToolbar(state, actions.tools)
         }
     }

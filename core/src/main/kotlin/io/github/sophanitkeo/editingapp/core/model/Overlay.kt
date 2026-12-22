@@ -36,6 +36,10 @@ data class TextStyle(
     /** Text size as a fraction of the canvas height, so it looks the same at every export resolution. */
     val sizeFraction: Float = 0.07f,
     val color: Rgba = Rgba.WHITE,
+    /** The color the text fades into at its bottom, from [color] at its top; null for [color] all over. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val gradient: Rgba? = null,
+    /** The color of the light around the text, as a neon sign's; null for none. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val glow: Rgba? = null,
     val outline: TextOutline? = null,
     val shadow: Boolean = true,
     val box: TextBox? = null,

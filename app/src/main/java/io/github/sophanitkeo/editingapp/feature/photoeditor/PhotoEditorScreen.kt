@@ -359,6 +359,7 @@ fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
             onTransformOverlayEnd = viewModel::finishContinuousEdit,
             overlayPanel = OverlayPanelActions(
                 onUpdate = viewModel::updateOverlay,
+                onPickTextStyle = viewModel::pickTextStyle,
                 onDelete = viewModel::deleteSelectedOverlay,
                 onDone = { viewModel.selectOverlay(null) },
             ),

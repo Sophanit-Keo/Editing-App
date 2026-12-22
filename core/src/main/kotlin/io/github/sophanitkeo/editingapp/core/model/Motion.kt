@@ -36,9 +36,16 @@ data class Keyframe(
     val easing: Easing = Easing.SMOOTH,
 )
 
-/** A way for an overlay to come in, or to go out. */
+/**
+ * A way for an overlay to come in, or to go out. Those that move a text's letters or words on their own are for text
+ * only: other overlays fade instead.
+ */
 @Serializable
-enum class AnimationKind {
+enum class AnimationKind(
+    val textOnly: Boolean = false,
+    /** How long it takes unless its length is changed: longer when letters or words come one after another. */
+    val usualDurationUs: Long = Animation.DEFAULT_DURATION_US,
+) {
     FADE,
 
     /** Moves up into place, or up and away. */
@@ -56,8 +63,38 @@ enum class AnimationKind {
     /** Turns half a turn as it grows. */
     SPIN,
 
-    /** Text types itself in a letter at a time; other overlays fade. */
-    TYPEWRITER,
+    /** Text types itself in a letter at a time. */
+    TYPEWRITER(textOnly = true, usualDurationUs = 1_200_000L),
+
+    /** Uncovered from its start to its end, box and all, like a caption on TV. */
+    WIPE(textOnly = true),
+
+    /** Letters rise into place one after another. */
+    LETTERS_RISE(textOnly = true, usualDurationUs = 900_000L),
+
+    /** Letters fall into place one after another, and bounce. */
+    LETTERS_DROP(textOnly = true, usualDurationUs = 1_200_000L),
+
+    /** Letters pop up one after another, like bubbles. */
+    LETTERS_POP(textOnly = true, usualDurationUs = 900_000L),
+
+    /** Letters turn over one after another, like a departures board. */
+    LETTERS_FLIP(textOnly = true, usualDurationUs = 900_000L),
+
+    /** Letters fly in from all around, turning. */
+    LETTERS_SCATTER(textOnly = true, usualDurationUs = 900_000L),
+
+    /** Letters come together from far apart, like a film's title. */
+    LETTERS_SPREAD(textOnly = true, usualDurationUs = 1_200_000L),
+
+    /** Words rise into place one after another. */
+    WORDS_RISE(textOnly = true, usualDurationUs = 900_000L),
+
+    /** Words slam down one after another, from much larger. */
+    WORDS_SLAM(textOnly = true, usualDurationUs = 900_000L),
+
+    /** Breaks up in strips and colors, like a bad signal. */
+    GLITCH(textOnly = true),
 }
 
 /** How an overlay comes in or goes out: a [kind] of animation taking [durationUs]. */
@@ -70,11 +107,12 @@ data class Animation(val kind: AnimationKind, val durationUs: Long = DEFAULT_DUR
     }
 }
 
-/** A movement that repeats for as long as an overlay shows. */
+/** A movement that repeats for as long as an overlay shows. Some are for text only: other overlays stay still. */
 @Serializable
 enum class LoopKind(
     /** How long one round takes at speed 1. */
     val periodUs: Long,
+    val textOnly: Boolean = false,
 ) {
     /** Grows a little and shrinks back, like a heartbeat. */
     PULSE(1_000_000L),
@@ -87,6 +125,30 @@ enum class LoopKind(
 
     /** Shakes quickly. */
     SHAKE(300_000L),
+
+    /** A wave runs through the letters. */
+    WAVE(1_600_000L, textOnly = true),
+
+    /** Letters jump one after another, then rest. */
+    HOP(2_000_000L, textOnly = true),
+
+    /** Letters wobble in small steps, as if drawn by hand frame by frame. */
+    JIGGLE(1_000_000L, textOnly = true),
+
+    /** Words light up one after another, each for one round. */
+    HIGHLIGHT(450_000L, textOnly = true),
+
+    /** A band of light crosses the text, then rests. */
+    SHIMMER(2_400_000L, textOnly = true),
+
+    /** The colors of the rainbow run through the text. */
+    RAINBOW(3_000_000L, textOnly = true),
+
+    /** Flickers like a neon sign, now and then in a single letter. */
+    FLICKER(3_000_000L, textOnly = true),
+
+    /** Breaks up for a moment in strips and colors, like a bad signal, then rests. */
+    GLITCH(2_000_000L, textOnly = true),
 }
 
 /** A [kind] of movement repeating while an overlay shows, [speed] times as fast as usual. */

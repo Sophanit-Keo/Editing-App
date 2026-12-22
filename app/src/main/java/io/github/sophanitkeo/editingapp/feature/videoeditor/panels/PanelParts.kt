@@ -47,7 +47,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -56,6 +58,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.sophanitkeo.editingapp.R
 import io.github.sophanitkeo.editingapp.core.model.Rgba
+import io.github.sophanitkeo.editingapp.core.template.TextFade
 import io.github.sophanitkeo.editingapp.ui.theme.toColor
 
 /** Colors offered for overlays and backgrounds, with their names for screen readers. */
@@ -65,6 +68,18 @@ object OverlayPalette {
     val GREEN: Rgba = Rgba.rgb(0x00, 0xC8, 0x53)
     val PURPLE: Rgba = Rgba.rgb(0x8E, 0x5C, 0xFF)
     val PINK: Rgba = Rgba.rgb(0xFF, 0x40, 0x81)
+
+    /** Two colors a text can fade between, from top to bottom. */
+    val fades: List<Pair<TextFade, Int>> = listOf(
+        TextFade.GOLD to R.string.color_fade_gold,
+        TextFade.SILVER to R.string.color_fade_silver,
+        TextFade.FIRE to R.string.color_fade_fire,
+        TextFade.SUNSET to R.string.color_fade_sunset,
+        TextFade.ICE to R.string.color_fade_ice,
+        TextFade.OCEAN to R.string.color_fade_ocean,
+        TextFade.LIME to R.string.color_fade_lime,
+        TextFade.VIOLET to R.string.color_fade_violet,
+    )
 
     val colors: List<Pair<Rgba, Int>> = listOf(
         Rgba.WHITE to R.string.color_white,
@@ -109,8 +124,8 @@ internal fun PanelFrame(
 }
 
 /**
- * A tab that every overlay panel shows after its own: what all overlays have in common there, such as how they move
- * on a video. Its [key] says which overlay it's for: another overlay's panel opens on its own first tab.
+ * A tab that every overlay panel shows, most of them after their own: what all overlays have in common there, such as
+ * how they move on a video. Its [key] says which overlay it's for: another overlay's panel opens on its own first tab.
  */
 internal class SharedTab(@StringRes val label: Int, val key: Any, val content: @Composable () -> Unit)
 
@@ -122,7 +137,7 @@ internal val LocalOverlayCopy = compositionLocalOf<(() -> Unit)?> { null }
 
 /**
  * The frame of an overlay's panel: [PanelFrame] with Duplicate, as [LocalOverlayCopy] has it, and Delete, and the
- * [LocalSharedTab] after the panel's own tabs.
+ * [LocalSharedTab] after [sharedAfter] of the panel's own tabs. [tab] and [onTab] count only its own.
  */
 @Composable
 internal fun OverlayPanelFrame(
@@ -132,17 +147,21 @@ internal fun OverlayPanelFrame(
     onDelete: () -> Unit,
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
+    sharedAfter: Int = tabs.size,
     content: @Composable () -> Unit,
 ) {
     val shared = LocalSharedTab.current
     var sharedOpen by rememberSaveable(shared?.key) { mutableStateOf(false) }
-    val showShared = shared != null && sharedOpen
     PanelFrame(
-        tabs = if (shared == null) tabs else tabs + shared.label,
-        tab = if (showShared) tabs.size else tab,
+        tabs = if (shared == null) tabs else tabs.take(sharedAfter) + shared.label + tabs.drop(sharedAfter),
+        tab = when {
+            shared == null -> tab
+            sharedOpen -> sharedAfter
+            else -> if (tab < sharedAfter) tab else tab + 1
+        },
         onTab = { index ->
-            sharedOpen = shared != null && index == tabs.size
-            if (!sharedOpen) onTab(index)
+            sharedOpen = shared != null && index == sharedAfter
+            if (!sharedOpen) onTab(if (shared != null && index > sharedAfter) index - 1 else index)
         },
         onDone = onDone,
         modifier = modifier,
@@ -314,45 +333,59 @@ internal fun GroupLabel(@StringRes label: Int) {
     )
 }
 
-/** Round color swatches; the chosen one has a ring and a check mark. */
+/** Round color swatches; the chosen one, if any, has a ring and a check mark. */
 @Composable
 internal fun ColorSwatches(
-    selected: Rgba,
+    selected: Rgba?,
     onPick: (Rgba) -> Unit,
     colors: List<Pair<Rgba, Int>> = OverlayPalette.colors,
 ) {
     colors.forEach { (rgba, name) ->
-        val isSelected = rgba.argb or ALPHA == selected.argb or ALPHA
-        val color = rgba.toColor()
-        val ring = MaterialTheme.colorScheme.primary
-        val description = stringResource(name)
-        Box(
-            Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .selectable(selected = isSelected, role = Role.RadioButton, onClick = { onPick(rgba) })
-                .semantics { contentDescription = description }
-                .border(if (isSelected) 2.dp else 1.dp, if (isSelected) ring else Color.White.copy(alpha = 0.3f), CircleShape)
-                .padding(if (isSelected) 4.dp else 0.dp)
-                .background(color, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (isSelected) {
-                Icon(
-                    Icons.Filled.Check,
-                    contentDescription = null,
-                    tint = if (rgba.isLightColor) Color.Black else Color.White,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
+        val isSelected = selected != null && rgba.argb or ALPHA == selected.argb or ALPHA
+        Swatch(SolidColor(rgba.toColor()), name, isSelected, dark = !rgba.isLight) { onPick(rgba) }
+    }
+}
+
+/** Swatches of the two colors a text can fade between, from top to bottom. */
+@Composable
+internal fun FadeSwatches(
+    selected: TextFade?,
+    onPick: (TextFade) -> Unit,
+    fades: List<Pair<TextFade, Int>> = OverlayPalette.fades,
+) {
+    fades.forEach { (fade, name) ->
+        val brush = remember(fade) { Brush.verticalGradient(0.2f to fade.top.toColor(), 0.8f to fade.bottom.toColor()) }
+        Swatch(brush, name, isSelected = fade == selected, dark = false) { onPick(fade) }
+    }
+}
+
+@Composable
+private fun Swatch(fill: Brush, @StringRes name: Int, isSelected: Boolean, dark: Boolean, onClick: () -> Unit) {
+    val ring = MaterialTheme.colorScheme.primary
+    val description = stringResource(name)
+    Box(
+        Modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .selectable(selected = isSelected, role = Role.RadioButton, onClick = onClick)
+            .semantics { contentDescription = description }
+            .border(if (isSelected) 2.dp else 1.dp, if (isSelected) ring else Color.White.copy(alpha = 0.3f), CircleShape)
+            .padding(if (isSelected) 4.dp else 0.dp)
+            .background(fill, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (isSelected) {
+            Icon(
+                Icons.Filled.Check,
+                contentDescription = null,
+                tint = if (dark) Color.White else Color.Black,
+                modifier = Modifier.size(16.dp),
+            )
         }
     }
 }
 
 private const val ALPHA = 0xFF000000.toInt()
-
-/** Whether dark marks read better than light ones on this color. */
-internal val Rgba.isLightColor: Boolean get() = 0.2126f * red + 0.7152f * green + 0.0722f * blue > 150f
 
 /** A dot in a competitor's or a stat's color. */
 @Composable

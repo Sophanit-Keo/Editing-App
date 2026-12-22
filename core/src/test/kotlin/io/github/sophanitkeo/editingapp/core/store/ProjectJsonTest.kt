@@ -339,6 +339,26 @@ class ProjectJsonTest {
     }
 
     @Test
+    fun `a text's gradient, glow and letter animations are saved with it, and a plain text's aren't written at all`() {
+        val plain = TextOverlay(id = "t", startUs = 0, endUs = 2 * SEC, text = "GO")
+        val fiery = plain.copy(
+            style = TextStyle(color = Rgba.VOLT, gradient = Rgba.COURT_BLUE, glow = Rgba.SIGNAL_ORANGE),
+            motion = Motion(enter = Animation(AnimationKind.LETTERS_DROP), loop = LoopAnimation(LoopKind.WAVE)),
+        )
+        val saved = simple.copy(overlays = listOf(plain, fiery))
+        val json = ProjectJson.encode(saved)
+        assertEquals(saved, ProjectJson.decode(json))
+        val (first, second) = tree(json).getValue("overlays").jsonArray.map { it.jsonObject }
+        // Files from before these read the same way: one color, no glow.
+        assertEquals(null, first.getValue("style").jsonObject["gradient"])
+        assertEquals(null, first.getValue("style").jsonObject["glow"])
+        assertEquals("#FF1E6FD9", second.getValue("style").jsonObject.getValue("gradient").jsonPrimitive.content)
+        assertEquals("#FFFF6B2C", second.getValue("style").jsonObject.getValue("glow").jsonPrimitive.content)
+        assertEquals("LETTERS_DROP", second.getValue("motion").jsonObject.getValue("enter").jsonObject.getValue("kind").jsonPrimitive.content)
+        assertEquals("WAVE", second.getValue("motion").jsonObject.getValue("loop").jsonObject.getValue("kind").jsonPrimitive.content)
+    }
+
+    @Test
     fun `a clip's framing and keyframes are saved with it, and a plain clip's aren't written at all`() {
         val clips = tree(ProjectJson.encode(fullVideoProject())).getValue("clips").jsonArray.map { it.jsonObject }
         assertEquals(2.0, clips[0].getValue("framing").jsonObject.getValue("zoom").jsonPrimitive.double)

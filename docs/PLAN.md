@@ -38,6 +38,7 @@ An Android app for editing videos and photos, built for sports.
 | Performance | **Built; unit- and screenshot-tested.** The APK to try is now the optimized build: shrunk and optimized by R8, not debuggable, carrying baseline profiles (the libraries' and, since Easier editing, one that covers the app's own code, for the phone to compile it ahead of time), and signed with the debug key so it installs over a debug build from the same computer. While the video plays, the editor draws again only what changes: the overlays when they look different, the time ten times a second, and the timeline without measuring its labels again at every frame. Needs a try on a phone: whether playback, scrolling and editing feel smooth. |
 | Paused preview fix | **Built in three steps; unit-tested.** A paused preview draws its frame again when a layer moves, or a look, framing or transition changes. It used to seek to where it was, which ExoPlayer skips. The first fix seeks a millisecond away and back, which is enough for a video without layers, but on a phone a moved layer's picture still stayed where it was. With layers, Media3's compositor (`MultipleInputVideoGraph`, in 1.11.1 and still in 1.12) keeps the frames it has already made through a seek, each with the layers where they were when it was made, and a paused player goes on showing them. So a paused video with layers now shows its frame again on a new player, at the same moment: while a finger moves a layer, each time the last new player has shown its frame (at most every 250 ms), and once more when the finger lifts. Each new layered composition gets a new player too (after a layer's shape or border changes, or a trim), and so does a paused seek outside scrubbing. On a phone this moved the picture, but in steps. So the third step makes paused dragging smooth: as fingers start moving a video, photo or GIF layer over a paused frame, the editor copies the frame on screen (`PixelCopy`), the preview leaves that layer out of its frames, and the editor draws the layer's pixels from the copy under the overlays, where the fingers put it, as often as the screen draws. When the fingers let go, the layer goes back into the frames, and the copy stays until a frame drawn after that is on screen: the controller counts the frames it asks for and the ones the player shows. Needs a try on a phone: whether dragging feels smooth, how long the layer shows at its old place as a drag starts, and that it doesn't jump or flicker when the fingers let go. |
 | Easier editing | **Built; unit- and screenshot-tested.** What got in the way of quick edits: the tool bar was one long row, so half the tools were out of sight; the preview changed size each time a panel's tab was taller or a note appeared; sizing or turning an overlay took two fingers; changing a text's words, or making another like it, took a trip through its panel; and bars on the timeline snapped to the playhead only. Now the tools sit in two rows; an open panel never gets shorter, and notes show over the preview; one finger pulls an overlay's corner to size and turn it; a tap on a selected text opens its words; Duplicate copies an overlay; and bars snap to cuts, to each other's ends and to the playhead, with a line and a tick. Each step of a drag on the preview also takes about a third less work, measured on a computer, as the timeline and the tools aren't composed again for it. Needs a try on a phone: whether each gesture feels right under a finger. |
+| M20 Animated text styles | **Built; unit- and screenshot-tested.** Sixteen ready-made looks on the first tab of a text's panel, each a tile that does what the look does; a tap gives the text its font, colors, edges and animations in one undo step, and the preview plays it. Ten more animations in and out, next to the typewriter, and eight more movements that repeat, which move letters and words on their own, break the text up or light it; the Animate tab's choices are moving tiles too, for every overlay. Gradients and a glow. Any script comes apart where a reader would take it apart. Photos get the looks without the motion. Exports draw it all with the preview's code, and draw a frame again only when something on it has changed. Needs a try on a phone: how smoothly a glowing text with many letters plays, and whether glows look the same on Android 8 to 10. |
 
 ### What exists
 The plain-Kotlin core is its own Gradle module, `:core`, not packages inside `:app` as first sketched below. The
@@ -129,7 +130,7 @@ Sports overlays, built in M6:
 | `render.OverlayRenderer` | Draws overlays with Android's canvas, at any canvas size: text (`TextLayout`), tennis and points scoreboards (`ScoreboardLayout`), stats as a bar, a card or one big number (`StatsLayout`), the race clock (`ClockLayout`), badges and stickers (`BadgeLayout`). Layouts are kept for the scenes drawn last, so playback doesn't lay out text on every frame. `OverlayFonts` loads the five bundled fonts; `OverlayIcons` turns Material icons into canvas paths; `OverlayStrings` holds the words drawn into videos, in the app's language. |
 | `feature.videoeditor.overlay.OverlayLayer` | The overlays over the preview, drawn by the same renderer at the playhead. Tap to select, drag to move, pull a corner to size and turn, or pinch and turn with two fingers; each gesture is one undo step. Playback redraws it without recomposing. |
 | `media.effects.OverlayTimelineLayer` | The overlays in an export, through M3's `TimelineOverlay`: the same renderer, drawing a frame again only when its scene changed. |
-| `OverlayPanel`, `OverlayDialogs` | A panel per kind of overlay in place of the tool bar. Text: words, font, color, outline, shadow, box, capitals, alignment. Scoreboard: +1 for either side at the playhead (playback can go on meanwhile), undo the last point, players' names and colors, tennis rules or a points board. Stats: values typed in the overlay's units and kept in metric, up to six stats, title, layout, units, accent. Race clock: "set the time here", a label, the format. Badges and stickers: which one, and its color. |
+| `OverlayPanel`, `OverlayDialogs` | A panel per kind of overlay in place of the tool bar. Text: words, font, color, outline, shadow, box, capitals, alignment (M20 adds ready-made styles, gradients and a glow). Scoreboard: +1 for either side at the playhead (playback can go on meanwhile), undo the last point, players' names and colors, tennis rules or a points board. Stats: values typed in the overlay's units and kept in metric, up to six stats, title, layout, units, accent. Race clock: "set the time here", a label, the format. Badges and stickers: which one, and its color. |
 | `timeline.OverlayBars`, `Timeline` | Overlay lanes under the clips, a colored bar per overlay with its name, and each point of a scoreboard as a dot in the color of the side that won it. Tap a bar to select it, drag the selected bar's ends to change when it shows, long-press to move it; it snaps to the playhead, cuts and other bars' ends. Beyond four lanes, lanes get thinner rather than the timeline taller. |
 | `StickerSheetContent`, `OverlayPlacer` | The sheet of badges and sport icons, and the placement of new overlays: measured as a 1080p export draws them, then moved onto the canvas if they stick out. |
 
@@ -310,6 +311,17 @@ Easier editing, in the video editor:
 | `core.timeline.VideoEdits.duplicateOverlay` | A copy of an overlay on top, showing at the same time, a little lower or higher than the first, its keyframes and animations with it. Not for scoreboards: their points belong to one. |
 | `timeline.SnapMoments`, `Timeline` | What a dragged bar or voice-over snaps to: the playhead, the cuts, the video's start and end, and where the other bars and voices start and end. A line shows where it caught, and the phone ticks. While a bar is dragged, its lanes don't shrink away under the finger. |
 
+Animated text styles, built in M20:
+
+| Part | What it does |
+|---|---|
+| `core.model` (`AnimationKind`, `LoopKind`, `TextStyle`) | The animations and movements that only text has, each with the time it usually takes; picking another keeps a length that was chosen. A second color a text fades into, and the color of its glow. Both are left out of the project file until they're used, and older files read as before. |
+| `core.render.TextPieces` | Takes a text apart into letters and words, by rules of its own so it's the same on every phone. What a reader sees as one letter stays whole: with its accents and vowel signs, consonants joined below one another as in Khmer, an emoji with its skin tone or its family, a flag. Letters written joined up, as in Arabic, make one piece. Words keep their punctuation, and in scripts without spaces they're found with the phone's dictionaries. |
+| `core.render.TextMotion`, `TextPose` | Where a text is in those animations at a moment, as a part of its pose, and what that does to each letter and word (moved, sized, turned, faded or lit up), to the box behind it, and to the text as a whole: wiped, broken up in strips and colors, or with light or a rainbow passing through it. Letters start one after another and overlap more the more there are, so any text takes the same time. Chance is worked out from the letter's number, so it's the same in the preview and in the export. A movement that rests, or goes in steps, leaves the pose as it is, and nothing is drawn again. |
+| `core.template.TextPresets`, `TextColors` | The sixteen looks, and giving one to a text: its words, size, alignment, place, times, keyframes and opacity stay. A look counts as the text's own until something about it is changed. Colors and gradients take the outline and the glow along, and a neon sign stays one in another color. |
+| `render.TextLayout`, `render.LooseText` | Draws a text in passes: glows and the shadow, the outline, the letters, and light over them. Taken apart, its letters are exactly where the layout has them, kerned and joined, in both reading directions. A see-through letter with an outline gets a layer of its own, so the outline doesn't show through it. A word too long for the canvas makes the text smaller instead of being cut in two. |
+| `feature.videoeditor.overlay` (`TextPanel`, `MotionTiles`, `MotionTab`) | The text's panel: Styles, with Edit for its words in front, then Animate on videos, Font, Color and Format. Tiles drawn by the overlays' renderer that show a choice by doing it, 30 times a second and one after another; they stand still while the video plays, and where the phone's animations are turned off. Picking a look plays it on the preview, one showing of its movement included, then shows the text where it's all there. |
+
 **Waiting on a device:** the tests in `app/src/androidTest` (`TimestampProbeTest`, `ExportSmokeTest`,
 `FrameGrabberTest`, `MediaProbeDeviceTest`, `GallerySaverTest`, which saves photos as well as videos) need an emulator
 or a phone. The CI job runs them, but GitHub hasn't started any job for this repository yet: it reports that the
@@ -332,6 +344,9 @@ The probe checks exactly that; if it fails, that function is the one place to ch
 - Screenshot tests render with Robolectric's native graphics. After an intended UI change, run
   `./gradlew :app:recordRoborazziDebug`, look at the new images in `app/src/test/screenshots/`, and commit them. CI
   runs `verifyRoborazziDebug`, which fails when a screen no longer matches its image, and uploads the comparison.
+- Android draws the letters of an upright text on whole pixels up and down, so a letter or a text that moves slowly
+  goes in steps. Turned by a thirtieth of a degree or more, it doesn't. So what's on its way is drawn turned by 0.08°
+  (`GLIDING_DEGREES`), which is too little to see, and what rests is drawn upright, as sharp as ever.
 - In the cloud environment used so far, Maven Central sometimes answers HTTP 429 because many users share one IP
   address. Running the build again is enough: Gradle caches every successful download, so each run gets further. If
   one file keeps failing, stop the Gradle daemon (`./gradlew --stop`) before trying again.
@@ -394,6 +409,8 @@ The probe checks exactly that; if it fails, that function is the one place to ch
   with handles on the timeline, which snap to cuts and to other overlays. Duplicate copies one.
 - **Motion (M15, video):** keyframes for where an overlay is, its size, its turn and how solid it is, with easing;
   animations in and out, typewriter text, and movements that repeat.
+- **Animated text styles (M20):** ready-made looks with their own animations, letters and words that come in, go and
+  move one by one, gradients and glows. On photos, the looks stand still.
 - **Clip keyframes (M16, video):** zoom and pan on the preview with camera-move presets, and keyframes for a clip's
   framing, look and volume.
 - **Speed ramps (M17, video):** speed keyframes on a clip, set at the playhead, and six one-tap ramps.
@@ -572,7 +589,11 @@ After each milestone, `assembleDebug`, the unit tests and lint must pass before 
   - Tools in two rows, and a preview that holds still.
   - One-finger sizing and turning, a tap to change a text's words, and copies of overlays.
   - Snapping to cuts and to other bars on the timeline.
-- **Next:** trying M12 to M19 on a phone, with [PHONE_TEST.md](PHONE_TEST.md), in the optimized build.
+- **M20 Animated text styles:** built (see Status); a try on a phone comes next.
+  - Letters and words in the core: taking any script apart, what each animation does to them, and the ready-made looks.
+  - Letters drawn on their own in the preview and in exports, with glows, gradients, passing light and glitches.
+  - The Styles tab, and moving tiles for styles and animations.
+- **Next:** trying M12 to M20 on a phone, with [PHONE_TEST.md](PHONE_TEST.md), in the optimized build.
 
 ## Verification
 - **JVM unit tests:** edge cases of timeline edits (split, trim, speed, replay, freeze), tennis scoring (deuce,
@@ -593,6 +614,8 @@ After each milestone, `assembleDebug`, the unit tests and lint must pass before 
     make one see-through, crop one, then export.
   - Keyframes: move a text across the video with three keyframes, fade a sticker out with opacity, give a title a
     typewriter animation in and a slide out, make a badge pulse, then export and compare with the preview.
+  - Animated text: give a title the Neon, Fire and Flip board styles, light up a caption word by word, let a long text
+    in Khmer or Thai rise letter by letter, then export and compare with the preview.
   - Clip keyframes: zoom slowly into a video with Zoom in, pan across a photo, change the filter halfway through a
     clip, dip the volume under a moment, then export and compare with the preview.
   - Speed ramps: a hero ramp on a sprint finish, bullet time on a tennis shot, a ramp made by hand with three
