@@ -28,9 +28,12 @@ GitHub Actions doesn't start jobs for this repository. So this checklist is the 
    Google Play Protect may warn that it doesn't know the developer: this is a test build, so tap "Install anyway".
 3. With a computer instead: `adb install -r app-release.apk`.
 
-Both APKs are signed with the debug key of the computer that built them, so either installs over the other, or over
-an older one, made on the same computer, and the projects stay. An APK built on another computer is signed with a
-different key: uninstall the old app first. That deletes its projects.
+Every APK is signed with the test key in the project, whichever computer builds it, so each installs over the one
+before, and the projects stay. Only an app installed before December 22, 2026 has another key: uninstall it first.
+That deletes its projects; what it exported stays in the gallery.
+
+The project is public, and its test key with it: anyone could make an APK that a phone takes for a newer version of
+this app. So install only those you built yourself, or got from someone you trust.
 
 ## Checklist
 
@@ -53,6 +56,22 @@ different key: uninstall the old app first. That deletes its projects.
       Play it from the start: it doesn't stall or stutter where a photo starts or ends. Scrub onto a photo: it shows
       at once.
 
+### Easier editing
+- [ ] The tools sit in two rows. With nothing selected, swipe them: both rows move together. Select a clip: all of its
+      tools show at once.
+- [ ] Open a text's panel and go through its tabs: the preview gets smaller at most once or twice, for a taller tab,
+      and never grows back and forth. Tap Freeze: "Grabbing the frame…" shows over the picture, which stays where it is.
+- [ ] Pull a corner of a text with one finger: it grows, shrinks and turns around its middle, the corner staying under
+      your finger. Put a second finger down: it goes on as a pinch. The same with a sticker, a video layer, and a
+      text on a photo.
+- [ ] Tap a text on the preview, then tap it again: its words can be typed. Drag it instead: it moves, and nothing
+      opens.
+- [ ] Duplicate, by the bin in an overlay's panel: a copy shows a little lower or higher, selected, at the same time as
+      the first. One Undo takes it away. A scoreboard has no Duplicate.
+- [ ] Drag the end of a text's bar near a cut, then near another bar's end, then near the playhead: it catches on each,
+      with a small buzz and a bright line down the timeline. Long-press a bar and drag it: its start and its end catch
+      in the same way. So do voice-overs.
+
 ### Transitions
 - [ ] Each cut between two clips has a small white button on the timeline. Tap one: the Transition panel opens, and
       the cut is ringed.
@@ -66,8 +85,8 @@ different key: uninstall the old app first. That deletes its projects.
       a transition.
 
 ### Sports overlays
-- [ ] Text: try the five fonts. Drag, pinch and turn it on the preview. Drag the ends of its bar on the timeline to
-      change when it shows.
+- [ ] Text: try the five fonts in the Font tab. Drag, pinch and turn it on the preview. Drag the ends of its bar on
+      the timeline to change when it shows.
 - [ ] Score, tennis: while it plays, tap +1 for each player at different moments. The score changes at those moments,
       with deuce and advantage, and the serve dot moves. Undo point works.
 - [ ] Stats: type a distance and a time. The pace appears. Switch Metric and Imperial.
@@ -86,14 +105,36 @@ different key: uninstall the old app first. That deletes its projects.
       text jump at the next keyframe. Remove keyframe, then Remove all keyframes: the text stays where it was.
 - [ ] Drag the text's bar along the timeline: its diamonds move with it. Drag one of its ends: the diamonds stay
       where they were in the video.
-- [ ] Animate tab: In, Typewriter. The preview plays the letters typing in, then stops where the text is in. Try the
-      other animations in and out, and their Length. Out plays from a little before the text goes.
+- [ ] Animate tab, In: each choice is a tile whose name comes in as the choice does. Tap Pop: the preview plays the text
+      popping in, then stops where it's in. Try Out, which plays from a little before the text goes, and Length.
 - [ ] Loop: Pulse on a badge, then Shake, and Speed. Opacity: fade a sticker to half. With keyframes, Opacity sets
       the keyframe at the playhead: fade a text out between two keyframes.
 - [ ] Undo and redo each change: one step each, and one for each drag.
-- [ ] **(device only)** Play a video with several moving overlays: they move smoothly, without stutter, and a
-      typewriter text types evenly.
-- [ ] **(device only)** Export it: in the video, the overlays move, fade and type exactly as in the preview.
+- [ ] **(device only)** Play a video with several moving overlays: they move smoothly, without stutter.
+- [ ] **(device only)** Export it: in the video, the overlays move and fade exactly as in the preview.
+
+### Animated text styles
+- [ ] Add a text of two or three words. Its panel opens on Styles: tiles named after the looks, each doing what its look
+      does. **(device only)** They move smoothly, and so does the row when you swipe it.
+- [ ] Tap Slam, Neon, Flip board, Fire, Glitch and Word by word in turn. Each time the text takes on the look, the
+      preview plays it, and then stops where all of the text shows. One Undo goes back to the look before.
+- [ ] **(device only)** Neon, Fire and Ice have a soft glow around the letters, with no hard edges or boxes in it. Gold,
+      Fire and Ice go from one color at the top of the letters to another at the bottom. On a phone with Android 8, 9
+      or 10, look twice: glows may come out differently there.
+- [ ] Edit, in front of the tiles, or a tap on the selected text, changes the words. The look stays.
+- [ ] Color: pick another color for a Neon text: its light changes color. Pick a gradient, then a plain color again.
+      Format: turn Glow, Outline, Shadow and Box on and off.
+- [ ] Animate, In: Typewriter, Wipe, Rise, Drop, Bubbles, Flip, Scatter, Spread, Word by word, Slam and Glitch come
+      first. Pick a few, and set the Length. Loop: Wave, Hop, Jiggle, Light up, Shine, Rainbow, Flicker and Glitch.
+      Stickers and scores don't have these.
+- [ ] **(device only)** Write a long text in Khmer, Thai or another script you read. Give it Rise and Bubbles in the
+      Animate tab: no letter loses its signs or falls apart, and nothing jumps once the text is in. Then the Word by
+      word style: its words light up one at a time.
+- [ ] **(device only)** Play a glowing text of 30 letters or more with Rise and Wave: the letters move smoothly, also
+      slowly, and the video under them doesn't stutter.
+- [ ] **(device only)** Export a video with a Neon, a Fire, a Glitch and a Word by word text: they look and move as in
+      the preview, and exporting doesn't take much longer than without them.
+- [ ] On a photo, a text has the same Styles, standing still, and no Animate tab.
 
 ### Zoom, pan and clip keyframes
 - [ ] Select a video clip and tap Zoom. The playhead moves into the clip if it was outside. Pinch the picture on the

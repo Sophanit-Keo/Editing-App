@@ -8,6 +8,7 @@ import io.github.sophanitkeo.editingapp.core.model.Keyframe
 import io.github.sophanitkeo.editingapp.core.model.LoopAnimation
 import io.github.sophanitkeo.editingapp.core.model.LoopKind
 import io.github.sophanitkeo.editingapp.core.model.Motion
+import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.SportIcon
 import io.github.sophanitkeo.editingapp.core.model.StickerOverlay
 import io.github.sophanitkeo.editingapp.core.model.TextOverlay
@@ -17,6 +18,7 @@ import io.github.sophanitkeo.editingapp.core.video
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -151,8 +153,70 @@ class OverlayMotionTest {
         // Typed out, the last letters go first.
         val untyping = title.copy(motion = Motion(exit = Animation(AnimationKind.TYPEWRITER, 2 * SEC)))
         assertNear(0.25f, OverlayMotion.poseAt(untyping, 5_500_000).reveal)
-        assertTrue(AnimationKind.TYPEWRITER in OverlayMotion.kindsFor(title))
-        assertTrue(AnimationKind.TYPEWRITER !in OverlayMotion.kindsFor(sticker))
+    }
+
+    @Test
+    fun `text has animations of its own, and other overlays fade or stay still instead`() {
+        assertEquals(AnimationKind.entries.toSet(), OverlayMotion.kindsFor(title).toSet())
+        assertTrue(OverlayMotion.kindsFor(title).first().textOnly, "its own come first")
+        assertTrue(OverlayMotion.kindsFor(sticker).none { it.textOnly })
+        assertEquals(9 - 1, OverlayMotion.kindsFor(sticker).size)
+        assertEquals(LoopKind.entries.toSet(), OverlayMotion.loopsFor(title).toSet())
+        assertEquals(listOf(LoopKind.PULSE, LoopKind.FLOAT, LoopKind.SWING, LoopKind.SHAKE), OverlayMotion.loopsFor(sticker))
+
+        for (kind in AnimationKind.entries.filter { it.textOnly }) {
+            val fading = sticker.copy(motion = Motion(enter = Animation(AnimationKind.FADE, SEC)))
+            val other = sticker.copy(motion = Motion(enter = Animation(kind, SEC)))
+            assertEquals(OverlayMotion.poseAt(fading, 2_300_000), OverlayMotion.poseAt(other, 2_300_000), "$kind")
+        }
+        for (kind in LoopKind.entries.filter { it.textOnly }) {
+            val still = sticker.copy(motion = Motion(loop = LoopAnimation(kind)))
+            assertEquals(OverlayPose(place), OverlayMotion.poseAt(still, 2_300_000), "$kind")
+        }
+    }
+
+    @Test
+    fun `a newly picked animation takes its usual time, or the time that was chosen`() {
+        val rise = AnimationKind.LETTERS_RISE
+        assertEquals(Animation(rise, rise.usualDurationUs), OverlayMotion.animationOf(rise, null))
+        assertTrue(rise.usualDurationUs > Animation.DEFAULT_DURATION_US, "letters one after another take longer")
+        val fade = OverlayMotion.animationOf(AnimationKind.FADE, null)
+        assertEquals(Animation(rise, rise.usualDurationUs), OverlayMotion.animationOf(rise, fade))
+        assertEquals(Animation(rise, 1_300_000), OverlayMotion.animationOf(rise, fade.copy(durationUs = 1_300_000)))
+    }
+
+    @Test
+    fun `an overlay is all there once it has come in, or come on`() {
+        fun settled(overlay: OverlayItem, motion: Motion) = OverlayMotion.settledAtUs(overlay.withMotion(motion))
+        assertEquals(2 * SEC, settled(title, Motion.NONE))
+        assertEquals(3 * SEC, settled(title, Motion(enter = Animation(AnimationKind.FADE, SEC), exit = Animation(AnimationKind.FADE, SEC))))
+        // Never past its end.
+        assertEquals(6 * SEC - 1, settled(title, Motion(enter = Animation(AnimationKind.FADE, 9 * SEC))))
+
+        // A neon sign flickers as it comes on: on text only.
+        for (speed in listOf(0.25f, 0.7f, 1f, 1.5f, 3f)) {
+            val neon = Motion(loop = LoopAnimation(LoopKind.FLICKER, speed))
+            assertEquals(2 * SEC, settled(sticker, neon))
+            val sign = title.copy(motion = neon)
+            assertTrue(OverlayMotion.settledAtUs(sign) > 2 * SEC)
+            assertNull(OverlayMotion.poseAt(sign, OverlayMotion.settledAtUs(sign)).text, "at $speed")
+        }
+        val slowly = Motion(enter = Animation(AnimationKind.LETTERS_RISE, 2 * SEC), loop = LoopAnimation(LoopKind.FLICKER))
+        assertEquals(4 * SEC, settled(title, slowly))
+    }
+
+    @Test
+    fun `a repeating movement is shown long enough to see what it does`() {
+        fun shown(overlay: OverlayItem, kind: LoopKind, speed: Float = 1f) =
+            OverlayMotion.loopShownUs(overlay.withMotion(Motion(loop = LoopAnimation(kind, speed))))
+        assertEquals(0, OverlayMotion.loopShownUs(title))
+        // Two rounds, or one that takes long by itself.
+        assertEquals(600_000, shown(sticker, LoopKind.SHAKE))
+        assertEquals(300_000, shown(sticker, LoopKind.SHAKE, speed = 2f))
+        assertEquals(3_000_000, shown(title, LoopKind.RAINBOW))
+        // Every word lights up once.
+        assertEquals(5 * 450_000L, shown(title.copy(text = "One by one\nthey shine"), LoopKind.HIGHLIGHT))
+        assertEquals(2 * 450_000L, shown(title.copy(text = "One"), LoopKind.HIGHLIGHT))
     }
 
     @Test

@@ -12,16 +12,19 @@ import io.github.sophanitkeo.editingapp.core.model.TextOverlay
 import io.github.sophanitkeo.editingapp.core.model.Transform
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
-/** An overlay as it's drawn at one moment: where it is, how solid, and how much of its text has typed itself in. */
+/** An overlay as it's drawn at one moment: where it is, how solid, and for text, what its letters and words do. */
 data class OverlayPose(
     val transform: Transform,
     /** From 0, invisible, to 1, solid. */
     val opacity: Float = 1f,
-    /** For text: the share of its letters that show, from 0, none, to 1, all of them. */
+    /** For text: the share of its letters that have typed themselves in, from 0, none, to 1, all of them. */
     val reveal: Float = 1f,
+    /** For text: where it is in the animations only text has, or null when none is under way. */
+    val text: TextPose? = null,
 )
 
 /**
@@ -40,6 +43,9 @@ object OverlayMotion {
     private const val SWING_DEGREES = 8f
     private const val SHAKE_DISTANCE = 0.01f
     private const val SHAKE_DEGREES = 2f
+
+    /** A repeating movement that takes this long or longer needs only one round to be seen. */
+    private const val LONG_ROUND_US = 2_000_000L
 
     /**
      * Where [overlay]'s keyframes put it at [timelineUs], and how solid it is then. Before its first keyframe it holds
@@ -62,10 +68,10 @@ object OverlayMotion {
         val lengthUs = (overlay.endUs - overlay.startUs).coerceAtLeast(1)
         val change = Change()
         val (enterUs, exitUs) = fittedLengths(motion, lengthUs)
-        val text = overlay is TextOverlay
-        motion.enter?.let { change.animation(it.kind, progress(localUs, enterUs), entering = true, text = text) }
-        motion.exit?.let { change.animation(it.kind, progress(lengthUs - localUs, exitUs), entering = false, text = text) }
-        motion.loop?.let { change.loop(it, localUs) }
+        val isText = overlay is TextOverlay
+        motion.enter?.let { change.animation(it.kind, progress(localUs, enterUs), entering = true, isText = isText) }
+        motion.exit?.let { change.animation(it.kind, progress(lengthUs - localUs, exitUs), entering = false, isText = isText) }
+        motion.loop?.let { change.loop(it, localUs, isText) }
         val t = keyed.transform
         return OverlayPose(
             transform = t.copy(
@@ -76,6 +82,7 @@ object OverlayMotion {
             ),
             opacity = (keyed.opacity * change.alpha).coerceIn(0f, 1f),
             reveal = change.reveal,
+            text = change.text,
         )
     }
 
@@ -91,6 +98,32 @@ object OverlayMotion {
         val share = lengthUs.toDouble() / total
         return (enterUs * share).toLong().coerceAtLeast(1) to (exitUs * share).toLong().coerceAtLeast(1)
     }
+
+    /** The moment on the timeline from which [overlay] is all there: it has come in, and a flickering sign has come on. */
+    fun settledAtUs(overlay: OverlayItem): Long {
+        val (enterUs, _) = fittedLengths(overlay.motion, overlay.endUs - overlay.startUs)
+        val loop = overlay.motion.loop
+        val comesOn = overlay is TextOverlay && loop?.kind == LoopKind.FLICKER
+        val onUs = if (loop != null && comesOn) (TextMotion.COMING_ON_SHARE * roundUs(loop)).toLong() + 1 else 0L
+        return (overlay.startUs + max(enterUs, onUs)).coerceAtMost(overlay.endUs - 1).coerceAtLeast(overlay.startUs)
+    }
+
+    /**
+     * How long [overlay]'s repeating movement takes to show all it does: two rounds, one if a round is long, or a round
+     * for each word when it lights them up in turn. Nothing when it has none.
+     */
+    fun loopShownUs(overlay: OverlayItem): Long {
+        val loop = overlay.motion.loop ?: return 0
+        val rounds = when {
+            loop.kind == LoopKind.HIGHLIGHT && overlay is TextOverlay -> max(2, TextPieces.words(overlay.text).size)
+            loop.kind.periodUs >= LONG_ROUND_US -> 1
+            else -> 2
+        }
+        return rounds * roundUs(loop).toLong()
+    }
+
+    private fun roundUs(loop: LoopAnimation): Float =
+        loop.kind.periodUs / loop.speed.coerceIn(LoopAnimation.MIN_SPEED, LoopAnimation.MAX_SPEED)
 
     /** [fraction], from 0 to 1, of the way from one keyframe to the next, as [easing] goes. */
     fun ease(easing: Easing, fraction: Float): Float {
@@ -145,12 +178,12 @@ object OverlayMotion {
     private fun progress(elapsedUs: Long, durationUs: Long): Float =
         if (durationUs <= 0) 1f else (elapsedUs.toDouble() / durationUs).toFloat().coerceIn(0f, 1f)
 
-    private fun easeOut(f: Float): Float = 1 - cube(1 - f)
+    internal fun easeOut(f: Float): Float = 1 - cube(1 - f)
 
     private fun cube(x: Float): Float = x * x * x
 
     /** Grows past the end and settles back: 0 at 0, about 1.1 near 0.6, 1 at 1. */
-    private fun backOut(f: Float): Float {
+    internal fun backOut(f: Float): Float {
         val x = f - 1
         return 1 + BACK_C3 * x * x * x + BACK_C1 * x * x
     }
@@ -166,14 +199,19 @@ object OverlayMotion {
         var degrees = 0f
         var alpha = 1f
         var reveal = 1f
+        var text: TextPose? = null
 
         /**
          * An animation in ([entering]) or out, [progress] of the way from nothing to in place: going out, it runs
          * backwards, from in place to nothing.
          */
-        fun animation(kind: AnimationKind, progress: Float, entering: Boolean, text: Boolean) {
+        fun animation(kind: AnimationKind, progress: Float, entering: Boolean, isText: Boolean) {
             if (progress >= 1f) return
             val eased = easeOut(progress)
+            if (kind.textOnly && !isText) {
+                alpha *= eased
+                return
+            }
             val rest = 1 - eased
             // Going in, it comes from behind where it's heading; going out, it carries on past.
             val ahead = if (entering) -1f else 1f
@@ -196,7 +234,11 @@ object OverlayMotion {
                     scale *= eased
                     alpha *= eased
                 }
-                AnimationKind.TYPEWRITER -> if (text) reveal = min(reveal, progress) else alpha *= eased
+                AnimationKind.TYPEWRITER -> reveal = min(reveal, progress)
+                AnimationKind.WIPE, AnimationKind.LETTERS_RISE, AnimationKind.LETTERS_DROP, AnimationKind.LETTERS_POP,
+                AnimationKind.LETTERS_FLIP, AnimationKind.LETTERS_SCATTER, AnimationKind.LETTERS_SPREAD,
+                AnimationKind.WORDS_RISE, AnimationKind.WORDS_SLAM, AnimationKind.GLITCH,
+                -> text = TextMotion.withAnimation(text, kind, progress, entering)
             }
         }
 
@@ -206,9 +248,14 @@ object OverlayMotion {
             alpha *= eased
         }
 
-        fun loop(loop: LoopAnimation, localUs: Long) {
-            val periodUs = loop.kind.periodUs / loop.speed.coerceIn(LoopAnimation.MIN_SPEED, LoopAnimation.MAX_SPEED)
-            val phase = Math.floorMod(localUs, periodUs.toLong().coerceAtLeast(1)).toDouble() / periodUs
+        fun loop(loop: LoopAnimation, localUs: Long, isText: Boolean) {
+            val periodUs = roundUs(loop)
+            val wholePeriodUs = periodUs.toLong().coerceAtLeast(1)
+            val phase = Math.floorMod(localUs, wholePeriodUs).toDouble() / periodUs
+            if (loop.kind.textOnly) {
+                if (isText) text = TextMotion.withLoop(text, loop.kind, phase.toFloat(), Math.floorDiv(localUs, wholePeriodUs).toInt())
+                return
+            }
             val wave = sin(2 * PI * phase).toFloat()
             when (loop.kind) {
                 LoopKind.PULSE -> scale *= 1 + PULSE_GROWTH * (1 - cos(2 * PI * phase).toFloat()) / 2
@@ -218,15 +265,23 @@ object OverlayMotion {
                     dx += SHAKE_DISTANCE * wave
                     degrees += SHAKE_DEGREES * sin(4 * PI * phase).toFloat()
                 }
+                else -> Unit
             }
         }
     }
 
-    /** The animation kinds that suit [overlay]: typing is for text. */
+    /** The animation kinds that suit [overlay]: for text, first those only text has. */
     fun kindsFor(overlay: OverlayItem): List<AnimationKind> =
-        if (overlay is TextOverlay) AnimationKind.entries else AnimationKind.entries - AnimationKind.TYPEWRITER
+        if (overlay is TextOverlay) TEXT_KINDS else AnimationKind.entries.filterNot { it.textOnly }
 
-    /** An animation of [kind] lasting as long as [previous] did, or the usual time. */
+    /** The movements to repeat that suit [overlay]: for text, first those only text has. */
+    fun loopsFor(overlay: OverlayItem): List<LoopKind> =
+        if (overlay is TextOverlay) TEXT_LOOPS else LoopKind.entries.filterNot { it.textOnly }
+
+    private val TEXT_KINDS = AnimationKind.entries.sortedByDescending { it.textOnly }
+    private val TEXT_LOOPS = LoopKind.entries.sortedByDescending { it.textOnly }
+
+    /** An animation of [kind] lasting as long as was chosen for [previous]; without a choice, the time it usually takes. */
     fun animationOf(kind: AnimationKind, previous: Animation?): Animation =
-        Animation(kind, previous?.durationUs ?: Animation.DEFAULT_DURATION_US)
+        Animation(kind, previous?.durationUs?.takeIf { it != previous.kind.usualDurationUs } ?: kind.usualDurationUs)
 }

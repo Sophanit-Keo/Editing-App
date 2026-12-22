@@ -15,7 +15,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import io.github.sophanitkeo.editingapp.R
 import io.github.sophanitkeo.editingapp.core.model.Animation
@@ -60,7 +62,13 @@ private enum class MotionPart(@StringRes val label: Int) {
  * With keyframes, opacity changes the keyframe at the playhead, as moving the overlay does.
  */
 @Composable
-internal fun MotionTab(overlay: OverlayItem, playheadUs: () -> Long, actions: MotionActions) {
+internal fun MotionTab(
+    overlay: OverlayItem,
+    playheadUs: () -> Long,
+    actions: MotionActions,
+    /** While the video plays, the tiles stand still. */
+    isPlaying: () -> Boolean = { false },
+) {
     var part by rememberSaveable(overlay.id) { mutableStateOf(MotionPart.IN) }
     val motion = overlay.motion
     Column(Modifier.fillMaxWidth()) {
@@ -81,22 +89,38 @@ internal fun MotionTab(overlay: OverlayItem, playheadUs: () -> Long, actions: Mo
             }
         }
         when (part) {
-            MotionPart.IN -> AnimationChoice(overlay, entering = true, motion.enter, actions)
-            MotionPart.OUT -> AnimationChoice(overlay, entering = false, motion.exit, actions)
-            MotionPart.LOOP -> LoopChoice(motion.loop, actions)
+            MotionPart.IN -> AnimationChoice(overlay, entering = true, motion.enter, actions, moving = !isPlaying())
+            MotionPart.OUT -> AnimationChoice(overlay, entering = false, motion.exit, actions, moving = !isPlaying())
+            MotionPart.LOOP -> LoopChoice(overlay, motion.loop, actions, moving = !isPlaying())
             MotionPart.OPACITY -> OpacitySlider(overlay, playheadUs, actions)
         }
     }
 }
 
+/** Tiles of the animations that suit [overlay], their names coming in or going as they do, and how long the chosen one takes. */
 @Composable
-private fun AnimationChoice(overlay: OverlayItem, entering: Boolean, current: Animation?, actions: MotionActions) {
-    ToolRow {
-        ChoiceChip(current == null, R.string.motion_none) { actions.onPickAnimation(entering, null) }
-        OverlayMotion.kindsFor(overlay).forEach { kind ->
-            ChoiceChip(current?.kind == kind, animationLabel(kind)) { actions.onPickAnimation(entering, kind) }
+private fun AnimationChoice(
+    overlay: OverlayItem,
+    entering: Boolean,
+    current: Animation?,
+    actions: MotionActions,
+    moving: Boolean,
+) {
+    val resources = LocalResources.current
+    val kinds = listOf(null) + OverlayMotion.kindsFor(overlay)
+    val samples = remember(resources, kinds, entering) {
+        kinds.map { kind ->
+            val name = resources.getString(kind?.let(::animationLabel) ?: R.string.motion_none)
+            MotionSample.ofAnimation(name, kind, entering)
         }
     }
+    MotionTiles(
+        samples = samples,
+        chosen = kinds.indexOf(current?.kind).takeIf { it >= 0 },
+        onPick = { actions.onPickAnimation(entering, kinds[it]) },
+        tile = MotionTile,
+        moving = moving,
+    )
     if (current != null) {
         val seconds = current.durationUs / 1_000_000f
         val locale = LocalLocale.current.platformLocale
@@ -111,14 +135,21 @@ private fun AnimationChoice(overlay: OverlayItem, entering: Boolean, current: An
     }
 }
 
+/** Tiles of the movements to repeat that suit [overlay], their names moving as they do, and how fast the chosen one goes. */
 @Composable
-private fun LoopChoice(current: LoopAnimation?, actions: MotionActions) {
-    ToolRow {
-        ChoiceChip(current == null, R.string.motion_none) { actions.onPickLoop(null) }
-        LoopKind.entries.forEach { kind ->
-            ChoiceChip(current?.kind == kind, loopLabel(kind)) { actions.onPickLoop(kind) }
-        }
+private fun LoopChoice(overlay: OverlayItem, current: LoopAnimation?, actions: MotionActions, moving: Boolean) {
+    val resources = LocalResources.current
+    val kinds = listOf(null) + OverlayMotion.loopsFor(overlay)
+    val samples = remember(resources, kinds) {
+        kinds.map { MotionSample.ofLoop(resources.getString(it?.let(::loopLabel) ?: R.string.motion_none), it) }
     }
+    MotionTiles(
+        samples = samples,
+        chosen = kinds.indexOf(current?.kind).takeIf { it >= 0 },
+        onPick = { actions.onPickLoop(kinds[it]) },
+        tile = MotionTile,
+        moving = moving,
+    )
     if (current != null) {
         val locale = LocalLocale.current.platformLocale
         LabeledSlider(
@@ -131,6 +162,8 @@ private fun LoopChoice(current: LoopAnimation?, actions: MotionActions) {
         )
     }
 }
+
+private val MotionTile = DpSize(84.dp, 48.dp)
 
 @Composable
 private fun OpacitySlider(overlay: OverlayItem, playheadUs: () -> Long, actions: MotionActions) {
@@ -167,6 +200,16 @@ internal fun animationLabel(kind: AnimationKind): Int = when (kind) {
     AnimationKind.ZOOM -> R.string.animation_zoom
     AnimationKind.SPIN -> R.string.animation_spin
     AnimationKind.TYPEWRITER -> R.string.animation_typewriter
+    AnimationKind.WIPE -> R.string.animation_wipe
+    AnimationKind.LETTERS_RISE -> R.string.animation_letters_rise
+    AnimationKind.LETTERS_DROP -> R.string.animation_letters_drop
+    AnimationKind.LETTERS_POP -> R.string.animation_letters_pop
+    AnimationKind.LETTERS_FLIP -> R.string.animation_letters_flip
+    AnimationKind.LETTERS_SCATTER -> R.string.animation_letters_scatter
+    AnimationKind.LETTERS_SPREAD -> R.string.animation_letters_spread
+    AnimationKind.WORDS_RISE -> R.string.animation_words_rise
+    AnimationKind.WORDS_SLAM -> R.string.animation_words_slam
+    AnimationKind.GLITCH -> R.string.animation_glitch
 }
 
 @StringRes
@@ -175,4 +218,12 @@ internal fun loopLabel(kind: LoopKind): Int = when (kind) {
     LoopKind.FLOAT -> R.string.loop_float
     LoopKind.SWING -> R.string.loop_swing
     LoopKind.SHAKE -> R.string.loop_shake
+    LoopKind.WAVE -> R.string.loop_wave
+    LoopKind.HOP -> R.string.loop_hop
+    LoopKind.JIGGLE -> R.string.loop_jiggle
+    LoopKind.HIGHLIGHT -> R.string.loop_highlight
+    LoopKind.SHIMMER -> R.string.loop_shimmer
+    LoopKind.RAINBOW -> R.string.loop_rainbow
+    LoopKind.FLICKER -> R.string.loop_flicker
+    LoopKind.GLITCH -> R.string.loop_glitch
 }

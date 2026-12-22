@@ -57,10 +57,13 @@ import io.github.sophanitkeo.editingapp.core.model.VideoCodec
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.model.VoiceOver
 import io.github.sophanitkeo.editingapp.core.music.MusicLibrary
+import io.github.sophanitkeo.editingapp.core.render.OverlayMotion
 import io.github.sophanitkeo.editingapp.core.render.OverlayPlacement
 import io.github.sophanitkeo.editingapp.core.render.RenderPlan
 import io.github.sophanitkeo.editingapp.core.render.RenderPlanner
 import io.github.sophanitkeo.editingapp.core.store.ProjectStore
+import io.github.sophanitkeo.editingapp.core.template.TextPreset
+import io.github.sophanitkeo.editingapp.core.template.TextPresets
 import io.github.sophanitkeo.editingapp.core.timeline.ClipKeyEdits
 import io.github.sophanitkeo.editingapp.core.timeline.FramingPreset
 import io.github.sophanitkeo.editingapp.core.timeline.MissingMedia
@@ -1321,6 +1324,31 @@ class VideoEditorViewModelTest {
     }
 
     @Test
+    fun `a copy of an overlay is selected, beside the first one, in one undo step`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.addText("Go")
+        val text = vm.uiState.value.selectedOverlay!!
+
+        vm.duplicateSelectedOverlay()
+        val state = vm.uiState.value
+        val copy = state.selectedOverlay as TextOverlay
+        assertEquals(listOf(text.id, copy.id), state.project!!.overlays.map { it.id })
+        assertEquals("Go", copy.text)
+        assertEquals(text.startUs to text.endUs, copy.startUs to copy.endUs)
+        assertTrue(copy.transform != text.transform)
+
+        vm.undo()
+        assertEquals(listOf(text), vm.uiState.value.project!!.overlays)
+
+        // A scoreboard has no copy: it stays selected.
+        vm.addScoreboard()
+        val board = vm.uiState.value.selectedOverlayId
+        vm.duplicateSelectedOverlay()
+        assertEquals(board, vm.uiState.value.selectedOverlayId)
+        assertEquals(2, vm.uiState.value.project!!.overlays.size)
+    }
+
+    @Test
     fun `deleting the selected overlay lets go of it, and undo brings it back`() = runTest(dispatcher) {
         val vm = editor()
         vm.addBadge(Badge.FINISH)
@@ -2106,6 +2134,74 @@ class VideoEditorViewModelTest {
         assertFalse(preview.state.value.isPlaying)
         repeat(3) { vm.undo() }
         assertEquals(LoopAnimation(LoopKind.SHAKE), vm.overlays.single().motion.loop)
+    }
+
+    @Test
+    fun `a ready-made text style is one step, and plays as it comes in and does what it repeats`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.moveTo(2_000_000)
+        vm.addText("Go")
+        val plain = vm.overlays.single()
+        vm.moveTo(4_000_000)
+
+        vm.pickTextStyle(TextPreset.VOLT)
+        advanceUntilIdle()
+
+        val volt = vm.overlays.single() as TextOverlay
+        assertEquals(TextPreset.VOLT, TextPresets.presetOf(volt, animated = true))
+        assertEquals("Go", volt.text)
+        assertEquals(2_000_000L, preview.seeks.last())
+        assertTrue(preview.state.value.isPlaying)
+        // Its letters have come in, and light starts to pass over them.
+        val settledUs = OverlayMotion.settledAtUs(volt)
+        assertTrue(settledUs > 2_000_000)
+        preview.positionUs = settledUs + 1_000_000
+        vm.onPlaybackFrame()
+        assertTrue(preview.state.value.isPlaying)
+        // The light would pass until after the text's end: that's where it pauses, back where all of it shows.
+        preview.positionUs = 4_999_999
+        vm.onPlaybackFrame()
+        advanceUntilIdle()
+        assertFalse(preview.state.value.isPlaying)
+        assertEquals(settledUs, vm.playheadUs.value)
+
+        // Tapped again, it plays again; that's no change.
+        val seeks = preview.seeks.size
+        vm.pickTextStyle(TextPreset.VOLT)
+        assertTrue(preview.seeks.size > seeks)
+        assertEquals(2_000_000L, preview.seeks.last())
+        assertTrue(preview.state.value.isPlaying)
+        vm.pause()
+        vm.undo()
+        assertEquals(plain, vm.overlays.single())
+
+        // A plain text has nothing to play.
+        val before = preview.seeks.size
+        vm.pickTextStyle(TextPreset.PLAIN)
+        assertEquals(before, preview.seeks.size)
+        assertFalse(preview.state.value.isPlaying)
+        // Only a text has one.
+        vm.selectOverlay(null)
+        vm.pickTextStyle(TextPreset.GOLD)
+        assertEquals(plain, vm.overlays.single())
+    }
+
+    @Test
+    fun `a neon sign is shown once it has flickered on`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.moveTo(2_000_000)
+        vm.addText("Go")
+        vm.pickTextStyle(TextPreset.NEON)
+        vm.pause()
+        val sign = vm.overlays.single()
+        vm.selectOverlay(null)
+        vm.moveTo(12_000_000)
+
+        vm.selectOverlay(sign.id)
+
+        assertTrue(vm.playheadUs.value > 2_000_000)
+        assertNull(OverlayMotion.poseAt(sign, vm.playheadUs.value).text)
+        assertEquals(1f, OverlayMotion.poseAt(sign, vm.playheadUs.value).opacity)
     }
 
     @Test

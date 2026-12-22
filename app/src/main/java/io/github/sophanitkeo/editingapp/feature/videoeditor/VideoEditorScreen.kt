@@ -20,8 +20,10 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -36,7 +38,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -52,11 +53,13 @@ import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -64,6 +67,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -106,6 +110,8 @@ import io.github.sophanitkeo.editingapp.feature.music.SongChooserContent
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayContext
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayLayer
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.rememberLayerLifts
+import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.rememberTypingWords
+import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.selectOrType
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayPanel
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.MotionActions
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayPanelActions
@@ -128,6 +134,7 @@ import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.MusicLaneAc
 import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.OverlayBarActions
 import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.Timeline
 import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.VoiceLaneActions
+import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.rememberEqual
 import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.rememberMusicBar
 import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.rememberOverlayBars
 import io.github.sophanitkeo.editingapp.feature.videoeditor.timeline.rememberVoiceBars
@@ -426,14 +433,12 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
         }
     }
 
-    VideoEditorContent(
-        state = state,
-        previewState = previewState,
-        playheadUs = { playhead.value },
-        snackbarHostState = snackbarHostState,
-        exportStatus = exportState.status,
-        actions = VideoEditorActions(
-            onBack = onBack,
+    val goBack by rememberUpdatedState(onBack)
+    // Made once: with new actions at every change of the project, each step of a drag would compose the whole editor
+    // again. So what they need of the state, they read when they're called.
+    val actions = remember(viewModel) {
+        VideoEditorActions(
+            onBack = { goBack() },
             onExport = viewModel::openExport,
             onUndo = viewModel::undo,
             onRedo = viewModel::redo,
@@ -460,7 +465,7 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
                 onVolume = { viewModel.openPanel(EditorPanel.VOLUME) },
                 onDuplicate = viewModel::duplicateSelected,
                 onDelete = viewModel::deleteSelected,
-                onRelink = { state.selectedClip?.let(relink) },
+                onRelink = { viewModel.uiState.value.selectedClip?.let(relink) },
                 onDeselect = { viewModel.selectClip(null) },
                 onText = { addingText = true },
                 onScore = viewModel::addScoreboard,
@@ -468,7 +473,9 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
                 onWatch = viewModel::openActivity,
                 onClock = viewModel::addRaceClock,
                 onStickers = { pickingSticker = true },
-                onMusic = { if (state.project?.music == null) chooseSong() else viewModel.openPanel(EditorPanel.MUSIC) },
+                onMusic = {
+                    if (viewModel.uiState.value.project?.music == null) chooseSong() else viewModel.openPanel(EditorPanel.MUSIC)
+                },
                 onVoice = { viewModel.openPanel(EditorPanel.VOICE) },
                 onLook = { viewModel.openPanel(EditorPanel.LOOK) },
                 onCanvas = { viewModel.openPanel(EditorPanel.CANVAS) },
@@ -511,6 +518,8 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
                 onChange = viewModel::changeOverlay,
                 onChangeFinished = viewModel::finishContinuousEdit,
                 onDelete = viewModel::deleteSelectedOverlay,
+                onDuplicate = viewModel::duplicateSelectedOverlay,
+                onPickTextStyle = viewModel::pickTextStyle,
                 onDone = { viewModel.selectOverlay(null) },
                 onScorePoint = { viewModel.scorePoint(it) },
                 onUndoPoint = viewModel::undoPoint,
@@ -566,7 +575,9 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
                 onVolume = viewModel::setVoiceVolume,
                 onVolumeFinished = viewModel::finishContinuousEdit,
                 onDelete = viewModel::deleteSelectedVoice,
-                onDone = { if (state.panel == EditorPanel.VOICE) viewModel.closePanel() else viewModel.selectVoice(null) },
+                onDone = {
+                    if (viewModel.uiState.value.panel == EditorPanel.VOICE) viewModel.closePanel() else viewModel.selectVoice(null)
+                },
             ),
             voiceLane = VoiceLaneActions(
                 onSelect = viewModel::selectVoice,
@@ -592,7 +603,15 @@ fun VideoEditorScreen(projectId: String, onBack: () -> Unit) {
                 onRemove = viewModel::unlinkActivity,
                 onDone = viewModel::closePanel,
             ),
-        ),
+        )
+    }
+    VideoEditorContent(
+        state = state,
+        previewState = previewState,
+        playheadUs = { playhead.value },
+        snackbarHostState = snackbarHostState,
+        exportStatus = exportState.status,
+        actions = actions,
         preview = { modifier -> PlayerView(player, modifier) },
         overlayRenderer = overlayRenderer,
         units = units,
@@ -749,6 +768,8 @@ fun VideoEditorContent(
                 // While the zoom panel is open, fingers on the preview frame the selected clip, not the overlays.
                 val framing = state.panel == EditorPanel.FRAMING && state.selectedClipId != null
                 val lifts = rememberLayerLifts(previewState, actions.onLiftLayer, actions.onDropLayer)
+                val typingWords = rememberTypingWords(state.selectedOverlayId)
+                val playing = rememberUpdatedState(previewState.isPlaying)
                 PreviewArea(
                     aspect = project.canvas.aspect.value,
                     previewState = previewState,
@@ -756,6 +777,7 @@ fun VideoEditorContent(
                     onRelink = actions.onRelink,
                     onRetry = actions.onRetryPreview,
                     enabled = !state.busy,
+                    work = state.work,
                     preview = preview,
                     overlays = if (overlayRenderer == null && !framing) {
                         null
@@ -769,7 +791,7 @@ fun VideoEditorContent(
                                         selectedOverlayId = state.selectedOverlayId,
                                         renderer = overlayRenderer,
                                         enabled = !state.busy && !framing,
-                                        onSelect = actions.onSelectOverlay,
+                                        onSelect = selectOrType(state.selectedOverlay, typingWords, actions.onSelectOverlay),
                                         onTransform = actions.onTransformOverlay,
                                         onTransformEnd = actions.onTransformOverlayEnd,
                                         modifier = Modifier.fillMaxSize(),
@@ -833,8 +855,8 @@ fun VideoEditorContent(
                     voiceActions = actions.voiceLane,
                     recordingFromUs = state.recording?.startUs,
                 )
-                WorkIndicator(state.work)
-                BottomTools(state, playheadUs, actions, units, voiceLevel)
+                Spacer(Modifier.height(4.dp))
+                BottomTools(state, playheadUs, { playing.value }, actions, units, voiceLevel, typingWords)
             }
         }
     }
@@ -857,14 +879,15 @@ private fun keyframeTrack(state: VideoEditorUiState): KeyframeTrack? {
  * None without a clip.
  */
 @Composable
-private fun rememberClipKeyframes(project: VideoProject, clipId: String?, property: ClipProperty?): List<Long> =
+private fun rememberClipKeyframes(project: VideoProject, clipId: String?, property: ClipProperty?): List<Long> = rememberEqual(
     remember(project, clipId, property) {
         when {
             clipId == null -> emptyList()
             property != null -> ClipKeyEdits.keyframeTimes(project, clipId, property)
             else -> ClipProperty.entries.flatMap { ClipKeyEdits.keyframeTimes(project, clipId, it) }.distinct().sorted()
         }
-    }
+    },
+)
 
 /** What [valueAt] gives at the playhead: it recomposes when that changes, not with every frame of playback. */
 @Composable
@@ -895,6 +918,7 @@ private fun PreviewArea(
     onRelink: (Clip) -> Unit = {},
     onRetry: () -> Unit = {},
     enabled: Boolean = true,
+    work: EditorWork? = null,
 ) {
     Box(modifier.padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
         Box(
@@ -909,6 +933,7 @@ private fun PreviewArea(
                 !previewState.isReady -> CircularProgressIndicator(Modifier.size(32.dp), strokeWidth = 3.dp)
             }
         }
+        if (work != null) WorkNote(work, Modifier.align(Alignment.BottomCenter))
     }
 }
 
@@ -1009,39 +1034,47 @@ private fun PlayheadTime(playheadUs: () -> Long, durationUs: Long, modifier: Mod
     )
 }
 
+/** What the editor is busy with, over the preview's bottom edge: it comes and goes without moving anything. */
 @Composable
-private fun WorkIndicator(work: EditorWork?) {
-    if (work == null) {
-        Spacer(Modifier.height(4.dp))
-        return
-    }
-    val label = stringResource(
-        when (work) {
-            EditorWork.ADDING_MEDIA -> R.string.editor_adding
-            EditorWork.ADDING_LAYER -> R.string.editor_adding_layer
-            EditorWork.FREEZING_FRAME -> R.string.editor_freezing
-            EditorWork.ADDING_MUSIC -> R.string.editor_adding_music
-            EditorWork.RELINKING -> R.string.editor_relinking
-        },
-    )
-    Column(Modifier.fillMaxWidth()) {
-        LinearProgressIndicator(Modifier.fillMaxWidth(), trackColor = MaterialTheme.colorScheme.surfaceContainerHighest)
+private fun WorkNote(work: EditorWork, modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .padding(8.dp)
+            .background(Color.Black.copy(alpha = 0.8f), CircleShape)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
         Text(
-            label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+            stringResource(
+                when (work) {
+                    EditorWork.ADDING_MEDIA -> R.string.editor_adding
+                    EditorWork.ADDING_LAYER -> R.string.editor_adding_layer
+                    EditorWork.FREEZING_FRAME -> R.string.editor_freezing
+                    EditorWork.ADDING_MUSIC -> R.string.editor_adding_music
+                    EditorWork.RELINKING -> R.string.editor_relinking
+                },
+            ),
+            style = MaterialTheme.typography.labelLarge,
+            color = Color.White,
         )
     }
 }
+
+/** The least room the tools take: that of the tool bar, and of a panel with one row of tools under its tabs. */
+internal val ToolsMinHeight = 120.dp
 
 @Composable
 private fun BottomTools(
     state: VideoEditorUiState,
     playheadUs: () -> Long,
+    isPlaying: () -> Boolean,
     actions: VideoEditorActions,
     units: UnitSystem,
     voiceLevel: () -> Float,
+    typingWords: MutableState<Boolean>,
 ) {
     val project = state.project ?: return
     val outputFps = project.export.frameRate.fps
@@ -1050,11 +1083,21 @@ private fun BottomTools(
     val overlay = state.selectedOverlay
     val voice = state.selectedVoice
     val music = project.music
+    // How tall the open panel has been. It never gets shorter while it stays open, so going through its tabs leaves
+    // the preview where it is, and as large.
+    val tallest = remember(state.panel, overlay != null, voice != null) { IntArray(1) }
     Box(
         Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceContainer)
-            .padding(bottom = 4.dp),
+            .padding(bottom = 4.dp)
+            .heightIn(min = ToolsMinHeight)
+            .layout { measurable, constraints ->
+                val atLeast = maxOf(constraints.minHeight, tallest[0]).coerceAtMost(constraints.maxHeight)
+                val placeable = measurable.measure(constraints.copy(minHeight = atLeast))
+                tallest[0] = placeable.height
+                layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+            },
     ) {
         when {
             state.panel == EditorPanel.SPEED && clip != null -> SpeedPanel(
@@ -1106,7 +1149,12 @@ private fun BottomTools(
                 label = stringResource(R.string.voice_label, project.voiceOvers.indexOf(voice) + 1),
                 actions = actions.voicePanel,
             )
-            overlay != null -> OverlayPanel(overlay, OverlayContext.Video(project, playheadUs), actions.overlayPanel)
+            overlay != null -> OverlayPanel(
+                overlay,
+                OverlayContext.Video(project, playheadUs, isPlaying),
+                actions.overlayPanel,
+                typingWords = typingWords,
+            )
             else -> EditorToolbar(state, actions.tools)
         }
     }

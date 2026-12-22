@@ -27,6 +27,7 @@ import io.github.sophanitkeo.editingapp.core.model.RouteStyle
 import io.github.sophanitkeo.editingapp.core.model.Sport
 import io.github.sophanitkeo.editingapp.core.model.SportIcon
 import io.github.sophanitkeo.editingapp.core.model.StatField
+import io.github.sophanitkeo.editingapp.core.model.TextOverlay
 import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.photo.ImageLayers
@@ -39,6 +40,8 @@ import io.github.sophanitkeo.editingapp.core.photo.PhotoTemplate
 import io.github.sophanitkeo.editingapp.core.photo.PhotoTemplates
 import io.github.sophanitkeo.editingapp.core.photo.TemplateWords
 import io.github.sophanitkeo.editingapp.core.sports.SportDefaults
+import io.github.sophanitkeo.editingapp.core.template.TextPreset
+import io.github.sophanitkeo.editingapp.core.template.TextPresets
 import io.github.sophanitkeo.editingapp.core.timeline.History
 import io.github.sophanitkeo.editingapp.data.ProbedMedia
 import io.github.sophanitkeo.editingapp.data.ProjectFactory
@@ -686,6 +689,12 @@ class PhotoEditorViewModel(
     /** Replaces an overlay with [overlay], which has the same ID: new text, style or settings. One undo step. */
     fun updateOverlay(overlay: OverlayItem) {
         edit { PhotoOverlays.update(it, overlay) }
+    }
+
+    /** Gives the selected text the ready-made look [preset], without its animations. One undo step. */
+    fun pickTextStyle(preset: TextPreset) {
+        val text = _uiState.value.selectedOverlay as? TextOverlay ?: return
+        updateOverlay(TextPresets.apply(text, preset, animated = false))
     }
 
     /** Replaces an overlay with [overlay] as a slider moves: continuous, one undo step per gesture. */

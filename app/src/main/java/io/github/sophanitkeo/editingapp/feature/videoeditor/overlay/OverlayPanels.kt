@@ -9,13 +9,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
-import androidx.compose.material.icons.automirrored.filled.FormatAlignRight
 import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.FormatAlignCenter
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Title
@@ -23,8 +20,6 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconToggleButton
@@ -33,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -42,17 +38,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign as UiTextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.sophanitkeo.editingapp.R
 import io.github.sophanitkeo.editingapp.core.activity.ActivityStats
 import io.github.sophanitkeo.editingapp.core.model.ActivityLink
@@ -61,7 +52,6 @@ import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
 import io.github.sophanitkeo.editingapp.core.model.ClockFormat
 import io.github.sophanitkeo.editingapp.core.model.FinalSetFormat
-import io.github.sophanitkeo.editingapp.core.model.FontId
 import io.github.sophanitkeo.editingapp.core.model.ImageOverlay
 import io.github.sophanitkeo.editingapp.core.model.MatchResult
 import io.github.sophanitkeo.editingapp.core.model.MediaOverlay
@@ -84,11 +74,7 @@ import io.github.sophanitkeo.editingapp.core.model.StatsLayout
 import io.github.sophanitkeo.editingapp.core.model.StatsOverlay
 import io.github.sophanitkeo.editingapp.core.model.StatsSource
 import io.github.sophanitkeo.editingapp.core.model.StickerOverlay
-import io.github.sophanitkeo.editingapp.core.model.TextAlign
-import io.github.sophanitkeo.editingapp.core.model.TextBox
-import io.github.sophanitkeo.editingapp.core.model.TextOutline
 import io.github.sophanitkeo.editingapp.core.model.TextOverlay
-import io.github.sophanitkeo.editingapp.core.model.TextStyle
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.render.OverlayTimeline
@@ -96,17 +82,17 @@ import io.github.sophanitkeo.editingapp.core.render.ScoreState
 import io.github.sophanitkeo.editingapp.core.sports.ScoreTimeline
 import io.github.sophanitkeo.editingapp.core.sports.StatFormatter
 import io.github.sophanitkeo.editingapp.core.sports.StatParser
+import io.github.sophanitkeo.editingapp.core.template.TextPreset
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.ChoiceChip
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.ColorDot
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.ColorSwatches
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.GroupLabel
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.LocalOverlayCopy
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.LocalSharedTab
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.OverlayPanelFrame
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.SharedTab
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.ToolDivider
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.ToolRow
-import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.isLightColor
-import io.github.sophanitkeo.editingapp.render.OverlayFonts
 import io.github.sophanitkeo.editingapp.render.OverlayIcons
 import io.github.sophanitkeo.editingapp.render.OverlayStrings
 import kotlin.math.roundToLong
@@ -119,6 +105,10 @@ class OverlayPanelActions(
     val onChange: (OverlayItem) -> Unit = {},
     val onChangeFinished: () -> Unit = {},
     val onDelete: () -> Unit = {},
+    /** On a video, makes a copy of the selected overlay. */
+    val onDuplicate: () -> Unit = {},
+    /** Gives the selected text a ready-made look: on a video, with its animations. */
+    val onPickTextStyle: (TextPreset) -> Unit = {},
     val onDone: () -> Unit = {},
     val onScorePoint: (Player) -> Unit = {},
     val onUndoPoint: () -> Unit = {},
@@ -148,7 +138,12 @@ sealed interface OverlayContext {
     val activity: ActivityLink? get() = null
 
     /** On a video, scoreboards count points and race clocks are set at [playheadUs]. */
-    class Video(val project: VideoProject, val playheadUs: () -> Long) : OverlayContext {
+    class Video(
+        val project: VideoProject,
+        val playheadUs: () -> Long,
+        /** While the video plays, nothing else moves. */
+        val isPlaying: () -> Boolean = { false },
+    ) : OverlayContext {
         override val sport: Sport get() = project.sport
         override val hasActivity: Boolean get() = project.activity != null
         override val activity: ActivityLink? get() = project.activity
@@ -158,24 +153,59 @@ sealed interface OverlayContext {
     class Photo(override val sport: Sport, override val activity: ActivityLink? = null) : OverlayContext
 }
 
-/** The tools for the selected overlay, shown instead of the tool bar. On a video, every overlay can also be animated. */
+/**
+ * Whether the words of the text overlay [overlayId] are being typed, in the dialog its panel shows then. The panel opens
+ * it, and so does a tap on the text in the preview once it's selected.
+ */
+@Composable
+fun rememberTypingWords(overlayId: String?): MutableState<Boolean> = rememberSaveable(overlayId) { mutableStateOf(false) }
+
+/**
+ * What a tap in the preview does: [onSelect] gets the overlay tapped, or null for none. When that's the [selected] one
+ * already and it's a text, its words can be typed instead.
+ */
+fun selectOrType(
+    selected: OverlayItem?,
+    typingWords: MutableState<Boolean>,
+    onSelect: (String?) -> Unit,
+): (String?) -> Unit = { id ->
+    if (selected is TextOverlay && selected.id == id) typingWords.value = true else onSelect(id)
+}
+
+/**
+ * The tools for the selected overlay, shown instead of the tool bar. On a video, every overlay can also be animated, and
+ * all but scoreboards copied.
+ */
 @Composable
 fun OverlayPanel(
     overlay: OverlayItem,
     context: OverlayContext,
     actions: OverlayPanelActions,
     modifier: Modifier = Modifier,
+    typingWords: MutableState<Boolean> = rememberTypingWords(overlay.id),
 ) {
-    val animate = (context as? OverlayContext.Video)?.let { video ->
-        SharedTab(R.string.panel_tab_animate, key = overlay.id) { MotionTab(overlay, video.playheadUs, actions.motion) }
+    val video = context as? OverlayContext.Video
+    val animate = video?.let {
+        SharedTab(R.string.panel_tab_animate, key = overlay.id) {
+            MotionTab(overlay, it.playheadUs, actions.motion, it.isPlaying)
+        }
     }
-    CompositionLocalProvider(LocalSharedTab provides animate) { PanelFor(overlay, context, actions, modifier) }
+    CompositionLocalProvider(
+        LocalSharedTab provides animate,
+        LocalOverlayCopy provides actions.onDuplicate.takeIf { video != null && overlay !is ScoreboardOverlay },
+    ) { PanelFor(overlay, context, actions, typingWords, modifier) }
 }
 
 @Composable
-private fun PanelFor(overlay: OverlayItem, context: OverlayContext, actions: OverlayPanelActions, modifier: Modifier) {
+private fun PanelFor(
+    overlay: OverlayItem,
+    context: OverlayContext,
+    actions: OverlayPanelActions,
+    typingWords: MutableState<Boolean>,
+    modifier: Modifier,
+) {
     when (overlay) {
-        is TextOverlay -> TextPanel(overlay, actions, modifier)
+        is TextOverlay -> TextPanel(overlay, context, actions, typingWords, modifier)
         is ScoreboardOverlay -> ScoreboardPanel(overlay, context, actions, modifier)
         is StatsOverlay -> StatsPanel(overlay, context.sport, context.hasActivity, actions, modifier)
         is RaceClockOverlay -> when (context) {
@@ -204,114 +234,6 @@ private fun PanelFor(overlay: OverlayItem, context: OverlayContext, actions: Ove
             onDone = actions.onDone,
             modifier = modifier,
         ) {}
-    }
-}
-
-// ---- Text ---------------------------------------------------------------------------------------
-
-@Composable
-private fun TextPanel(overlay: TextOverlay, actions: OverlayPanelActions, modifier: Modifier) {
-    var tab by rememberSaveable(overlay.id) { mutableIntStateOf(0) }
-    var editing by rememberSaveable(overlay.id) { mutableStateOf(false) }
-    val style = overlay.style
-    val update = { newStyle: TextStyle -> actions.onUpdate(overlay.copy(style = newStyle)) }
-    OverlayPanelFrame(
-        tabs = listOf(R.string.panel_tab_text, R.string.panel_tab_font, R.string.panel_tab_color, R.string.panel_tab_style),
-        tab = tab,
-        onTab = { tab = it },
-        onDelete = actions.onDelete,
-        onDone = actions.onDone,
-        modifier = modifier,
-    ) {
-        when (tab) {
-            0 -> ToolRow {
-                AssistChip(
-                    onClick = { editing = true },
-                    label = { Text(overlay.text, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = stringResource(R.string.action_edit_text)) },
-                    modifier = Modifier.widthIn(max = 320.dp),
-                )
-            }
-            1 -> ToolRow {
-                FontId.entries.forEach { font ->
-                    FontChip(font, selected = style.font == font) { update(style.copy(font = font)) }
-                }
-            }
-            2 -> ToolRow { ColorSwatches(style.color, onPick = { update(style.copy(color = it, outline = style.outline?.let { o -> o.copy(color = outlineFor(it)) })) }) }
-            else -> ToolRow {
-                ChoiceChip(style.shadow, R.string.text_style_shadow) { update(style.copy(shadow = !style.shadow)) }
-                ChoiceChip(style.outline != null, R.string.text_style_outline) {
-                    update(style.copy(outline = if (style.outline == null) TextOutline(color = outlineFor(style.color)) else null))
-                }
-                ChoiceChip(style.box != null, R.string.text_style_box) {
-                    update(style.copy(box = if (style.box == null) TextBox() else null))
-                }
-                ChoiceChip(style.allCaps, R.string.text_style_caps) { update(style.copy(allCaps = !style.allCaps)) }
-                ToolDivider()
-                AlignButton(style, TextAlign.START, Icons.AutoMirrored.Filled.FormatAlignLeft, R.string.text_align_start, update)
-                AlignButton(style, TextAlign.CENTER, Icons.Filled.FormatAlignCenter, R.string.text_align_center, update)
-                AlignButton(style, TextAlign.END, Icons.AutoMirrored.Filled.FormatAlignRight, R.string.text_align_end, update)
-            }
-        }
-    }
-    if (editing) {
-        TextInputDialog(
-            title = R.string.dialog_edit_text,
-            initial = overlay.text,
-            confirm = R.string.action_save,
-            onConfirm = {
-                actions.onUpdate(overlay.copy(text = it.trim()))
-                editing = false
-            },
-            onDismiss = { editing = false },
-            hint = R.string.dialog_text_hint,
-            singleLine = false,
-        )
-    }
-}
-
-/** An outline that stands out from the text: dark around light text, light around dark text. */
-private fun outlineFor(textColor: Rgba): Rgba = if (textColor.isLightColor) Rgba.BLACK else Rgba.WHITE
-
-@Composable
-private fun FontChip(font: FontId, selected: Boolean, onClick: () -> Unit) {
-    val family = remember(font) { OverlayFonts.resourceOf(font)?.let { FontFamily(Font(it)) } ?: FontFamily.Default }
-    val name = FONT_NAMES[font] ?: stringResource(R.string.font_system)
-    FilterChip(
-        selected = selected,
-        onClick = onClick,
-        label = {
-            Text(
-                name,
-                fontFamily = family,
-                fontWeight = if (font == FontId.SYSTEM) FontWeight.Bold else null,
-                fontSize = 16.sp,
-            )
-        },
-        colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = MaterialTheme.colorScheme.primary,
-            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-        ),
-    )
-}
-
-/** Font names are names, the same in every language; the phone's own font is described instead. */
-private val FONT_NAMES = mapOf(
-    FontId.BEBAS_NEUE to "Bebas Neue",
-    FontId.OSWALD to "Oswald",
-    FontId.ANTON to "Anton",
-    FontId.TEKO to "Teko",
-    FontId.BARLOW_CONDENSED to "Barlow",
-)
-
-@Composable
-private fun AlignButton(style: TextStyle, align: TextAlign, icon: ImageVector, label: Int, update: (TextStyle) -> Unit) {
-    IconToggleButton(checked = style.align == align, onCheckedChange = { update(style.copy(align = align)) }) {
-        Icon(
-            icon,
-            contentDescription = stringResource(label),
-            tint = if (style.align == align) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 

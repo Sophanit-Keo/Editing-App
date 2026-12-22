@@ -48,6 +48,8 @@ import io.github.sophanitkeo.editingapp.core.photo.PhotoTemplate
 import io.github.sophanitkeo.editingapp.core.photo.PhotoTemplates
 import io.github.sophanitkeo.editingapp.core.photo.TemplateWords
 import io.github.sophanitkeo.editingapp.core.store.ProjectStore
+import io.github.sophanitkeo.editingapp.core.template.TextPreset
+import io.github.sophanitkeo.editingapp.core.template.TextPresets
 import io.github.sophanitkeo.editingapp.data.ActivityStore
 import io.github.sophanitkeo.editingapp.data.ProbedMedia
 import io.github.sophanitkeo.editingapp.data.ProjectFactory
@@ -578,6 +580,24 @@ class PhotoEditorViewModelTest {
         vm.undo()
         assertEquals(3, vm.overlays.size)
         assertEquals(PhotoTemplate.ACTIVITY_STATS, vm.uiState.value.template)
+    }
+
+    @Test
+    fun `a ready-made text style changes how a text looks in one step, and doesn't move it`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.addText("FINISHER")
+        val plain = vm.overlays.single() as TextOverlay
+
+        vm.pickTextStyle(TextPreset.GOLD)
+
+        val gold = vm.overlays.single() as TextOverlay
+        assertEquals(TextPreset.GOLD, TextPresets.presetOf(gold, animated = false))
+        assertEquals(plain, gold.copy(style = plain.style))
+        vm.undo()
+        assertEquals(plain, vm.overlays.single())
+        vm.selectOverlay(null)
+        vm.pickTextStyle(TextPreset.GOLD)
+        assertEquals(plain, vm.overlays.single())
     }
 
     @Test

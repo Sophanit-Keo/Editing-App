@@ -1,21 +1,36 @@
 package io.github.sophanitkeo.editingapp.feature.videoeditor.overlay
 
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.sophanitkeo.editingapp.core.activity.ActivityStats
 import io.github.sophanitkeo.editingapp.core.model.ActivityLink
 import io.github.sophanitkeo.editingapp.core.model.ActivitySummary
+import io.github.sophanitkeo.editingapp.core.model.Animation
+import io.github.sophanitkeo.editingapp.core.model.AnimationKind
 import io.github.sophanitkeo.editingapp.core.model.Clip
 import io.github.sophanitkeo.editingapp.core.model.ClockFormat
 import io.github.sophanitkeo.editingapp.core.model.Competitor
+import io.github.sophanitkeo.editingapp.core.model.FontId
+import io.github.sophanitkeo.editingapp.core.model.Motion
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
 import io.github.sophanitkeo.editingapp.core.model.RouteStickerOverlay
@@ -28,9 +43,13 @@ import io.github.sophanitkeo.editingapp.core.model.StatField
 import io.github.sophanitkeo.editingapp.core.model.StatType
 import io.github.sophanitkeo.editingapp.core.model.StatsOverlay
 import io.github.sophanitkeo.editingapp.core.model.TextOverlay
+import io.github.sophanitkeo.editingapp.core.model.TextStyle
 import io.github.sophanitkeo.editingapp.core.model.UnitSystem
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.photo.PhotoOverlays
+import io.github.sophanitkeo.editingapp.core.template.TextFade
+import io.github.sophanitkeo.editingapp.core.template.TextPreset
+import io.github.sophanitkeo.editingapp.core.template.TextPresets
 import io.github.sophanitkeo.editingapp.ui.theme.EditingAppTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -58,16 +77,42 @@ class OverlayPanelsTest {
         sport = Sport.RUNNING,
         clips = listOf(Clip.video("a", "content://media/a", 10_000_000)),
     )
+    private val context = ApplicationProvider.getApplicationContext<Context>()
     private val updates = mutableListOf<OverlayItem>()
     private val clockTimes = mutableListOf<Long>()
+
+    private val pickedStyles = mutableListOf<TextPreset>()
 
     private fun show(overlay: OverlayItem) {
         compose.setContent {
             EditingAppTheme {
                 OverlayPanel(
                     overlay = overlay,
-                    context = OverlayContext.Video(project.copy(overlays = listOf(overlay))) { 2_000_000L },
-                    actions = OverlayPanelActions(onUpdate = { updates += it }, onSetClock = { clockTimes += it }),
+                    context = OverlayContext.Video(project.copy(overlays = listOf(overlay)), { 2_000_000L }),
+                    actions = OverlayPanelActions(
+                        onUpdate = { updates += it },
+                        onSetClock = { clockTimes += it },
+                        onPickTextStyle = { pickedStyles += it },
+                    ),
+                )
+            }
+        }
+    }
+
+    /** The overlay of [show], as if its last update had been put in the project. */
+    private fun showUpdated(overlay: OverlayItem) {
+        var shown by mutableStateOf(overlay)
+        compose.setContent {
+            EditingAppTheme {
+                OverlayPanel(
+                    overlay = shown,
+                    context = OverlayContext.Video(project.copy(overlays = listOf(shown)), { 2_000_000L }),
+                    actions = OverlayPanelActions(
+                        onUpdate = {
+                            updates += it
+                            shown = it
+                        },
+                    ),
                 )
             }
         }
@@ -181,7 +226,7 @@ class OverlayPanelsTest {
     fun `text is edited, blank text is refused, and outlines stand out`() {
         show(TextOverlay("t", 0, 3_000_000, text = "GO"))
 
-        compose.onNodeWithText("GO").performClick()
+        compose.onNodeWithContentDescription("Edit text").performClick()
         type("   ")
         compose.onNodeWithText("Save").performClick()
         assertTrue(updates.isEmpty())
@@ -189,11 +234,87 @@ class OverlayPanelsTest {
         compose.onNodeWithText("Save").performClick()
         assertEquals("FINAL LAP", (updates.single() as TextOverlay).text)
 
-        compose.onNodeWithText("Style").performClick()
+        compose.onNodeWithText("Format").performScrollTo().performClick()
         compose.onNodeWithText("Outline").performClick()
         // White text gets a black outline.
         assertEquals(Rgba.BLACK, (updates.last() as TextOverlay).style.outline?.color)
         assertNull((updates.first() as TextOverlay).style.outline)
+    }
+
+    @Test
+    fun `a text's look is picked from tiles, and the one it has starts in view`() {
+        val gold = TextPresets.apply(TextOverlay("t", 0, 3_000_000, text = "GO"), TextPreset.GOLD, animated = true)
+        show(gold)
+
+        compose.onNodeWithContentDescription("Gold").assertIsDisplayed().assertIsSelected()
+        for (preset in TextPreset.entries) {
+            val name = context.getString(textPresetLabel(preset))
+            compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription(name))
+            compose.onNodeWithContentDescription(name).performClick()
+        }
+        assertEquals(TextPreset.entries, pickedStyles)
+        assertTrue("the editor puts it on the text, and plays it", updates.isEmpty())
+        // The words can be edited from anywhere in the row.
+        compose.onNodeWithContentDescription("Edit text").assertIsDisplayed()
+    }
+
+    @Test
+    fun `once anything about a text's look is changed, no tile is chosen`() {
+        val text = TextPresets.apply(TextOverlay("t", 0, 3_000_000, text = "GO"), TextPreset.PLAIN, animated = true)
+        show(text.copy(motion = Motion(enter = Animation(AnimationKind.WIPE))))
+
+        compose.onNodeWithContentDescription("Plain").assertIsDisplayed().assertIsNotSelected()
+    }
+
+    @Test
+    fun `a text takes one color or fades between two, and its glow goes along`() {
+        showUpdated(TextOverlay("t", 0, 3_000_000, text = "GO"))
+        val style = { (updates.last() as TextOverlay).style }
+
+        compose.onNodeWithText("Format").performScrollTo().performClick()
+        compose.onNodeWithText("Glow").performScrollTo().performClick()
+        assertEquals(Rgba.WHITE, style().glow)
+
+        compose.onNodeWithText("Color").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("White").assertIsSelected()
+        compose.onNodeWithContentDescription("Gold gradient").performScrollTo().performClick().assertIsSelected()
+        assertEquals(TextFade.GOLD, TextFade(style().color, style().gradient!!))
+        assertEquals(TextFade.GOLD.bottom, style().glow)
+        compose.onNodeWithContentDescription("White").assertIsNotSelected()
+
+        compose.onNodeWithContentDescription("Blue").performScrollTo().performClick().assertIsSelected()
+        assertEquals(TextStyle(color = Rgba.COURT_BLUE, glow = Rgba.COURT_BLUE), style())
+        compose.onNodeWithContentDescription("Gold gradient").assertIsNotSelected()
+
+        compose.onNodeWithText("Format").performScrollTo().performClick()
+        compose.onNodeWithText("Glow").performScrollTo().performClick()
+        assertEquals(TextStyle(color = Rgba.COURT_BLUE), style())
+    }
+
+    @Test
+    fun `a text's tabs are the ones that are tapped, with Animate among them only on a video`() {
+        showUpdated(TextOverlay("t", 0, 3_000_000, text = "GO"))
+
+        compose.onNodeWithText("Animate").performClick()
+        compose.onNodeWithText("Loop").assertIsDisplayed()
+        compose.onNodeWithText("Font").performScrollTo().performClick()
+        compose.onNodeWithText("Loop").assertDoesNotExist()
+        compose.onNodeWithText("Anton").performScrollTo().performClick()
+        assertEquals(FontId.ANTON, (updates.last() as TextOverlay).style.font)
+        compose.onNodeWithText("Styles").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Edit text").assertIsDisplayed()
+    }
+
+    @Test
+    fun `on a photo, a text has ready-made looks too, but nothing to animate`() {
+        showOnPhoto(TextPresets.apply(TextOverlay("t", 0, 1, text = "GO"), TextPreset.NEON, animated = false))
+
+        compose.onNodeWithContentDescription("Neon").assertIsDisplayed().assertIsSelected()
+        compose.onNodeWithContentDescription("Slam").performClick()
+        assertEquals(listOf(TextPreset.SLAM), pickedStyles)
+        compose.onNodeWithText("Animate").assertDoesNotExist()
+        compose.onNodeWithText("Font").performScrollTo().performClick()
+        compose.onNodeWithText("Oswald").assertIsDisplayed()
     }
 
     /** A run with a route, a heart rate and a climb, but no power meter or cadence. */
@@ -213,7 +334,7 @@ class OverlayPanelsTest {
                 OverlayPanel(
                     overlay = overlay,
                     context = OverlayContext.Photo(Sport.RUNNING, run),
-                    actions = OverlayPanelActions(onUpdate = { updates += it }),
+                    actions = OverlayPanelActions(onUpdate = { updates += it }, onPickTextStyle = { pickedStyles += it }),
                 )
             }
         }

@@ -66,9 +66,21 @@ object OverlayBarColors {
 @Composable
 fun rememberOverlayBars(project: VideoProject, missingMedia: Set<String> = emptySet()): List<OverlayBar> {
     val resources = LocalResources.current
-    return remember(project.overlays, project.scoreEvents, project.clips, missingMedia, resources) {
-        overlayBars(project, resources, missingMedia)
-    }
+    // Overlays moved in the preview, or changed in their panel, mostly have the same bars as before.
+    return rememberEqual(
+        remember(project.overlays, project.scoreEvents, project.clips, missingMedia, resources) {
+            overlayBars(project, resources, missingMedia)
+        },
+    )
+}
+
+/** [value], or the equal one from before: what's given the same list as before can be left as it is on screen. */
+@Composable
+internal fun <T : Any> rememberEqual(value: T): T {
+    val kept = remember { arrayOf<Any>(value) }
+    if (kept[0] != value) kept[0] = value
+    @Suppress("UNCHECKED_CAST")
+    return kept[0] as T
 }
 
 fun overlayBars(project: VideoProject, resources: Resources, missingMedia: Set<String> = emptySet()): List<OverlayBar> {

@@ -47,6 +47,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -103,6 +104,8 @@ import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayPanel
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.OverlayPlacer
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.StickerSheetContent
 import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.TextInputDialog
+import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.rememberTypingWords
+import io.github.sophanitkeo.editingapp.feature.videoeditor.overlay.selectOrType
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.LookPanel
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.LookPanelActions
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.LookThumbnail
@@ -356,6 +359,7 @@ fun PhotoEditorScreen(projectId: String, onBack: () -> Unit) {
             onTransformOverlayEnd = viewModel::finishContinuousEdit,
             overlayPanel = OverlayPanelActions(
                 onUpdate = viewModel::updateOverlay,
+                onPickTextStyle = viewModel::pickTextStyle,
                 onDelete = viewModel::deleteSelectedOverlay,
                 onDone = { viewModel.selectOverlay(null) },
             ),
@@ -495,6 +499,7 @@ fun PhotoEditorContent(
                     .padding(padding),
             ) {
                 val croppedLayer = (state.selectedOverlay as? ImageOverlay)?.takeIf { state.panel == PhotoPanel.LAYER_CROP }
+                val typingWords = rememberTypingWords(state.selectedOverlayId)
                 if (croppedLayer != null) {
                     LayerCropArea(
                         layer = croppedLayer,
@@ -513,12 +518,13 @@ fun PhotoEditorContent(
                         overlayRenderer = overlayRenderer,
                         picturesVersion = layers.version,
                         actions = actions,
+                        typingWords = typingWords,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
                     )
                 }
-                BottomTools(state, project, preview, overlayRenderer, layers, actions)
+                BottomTools(state, project, preview, overlayRenderer, layers, actions, typingWords)
             }
         }
     }
@@ -537,6 +543,7 @@ private fun PhotoArea(
     overlayRenderer: OverlayRenderer?,
     picturesVersion: Int,
     actions: PhotoEditorActions,
+    typingWords: MutableState<Boolean>,
     modifier: Modifier = Modifier,
 ) {
     val cropping = state.panel == PhotoPanel.CROP
@@ -579,7 +586,7 @@ private fun PhotoArea(
                     selectedOverlayId = state.selectedOverlayId,
                     renderer = overlayRenderer,
                     enabled = true,
-                    onSelect = actions.onSelectOverlay,
+                    onSelect = selectOrType(state.selectedOverlay, typingWords, actions.onSelectOverlay),
                     onTransform = actions.onTransformOverlay,
                     onTransformEnd = actions.onTransformOverlayEnd,
                     modifier = Modifier.fillMaxSize(),
@@ -709,6 +716,7 @@ private fun BottomTools(
     overlayRenderer: OverlayRenderer?,
     layers: LayerPreviews,
     actions: PhotoEditorActions,
+    typingWords: MutableState<Boolean>,
 ) {
     val overlay = state.selectedOverlay
     Box(
@@ -750,7 +758,12 @@ private fun BottomTools(
                 unreadable = overlay.id in layers.unreadable,
                 actions = actions.imageLayerPanel,
             )
-            overlay != null -> OverlayPanel(overlay, OverlayContext.Photo(project.sport, project.activity), actions.overlayPanel)
+            overlay != null -> OverlayPanel(
+                overlay,
+                OverlayContext.Photo(project.sport, project.activity),
+                actions.overlayPanel,
+                typingWords = typingWords,
+            )
             else -> PhotoToolbar(actions.tools)
         }
     }

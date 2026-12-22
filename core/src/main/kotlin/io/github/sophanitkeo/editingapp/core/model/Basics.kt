@@ -40,6 +40,9 @@ value class Rgba(val argb: Int) {
     val green: Int get() = (argb shr 8) and 0xFF
     val blue: Int get() = argb and 0xFF
 
+    /** Whether dark marks read better than light ones on it. */
+    val isLight: Boolean get() = 0.2126f * red + 0.7152f * green + 0.0722f * blue > 150f
+
     fun withAlpha(alpha: Int): Rgba = Rgba((argb and 0x00FFFFFF) or ((alpha and 0xFF) shl 24))
 
     fun toHex(): String = "#%08X".format(argb)

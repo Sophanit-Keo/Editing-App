@@ -27,6 +27,7 @@ import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
 import io.github.sophanitkeo.editingapp.core.model.RouteStyle
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
 import io.github.sophanitkeo.editingapp.core.model.SportIcon
+import io.github.sophanitkeo.editingapp.core.model.TextOverlay
 import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.Transition
 import io.github.sophanitkeo.editingapp.core.model.TransitionType
@@ -41,6 +42,8 @@ import io.github.sophanitkeo.editingapp.core.render.TransitionMath
 import io.github.sophanitkeo.editingapp.core.sports.RaceClock
 import io.github.sophanitkeo.editingapp.core.sports.ScoreTimeline
 import io.github.sophanitkeo.editingapp.core.sports.SportDefaults
+import io.github.sophanitkeo.editingapp.core.template.TextPreset
+import io.github.sophanitkeo.editingapp.core.template.TextPresets
 import io.github.sophanitkeo.editingapp.core.timeline.ClipKeyEdits
 import io.github.sophanitkeo.editingapp.core.timeline.FramingPreset
 import io.github.sophanitkeo.editingapp.core.timeline.History
@@ -1231,8 +1234,7 @@ class VideoEditorViewModel(
             }
         }
         if (overlay != null && showAtPlayhead && !overlay.isVisibleAt(_playheadUs.value)) {
-            val (enterUs, _) = OverlayMotion.fittedLengths(overlay.motion, overlay.endUs - overlay.startUs)
-            val shownUs = (overlay.startUs + enterUs).coerceAtMost(overlay.endUs - 1).coerceAtLeast(overlay.startUs)
+            val shownUs = OverlayMotion.settledAtUs(overlay)
             _playheadUs.value = shownUs
             preview.seekTo(shownUs)
         }
@@ -1288,6 +1290,13 @@ class VideoEditorViewModel(
         edit { VideoEdits.updateOverlay(it, overlay) }
     }
 
+    /** Gives the selected text the ready-made look [preset], animations and all: one undo step. The preview plays it. */
+    fun pickTextStyle(preset: TextPreset) {
+        val text = _uiState.value.selectedOverlay as? TextOverlay ?: return
+        updateOverlay(TextPresets.apply(text, preset, animated = true))
+        playEntrance()
+    }
+
     /** Like [updateOverlay], as a slider moves: continuous, one undo step per gesture, until [finishContinuousEdit]. */
     fun changeOverlay(overlay: OverlayItem) {
         editContinuously { VideoEdits.updateOverlay(it, overlay) }
@@ -1313,6 +1322,13 @@ class VideoEditorViewModel(
     /** Changes when an overlay shows, as a finger drags its ends on the timeline. Continuous. */
     fun setOverlayTiming(overlayId: String, startUs: Long, endUs: Long) {
         editContinuously { VideoEdits.setOverlayTiming(it, overlayId, startUs, endUs) }
+    }
+
+    /** Adds a copy of the selected overlay, a little beside it, and selects the copy. One undo step. */
+    fun duplicateSelectedOverlay() {
+        val overlayId = _uiState.value.selectedOverlayId ?: return
+        val newId = factory.id()
+        if (edit { VideoEdits.duplicateOverlay(it, overlayId, newId) }) selectOverlay(newId)
     }
 
     fun deleteSelectedOverlay() {
@@ -1462,24 +1478,33 @@ class VideoEditorViewModel(
      */
     private fun playAnimation(entering: Boolean) {
         val overlay = _uiState.value.selectedOverlay ?: return
-        val (enterUs, exitUs) = OverlayMotion.fittedLengths(overlay.motion, overlay.endUs - overlay.startUs)
         if (entering) {
-            val settledUs = (overlay.startUs + enterUs).coerceAtMost(overlay.endUs - 1)
+            val settledUs = OverlayMotion.settledAtUs(overlay)
             playRange(overlay.startUs, settledUs, thenUs = settledUs)
         } else {
+            val (_, exitUs) = OverlayMotion.fittedLengths(overlay.motion, overlay.endUs - overlay.startUs)
             val leavingUs = overlay.endUs - exitUs
             val fromUs = (leavingUs - ANIMATION_LEAD_US).coerceAtLeast(overlay.startUs)
             playRange(fromUs, overlay.endUs - 1, thenUs = leavingUs.coerceAtLeast(overlay.startUs))
         }
     }
 
-    /** Plays two rounds of the selected overlay's repeating movement from the playhead, then goes back. */
+    /** Plays the selected overlay's repeating movement from the playhead until it has shown all it does, then goes back. */
     private fun playLoop() {
         val overlay = _uiState.value.selectedOverlay ?: return
-        val loop = overlay.motion.loop ?: return
+        val shownUs = OverlayMotion.loopShownUs(overlay)
+        if (shownUs == 0L) return
         val fromUs = _playheadUs.value.coerceIn(overlay.startUs, overlay.endUs - 1)
-        val roundUs = (loop.kind.periodUs / loop.speed).toLong()
-        playRange(fromUs, (fromUs + 2 * roundUs).coerceAtMost(overlay.endUs - 1), thenUs = fromUs)
+        playRange(fromUs, (fromUs + shownUs).coerceAtMost(overlay.endUs - 1), thenUs = fromUs)
+    }
+
+    /** Plays the selected overlay coming in, then its repeating movement, and goes back to where it's all there. */
+    private fun playEntrance() {
+        val overlay = _uiState.value.selectedOverlay ?: return
+        val settledUs = OverlayMotion.settledAtUs(overlay)
+        val shownUs = OverlayMotion.loopShownUs(overlay)
+        if (settledUs == overlay.startUs && shownUs == 0L) return
+        playRange(overlay.startUs, (settledUs + shownUs).coerceAtMost(overlay.endUs - 1), thenUs = settledUs)
     }
 
     /** Plays from [fromUs] to [untilUs], then pauses and puts the playhead at [thenUs]. */

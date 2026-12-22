@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
@@ -76,6 +77,8 @@ import io.github.sophanitkeo.editingapp.core.model.Transition
 import io.github.sophanitkeo.editingapp.core.model.TransitionType
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.core.model.VoiceOver
+import io.github.sophanitkeo.editingapp.core.template.TextPreset
+import io.github.sophanitkeo.editingapp.core.template.TextPresets
 import io.github.sophanitkeo.editingapp.core.timeline.ClipKeyEdits
 import io.github.sophanitkeo.editingapp.core.timeline.FramingPreset
 import io.github.sophanitkeo.editingapp.core.timeline.SpeedRampPreset
@@ -273,6 +276,16 @@ class VideoEditorScreenshotTest {
         show(VideoEditorUiState(loading = false, project = withOverlays, selectedOverlayId = "text"), overlayRenderer = renderer)
         compose.onNodeWithText("Font").performClick()
         compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_text_font.png")
+    }
+
+    @Test
+    fun textStyles() {
+        val styled = withOverlays.copy(
+            overlays = withOverlays.overlays.map { if (it is TextOverlay) TextPresets.apply(it, TextPreset.FIRE, animated = true) else it },
+        )
+        show(VideoEditorUiState(loading = false, project = styled, selectedOverlayId = "text"), overlayRenderer = renderer)
+        compose.onNodeWithContentDescription("Fire").assertIsSelected()
+        compose.onRoot().captureRoboImage("src/test/screenshots/video_editor_text_styles.png")
     }
 
     /** MATCH POINT pops in, then rises and grows into place over its first 1.5 s. */

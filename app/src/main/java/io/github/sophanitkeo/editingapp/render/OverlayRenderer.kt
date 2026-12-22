@@ -28,6 +28,7 @@ import io.github.sophanitkeo.editingapp.core.render.SceneItem
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -50,25 +51,29 @@ internal interface ItemLayout {
 
     fun draw(canvas: Canvas)
 
-    /** Draws the part of it that has appeared, [reveal] from 0 to 1: text types itself in; the rest shows whole. */
-    fun draw(canvas: Canvas, reveal: Float) = draw(canvas)
+    /** Draws it as [pose] has it: text can type itself in, or move its letters; the rest shows whole. */
+    fun draw(canvas: Canvas, pose: OverlayPose) = draw(canvas)
+
+    /** How far past its box it draws as [pose] has it, if that's further than the usual soft shadows. */
+    fun reach(pose: OverlayPose): Float = 0f
 }
 
 /** [layout] at half strength: an overlay with nothing to show yet, drawn only where it can be found and edited. */
 internal class FadedLayout(private val layout: ItemLayout, private val unit: Float) : ItemLayout by layout {
-    override fun draw(canvas: Canvas) = draw(canvas, 1f)
+    override fun draw(canvas: Canvas) = draw(canvas, STILL)
 
-    override fun draw(canvas: Canvas, reveal: Float) {
+    override fun draw(canvas: Canvas, pose: OverlayPose) {
         // A little room around the box, for shadows.
         val right = layout.boxWidth / 2f + 2 * unit
         val bottom = layout.boxHeight / 2f + 2 * unit
         val save = canvas.saveLayerAlpha(-right, -bottom, right, bottom, ALPHA)
-        layout.draw(canvas, reveal)
+        layout.draw(canvas, pose)
         canvas.restoreToCount(save)
     }
 
     private companion object {
         const val ALPHA = 128
+        val STILL = OverlayPose(Transform())
     }
 }
 
@@ -103,8 +108,16 @@ class OverlayRenderer(
             // Animations can take an overlay down to nothing: there's nothing to draw then.
             if (pose.opacity <= 0f || pose.transform.scale <= 0f) return@forEach
             // Video and photo layers are drawn under the overlays, by the player or the export's compositor.
-            layout(item, scene.sport, target)?.takeUnless { it is MediaLayout }?.let { drawAt(canvas, it, pose, target) }
+            layout(item, scene.sport, target)?.takeUnless { it is MediaLayout }?.let {
+                drawAt(canvas, it, pose, target, gliding = item.overlay is TextOverlay && isOnItsWay(item))
+            }
         }
+    }
+
+    /** Whether [item] is on its way somewhere, rather than where it was put or where one of its keyframes has it. */
+    private fun isOnItsWay(item: SceneItem): Boolean {
+        val at = item.pose.transform
+        return at != item.overlay.transform && item.overlay.motion.keyframes.none { it.transform == at }
     }
 
     /** [item]'s size before its transform is applied, in pixels, or null when it draws nothing. */
@@ -152,20 +165,28 @@ class OverlayRenderer(
     private fun drawAt(canvas: Canvas, layout: ItemLayout, transform: Transform, target: OverlayTarget) =
         drawAt(canvas, layout, OverlayPose(transform), target)
 
-    private fun drawAt(canvas: Canvas, layout: ItemLayout, pose: OverlayPose, target: OverlayTarget) {
+    /** With [gliding], letters move smoothly however slowly they go: see [GLIDING_DEGREES]. */
+    private fun drawAt(
+        canvas: Canvas,
+        layout: ItemLayout,
+        pose: OverlayPose,
+        target: OverlayTarget,
+        gliding: Boolean = false,
+    ) {
         val transform = pose.transform
         canvas.withSave {
             translate(transform.centerX * target.width, transform.centerY * target.height)
-            rotate(transform.rotationDegrees)
+            rotate(transform.rotationDegrees + if (gliding) GLIDING_DEGREES else 0f)
             scale(transform.scale, transform.scale)
             if (pose.opacity >= 1f) {
-                layout.draw(this, pose.reveal)
+                layout.draw(this, pose)
             } else {
-                // Some room around the box, for shadows.
-                val right = layout.boxWidth / 2f + LAYER_MARGIN * target.unit
-                val bottom = layout.boxHeight / 2f + LAYER_MARGIN * target.unit
+                // Some room around the box, for shadows and for letters on their way.
+                val margin = max(LAYER_MARGIN * target.unit, layout.reach(pose))
+                val right = layout.boxWidth / 2f + margin
+                val bottom = layout.boxHeight / 2f + margin
                 val save = saveLayerAlpha(-right, -bottom, right, bottom, (pose.opacity * 255).roundToInt())
-                layout.draw(this, pose.reveal)
+                layout.draw(this, pose)
                 restoreToCount(save)
             }
         }
@@ -247,9 +268,6 @@ internal class LayoutKit(val target: OverlayTarget, private val fonts: OverlayFo
 
     fun fillPaint(color: Rgba): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color.argb }
 }
-
-/** Light enough that dark ink reads best on it. */
-internal val Rgba.isLight: Boolean get() = 0.2126f * red + 0.7152f * green + 0.0722f * blue > 150f
 
 /** Ink that reads on this color: near-black on light colors, white on dark ones. */
 internal val Rgba.ink: Rgba get() = if (isLight) Rgba.NIGHT else Rgba.WHITE

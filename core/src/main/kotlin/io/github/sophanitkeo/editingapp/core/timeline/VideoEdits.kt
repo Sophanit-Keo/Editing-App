@@ -2,10 +2,12 @@ package io.github.sophanitkeo.editingapp.core.timeline
 
 import io.github.sophanitkeo.editingapp.core.activity.ActivitySync
 import io.github.sophanitkeo.editingapp.core.model.Badge
+import io.github.sophanitkeo.editingapp.core.model.BadgeOverlay
 import io.github.sophanitkeo.editingapp.core.model.CanvasSpec
 import io.github.sophanitkeo.editingapp.core.model.Clip
 import io.github.sophanitkeo.editingapp.core.model.ClipTime
 import io.github.sophanitkeo.editingapp.core.model.FrozenFrame
+import io.github.sophanitkeo.editingapp.core.model.ImageOverlay
 import io.github.sophanitkeo.editingapp.core.model.Look
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
 import io.github.sophanitkeo.editingapp.core.model.MediaKind
@@ -14,8 +16,13 @@ import io.github.sophanitkeo.editingapp.core.model.MusicTrack
 import io.github.sophanitkeo.editingapp.core.model.OverlayItem
 import io.github.sophanitkeo.editingapp.core.model.Player
 import io.github.sophanitkeo.editingapp.core.model.RaceClockOverlay
+import io.github.sophanitkeo.editingapp.core.model.RouteOverlay
+import io.github.sophanitkeo.editingapp.core.model.RouteStickerOverlay
 import io.github.sophanitkeo.editingapp.core.model.ScoreEvent
 import io.github.sophanitkeo.editingapp.core.model.ScoreboardOverlay
+import io.github.sophanitkeo.editingapp.core.model.StatsOverlay
+import io.github.sophanitkeo.editingapp.core.model.StickerOverlay
+import io.github.sophanitkeo.editingapp.core.model.TextOverlay
 import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.Transition
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
@@ -40,6 +47,9 @@ object VideoEdits {
     const val MAX_IMAGE_DURATION_US: Long = 60_000_000L
     const val MIN_OVERLAY_DURATION_US: Long = 100_000L
     const val DEFAULT_OVERLAY_DURATION_US: Long = 3_000_000L
+
+    /** How far an overlay's copy is put from it, as a fraction of the canvas height: about a line of new text. */
+    const val COPY_DISTANCE: Float = 0.08f
     const val DEFAULT_REPLAY_LENGTH_US: Long = 3_000_000L
     const val DEFAULT_REPLAY_SPEED: Float = 0.5f
     const val DEFAULT_FREEZE_DURATION_US: Long = 2_000_000L
@@ -339,6 +349,36 @@ object VideoEdits {
     fun moveOverlay(project: VideoProject, overlayId: String, transform: Transform): VideoProject {
         val overlay = project.overlays.find { it.id == overlayId } ?: return project
         return updateOverlay(project, overlay.withTransform(transform))
+    }
+
+    /**
+     * Adds a copy of an overlay on top of the others, looking and moving the same and showing at the same time. It's a
+     * little above or below the first one, on the side with more room, so both can be seen. A scoreboard has no copy:
+     * its points would count twice.
+     */
+    fun duplicateOverlay(project: VideoProject, overlayId: String, newId: String): VideoProject {
+        val overlay = project.overlays.find { it.id == overlayId } ?: return project
+        if (overlay is ScoreboardOverlay) return project
+        val distance = if (overlay.transform.centerY > 0.5f) -COPY_DISTANCE else COPY_DISTANCE
+        fun beside(place: Transform) = place.copy(centerY = (place.centerY + distance).coerceIn(0f, 1f))
+        val motion = overlay.motion
+        val copy = overlay.withId(newId)
+            .withTransform(beside(overlay.transform))
+            .withMotion(motion.copy(keyframes = motion.keyframes.map { it.copy(transform = beside(it.transform)) }))
+        return addOverlay(project, copy)
+    }
+
+    private fun OverlayItem.withId(id: String): OverlayItem = when (this) {
+        is TextOverlay -> copy(id = id)
+        is BadgeOverlay -> copy(id = id)
+        is StickerOverlay -> copy(id = id)
+        is ImageOverlay -> copy(id = id)
+        is MediaOverlay -> copy(id = id)
+        is StatsOverlay -> copy(id = id)
+        is RaceClockOverlay -> copy(id = id)
+        is RouteOverlay -> copy(id = id)
+        is RouteStickerOverlay -> copy(id = id)
+        is ScoreboardOverlay -> copy(id = id)
     }
 
     /** Removes an overlay; removing a scoreboard also removes its score events. */

@@ -1,12 +1,25 @@
 package io.github.sophanitkeo.editingapp.feature.videoeditor.overlay
 
+import android.content.Context
+import androidx.annotation.StringRes
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.sophanitkeo.editingapp.core.model.Animation
 import io.github.sophanitkeo.editingapp.core.model.AnimationKind
@@ -24,6 +37,7 @@ import io.github.sophanitkeo.editingapp.core.model.Transform
 import io.github.sophanitkeo.editingapp.core.model.VideoProject
 import io.github.sophanitkeo.editingapp.ui.theme.EditingAppTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -47,6 +61,7 @@ class MotionTabTest {
     private val text = TextOverlay("t", 0, 4_000_000, text = "GO")
     private val sticker = StickerOverlay("k", 0, 4_000_000, icon = SportIcon.TROPHY)
 
+    private var shown by mutableStateOf<OverlayItem>(text)
     private val animations = mutableListOf<Pair<Boolean, AnimationKind?>>()
     private val lengths = mutableListOf<Pair<Boolean, Long>>()
     private val loops = mutableListOf<LoopKind?>()
@@ -56,6 +71,7 @@ class MotionTabTest {
 
     /** Opens [overlay]'s panel on its Animate tab, with the playhead at [playheadUs]. */
     private fun show(overlay: OverlayItem, playheadUs: Long = 1_000_000) {
+        shown = overlay
         val actions = MotionActions(
             onPickAnimation = { entering, kind -> animations += entering to kind },
             onAnimationLength = { entering, durationUs -> lengths += entering to durationUs },
@@ -69,16 +85,27 @@ class MotionTabTest {
         compose.setContent {
             EditingAppTheme {
                 OverlayPanel(
-                    overlay = overlay,
-                    context = OverlayContext.Video(project.copy(overlays = listOf(overlay))) { playheadUs },
+                    overlay = shown,
+                    context = OverlayContext.Video(project.copy(overlays = listOf(shown)), { playheadUs }),
                     actions = OverlayPanelActions(motion = actions),
                 )
             }
         }
-        compose.onNodeWithText("Animate").performScrollTo().performClick()
+        tap("Animate")
     }
 
     private fun tap(label: String) = compose.onNodeWithText(label).performScrollTo().performClick()
+
+    /** Picks an animation or a movement by its tile. */
+    private fun pick(name: String) = tile(name).performClick()
+
+    /** The tile called [name], in view. */
+    private fun tile(name: String): SemanticsNodeInteraction {
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription(name))
+        return compose.onNodeWithContentDescription(name)
+    }
+
+    private fun nameOf(@StringRes label: Int): String = ApplicationProvider.getApplicationContext<Context>().getString(label)
 
     /** Moves the [index]th slider on screen to [value], as accessibility services do. */
     private fun slide(value: Float, index: Int = 0) {
@@ -93,7 +120,8 @@ class MotionTabTest {
         // The part that's set says what it's set to.
         compose.onNodeWithText("In: Fade").assertExists()
         compose.onNodeWithText("1.2 s").assertExists()
-        tap("Typewriter")
+        compose.onNodeWithContentDescription("Fade").assertIsDisplayed().assertIsSelected()
+        pick("Typewriter")
         // Lengths go in tenths of a second.
         slide(0.74f)
         assertEquals(true to 700_000L, lengths.last())
@@ -101,17 +129,33 @@ class MotionTabTest {
 
         tap("Out")
         compose.onNodeWithText("Length").assertDoesNotExist()
-        tap("Slide down")
-        tap("None")
+        compose.onNodeWithContentDescription("None").assertIsSelected()
+        pick("Slide down")
+        pick("None")
         assertEquals(listOf(true to AnimationKind.TYPEWRITER, false to AnimationKind.SLIDE_DOWN, false to null), animations)
     }
 
     @Test
-    fun `only text types itself in`() {
+    fun `only text moves its letters, and that comes first`() {
         show(sticker)
+        for (kind in AnimationKind.entries) {
+            if (kind.textOnly) {
+                assertThrows("$kind", AssertionError::class.java) { tile(nameOf(animationLabel(kind))) }
+            } else {
+                tile(nameOf(animationLabel(kind))).assertIsDisplayed()
+            }
+        }
+        tap("Loop")
+        assertThrows(AssertionError::class.java) { tile("Wave") }
+        tile("Shake").assertIsDisplayed()
 
-        compose.onNodeWithText("Pop").assertExists()
-        compose.onNodeWithText("Typewriter").assertDoesNotExist()
+        shown = text
+        tap("Animate")
+        compose.onNodeWithContentDescription("Typewriter").assertIsDisplayed()
+        for (kind in AnimationKind.entries) tile(nameOf(animationLabel(kind))).assertIsDisplayed()
+        tap("Loop")
+        compose.onNodeWithContentDescription("Wave").assertIsDisplayed()
+        for (kind in LoopKind.entries) tile(nameOf(loopLabel(kind))).assertIsDisplayed()
     }
 
     @Test
@@ -120,12 +164,13 @@ class MotionTabTest {
 
         tap("Loop: Pulse")
         compose.onNodeWithText("1.5×").assertExists()
-        tap("Shake")
+        compose.onNodeWithContentDescription("Pulse").assertIsSelected()
+        pick("Shake")
         // Speeds go in quarters.
         slide(2.6f)
         assertEquals(2.5f, speeds.last())
         assertTrue(finished > 0)
-        tap("None")
+        pick("None")
         assertEquals(listOf(LoopKind.SHAKE, null), loops)
     }
 

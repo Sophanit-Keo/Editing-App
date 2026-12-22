@@ -42,6 +42,7 @@ import io.github.sophanitkeo.editingapp.core.render.OverlayTimeline
 import io.github.sophanitkeo.editingapp.core.timeline.durationUs
 import io.github.sophanitkeo.editingapp.render.OverlayRenderer
 import io.github.sophanitkeo.editingapp.render.OverlayTarget
+import kotlin.math.min
 
 /** Which middle lines an overlay being dragged has snapped to. */
 private data class Guides(val vertical: Boolean = false, val horizontal: Boolean = false)
@@ -89,7 +90,8 @@ fun OverlayLayer(
  *
  * - Tap an overlay to select it; tap elsewhere to deselect.
  * - Drag an overlay to move it; it snaps to the middle lines.
- * - Pinch and turn with two fingers to scale and turn the selected overlay; turns snap to quarter turns.
+ * - Pull a corner of the selected overlay to scale and turn it round its middle with one finger, or pinch and turn it
+ *   with two; turns snap to quarter turns.
  *
  * Overlays [locked] in place stay where they are: fingers pass through them to what's under them.
  *
@@ -140,11 +142,19 @@ fun OverlayLayer(
                     val hit = hitItem?.overlay
                     val selectedItem = shown.items
                         .firstOrNull { it.overlay.id == state.selectedOverlayId && it.overlay.id !in state.locked }
-                    hitItem?.let { lifts?.press(it, target, origin.value) }
-                    var moving: OverlayItem? = hit
-                    var start: Transform? = hit?.transform
-                    var rotation = hit?.transform?.rotationDegrees ?: 0f
+                    // A corner of the selected overlay's frame comes before what's under it: that's what is drawn on top.
+                    val pulled = selectedItem?.takeIf {
+                        val corners = renderer.corners(it, shown.sport, target) ?: return@takeIf false
+                        val inside = renderer.hitTest(it, shown.sport, target, down.position.x, down.position.y, slop = 0f)
+                        isOnCorner(corners, down.position, inside, reach = CornerReach.toPx())
+                    }
+                    val touched = pulled ?: hitItem
+                    touched?.let { lifts?.press(it, target, origin.value) }
+                    var moving: OverlayItem? = touched?.overlay
+                    var start: Transform? = moving?.transform
+                    var rotation = start?.rotationDegrees ?: 0f
                     var dragging = false
+                    var pull: CornerPull? = null
                     var travelled = Offset.Zero
                     val snapX = 8.dp.toPx() / target.width
                     val snapY = 8.dp.toPx() / target.height
@@ -166,29 +176,46 @@ fun OverlayLayer(
                                 dragging = true
                                 if (current.id != state.selectedOverlayId) state.onSelect(current.id)
                                 lifts?.moveStart(current.id)
+                                if (pulled != null && pressed.size == 1) {
+                                    // Its middle is where it's drawn, which an animation can move from where it's placed.
+                                    val at = pulled.pose.transform
+                                    val middle = Offset(at.centerX * target.width, at.centerY * target.height)
+                                    pull = CornerPull(current.transform, from = pressed[0].previousPosition - middle, middle)
+                                }
                             }
                             if (!dragging) continue
+                            // A second finger turns the pull into a pinch, from where it has got to.
+                            if (pressed.size > 1) pull = null
                             val base = start ?: current.transform
-                            val pan = event.calculatePan()
-                            rotation += event.calculateRotation()
-                            val rawX = base.centerX + pan.x / target.width
-                            val rawY = base.centerY + pan.y / target.height
-                            val next = OverlayPlacement.clamp(
-                                base.copy(
-                                    centerX = rawX,
-                                    centerY = rawY,
-                                    scale = base.scale * event.calculateZoom(),
-                                    rotationDegrees = rotation,
-                                ),
-                            )
-                            // The finger moves the raw position; what's shown snaps to the middle lines.
+                            val pulling = pull
+                            val next = if (pulling != null) {
+                                pulling.to(pressed[0].position)
+                            } else {
+                                val pan = event.calculatePan()
+                                rotation += event.calculateRotation()
+                                OverlayPlacement.clamp(
+                                    base.copy(
+                                        centerX = base.centerX + pan.x / target.width,
+                                        centerY = base.centerY + pan.y / target.height,
+                                        scale = base.scale * event.calculateZoom(),
+                                        rotationDegrees = rotation,
+                                    ),
+                                )
+                            }
+                            if (pulling != null) rotation = next.rotationDegrees
+                            // The finger moves the raw position; what's shown snaps to the middle lines. A corner pulled
+                            // leaves the middle where it is, on a line or not.
                             start = next
                             val snapped = next.copy(
-                                centerX = OverlayPlacement.snapToMiddle(next.centerX, snapX),
-                                centerY = OverlayPlacement.snapToMiddle(next.centerY, snapY),
+                                centerX = if (pulling != null) next.centerX else OverlayPlacement.snapToMiddle(next.centerX, snapX),
+                                centerY = if (pulling != null) next.centerY else OverlayPlacement.snapToMiddle(next.centerY, snapY),
                                 rotationDegrees = OverlayPlacement.snapRotation(next.rotationDegrees),
                             )
-                            val nowGuides = Guides(vertical = snapped.centerX == 0.5f, horizontal = snapped.centerY == 0.5f)
+                            val nowGuides = if (pulling != null) {
+                                Guides()
+                            } else {
+                                Guides(vertical = snapped.centerX == 0.5f, horizontal = snapped.centerY == 0.5f)
+                            }
                             if (nowGuides != guides && (nowGuides.vertical || nowGuides.horizontal)) {
                                 haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
                             }
@@ -229,11 +256,35 @@ private class LayerState(
     val onTransformEnd: () -> Unit,
 )
 
+/** How far outside its frame a corner of the selected overlay can be taken hold of. */
+private val CornerReach = 24.dp
+
+/**
+ * Whether a finger [at] this point is on one of the [corners] of the selected overlay's frame, given as
+ * [OverlayRenderer.corners] does. Outside the frame they reach as far as [reach]; [inside] it no more than a third of
+ * its shorter side, so that a small overlay can still be dragged by its middle.
+ */
+internal fun isOnCorner(corners: FloatArray, at: Offset, inside: Boolean, reach: Float): Boolean {
+    fun corner(index: Int) = Offset(corners[2 * index], corners[2 * index + 1])
+    val shorterSide = min((corner(1) - corner(0)).getDistance(), (corner(2) - corner(1)).getDistance())
+    val within = if (inside) min(reach, shorterSide / 3) else reach
+    return (0 until 4).any { (at - corner(it)).getDistance() <= within }
+}
+
+/** A corner of an overlay placed at [base] being pulled: the finger went down at [from], measured from its [middle]. */
+private class CornerPull(private val base: Transform, private val from: Offset, private val middle: Offset) {
+    /** Where the overlay is with the finger at [position] on the canvas. */
+    fun to(position: Offset): Transform {
+        val now = position - middle
+        return OverlayPlacement.pulled(base, from.x, from.y, now.x, now.y)
+    }
+}
+
 /** The moment to show: at the very end, the last frame's overlays stay rather than vanishing. */
 private fun shownTimeUs(playheadUs: Long, durationUs: Long): Long =
     if (durationUs > 0) playheadUs.coerceIn(0, durationUs - 1) else 0
 
-/** The selected overlay's frame; one locked in place ([movable] false) has a dashed frame and no corners to pull. */
+/** The selected overlay's frame, with corners to pull; one locked in place ([movable] false) has a dashed frame without. */
 private fun DrawScope.drawSelection(corners: FloatArray, color: Color, movable: Boolean = true) {
     val path = Path().apply {
         moveTo(corners[0], corners[1])
@@ -248,8 +299,9 @@ private fun DrawScope.drawSelection(corners: FloatArray, color: Color, movable: 
     if (!movable) return
     for (i in 0 until 4) {
         val center = Offset(corners[2 * i], corners[2 * i + 1])
-        drawCircle(Color.Black.copy(alpha = 0.35f), radius = 5.dp.toPx(), center = center)
-        drawCircle(color, radius = 4.dp.toPx(), center = center)
+        drawCircle(Color.Black.copy(alpha = 0.35f), radius = 7.5.dp.toPx(), center = center)
+        drawCircle(Color.White, radius = 6.5.dp.toPx(), center = center)
+        drawCircle(color, radius = 4.5.dp.toPx(), center = center)
     }
 }
 
