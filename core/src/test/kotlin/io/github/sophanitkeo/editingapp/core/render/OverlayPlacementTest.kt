@@ -56,6 +56,35 @@ class OverlayPlacementTest {
     }
 
     @Test
+    fun `a corner pulled away from the middle grows the overlay, and round it turns the overlay`() {
+        val t = Transform(centerX = 0.4f, centerY = 0.3f, scale = 1.5f, rotationDegrees = 10f)
+        // Twice as far from the middle, in the same direction.
+        assertPlacement(t.copy(scale = 3f), OverlayPlacement.pulled(t, 30f, -40f, 60f, -80f))
+        assertPlacement(t.copy(scale = 0.75f), OverlayPlacement.pulled(t, 30f, -40f, 15f, -20f))
+        // From the right of the middle to under it: a quarter turn clockwise, as pixels count downwards.
+        assertPlacement(t.copy(rotationDegrees = 100f), OverlayPlacement.pulled(t, 50f, 0f, 0f, 50f))
+        // Across the left side, where angles jump from 180° to -180°, a small turn stays small.
+        assertPlacement(t.copy(rotationDegrees = 10f + 11.42f), OverlayPlacement.pulled(t, -50f, 5f, -50f, -5f), tolerance = 0.01f)
+    }
+
+    @Test
+    fun `a pulled corner keeps the scale within limits`() {
+        val t = Transform(scale = 2f)
+        assertEquals(OverlayPlacement.MAX_SCALE, OverlayPlacement.pulled(t, 10f, 0f, 1_000f, 0f).scale)
+        assertEquals(OverlayPlacement.MIN_SCALE, OverlayPlacement.pulled(t, 1_000f, 0f, 10f, 0f).scale)
+        // On the middle itself there's nothing to pull.
+        assertEquals(t, OverlayPlacement.pulled(t, 0f, 0f, 40f, 0f))
+        assertEquals(t, OverlayPlacement.pulled(t, 40f, 0f, 0.5f, 0f))
+    }
+
+    private fun assertPlacement(expected: Transform, actual: Transform, tolerance: Float = 1e-3f) {
+        assertEquals(expected.centerX, actual.centerX)
+        assertEquals(expected.centerY, actual.centerY)
+        assertEquals(expected.scale, actual.scale, tolerance)
+        assertEquals(expected.rotationDegrees, actual.rotationDegrees, tolerance)
+    }
+
+    @Test
     fun `turns snap to quarter turns when close`() {
         assertEquals(0f, OverlayPlacement.snapRotation(3f))
         assertEquals(0f, OverlayPlacement.snapRotation(-3.5f))

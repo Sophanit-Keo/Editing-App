@@ -2,7 +2,9 @@ package io.github.sophanitkeo.editingapp.core.render
 
 import io.github.sophanitkeo.editingapp.core.model.Transform
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -52,6 +54,23 @@ object OverlayPlacement {
         scale = transform.scale.coerceIn(MIN_SCALE, MAX_SCALE),
         rotationDegrees = normalizeDegrees(transform.rotationDegrees),
     )
+
+    /**
+     * [transform] with one of the overlay's corners pulled by a finger: it grows and shrinks as the finger goes away
+     * from its middle and back, and turns round its middle with the finger. The finger went from ([fromX], [fromY]) to
+     * ([toX], [toY]), measured from the overlay's middle, in pixels. Its middle stays where it is.
+     */
+    fun pulled(transform: Transform, fromX: Float, fromY: Float, toX: Float, toY: Float): Transform {
+        val from = hypot(fromX, fromY)
+        val to = hypot(toX, toY)
+        // On the very middle there's no corner to pull, and no direction to turn to.
+        if (from < 1f || to < 1f) return transform
+        val turned = Math.toDegrees((atan2(toY, toX) - atan2(fromY, fromX)).toDouble()).toFloat()
+        return transform.copy(
+            scale = (transform.scale * to / from).coerceIn(MIN_SCALE, MAX_SCALE),
+            rotationDegrees = normalizeDegrees(transform.rotationDegrees + turned),
+        )
+    }
 
     /** [degrees] snapped to the nearest quarter turn when it's within [ROTATION_SNAP_DEGREES] of one. */
     fun snapRotation(degrees: Float): Float {

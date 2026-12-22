@@ -305,6 +305,7 @@
     <string name="tool_stickers">Stickers</string>
     <string name="action_add">Add</string>
     <string name="action_remove">Remove</string>
+    <string name="action_duplicate_overlay">Duplicate</string>
     <string name="action_delete_overlay">Delete overlay</string>
     <string name="action_edit_text">Edit text</string>
     <string name="panel_tab_text">Text</string>

@@ -35,8 +35,9 @@ An Android app for editing videos and photos, built for sports.
 | M17 Speed ramps | **Built; unit- and screenshot-tested.** Speed keyframes on videos: the Speed panel sets the speed at the playhead (at its keyframe when the clip has some, else for the whole clip), with six one-tap ramps (hero, bullet time, fast start, fast end, slow finish, montage) and a way back to normal speed. The frame under the playhead stays put as the speed changes. The preview and exports play a ramp as the same spans of one speed, so timings match to the microsecond; the sound follows the speed, its pitch with it. Needs a try on a phone: how smooth a ramp looks and sounds as it plays, and whether the sound clicks where the speed changes. |
 | M18 Picture-in-picture | **Built; unit- and screenshot-tested.** Videos, photos and GIFs from the gallery laid over the video, from the playhead, with the Layer tool (an animated GIF plays over and over): moved, sized, turned, keyframed and animated as any overlay; framed with square, rounded or round corners and a border; their sound mixed in at a volume of their own. Media3's compositor lays them over the main video, in the preview and in exports, each in a track of its own. Needs a try on a phone: whether a phone plays the main video and a layer at once smoothly, and whether exports place the layers exactly where the preview does. |
 | M19 Voice-over | **Built; unit- and screenshot-tested.** Voice-overs recorded in the video editor with the Voice tool: the video plays from the playhead without sound while the microphone records, until it's paused, stopped or at its end. Each take sits where it was recorded on a lane under the music, to drag, set the volume of or delete; takes can overlap. The music dips under voices unless that's turned off. The preview and exports mix them in, each in a sound track of its own. Needs a try on a phone: whether a voice lines up with the picture it was recorded over, and how the dip sounds. |
-| Performance | **Built; unit- and screenshot-tested.** The APK to try is now the optimized build: shrunk and optimized by R8, not debuggable, carrying the libraries' baseline profiles, and signed with the debug key so it installs over a debug build from the same computer. While the video plays, the editor draws again only what changes: the overlays when they look different, the time ten times a second, and the timeline without measuring its labels again at every frame. Needs a try on a phone: whether playback, scrolling and editing feel smooth. |
+| Performance | **Built; unit- and screenshot-tested.** The APK to try is now the optimized build: shrunk and optimized by R8, not debuggable, carrying baseline profiles (the libraries' and, since Easier editing, one that covers the app's own code, for the phone to compile it ahead of time), and signed with the debug key so it installs over a debug build from the same computer. While the video plays, the editor draws again only what changes: the overlays when they look different, the time ten times a second, and the timeline without measuring its labels again at every frame. Needs a try on a phone: whether playback, scrolling and editing feel smooth. |
 | Paused preview fix | **Built in three steps; unit-tested.** A paused preview draws its frame again when a layer moves, or a look, framing or transition changes. It used to seek to where it was, which ExoPlayer skips. The first fix seeks a millisecond away and back, which is enough for a video without layers, but on a phone a moved layer's picture still stayed where it was. With layers, Media3's compositor (`MultipleInputVideoGraph`, in 1.11.1 and still in 1.12) keeps the frames it has already made through a seek, each with the layers where they were when it was made, and a paused player goes on showing them. So a paused video with layers now shows its frame again on a new player, at the same moment: while a finger moves a layer, each time the last new player has shown its frame (at most every 250 ms), and once more when the finger lifts. Each new layered composition gets a new player too (after a layer's shape or border changes, or a trim), and so does a paused seek outside scrubbing. On a phone this moved the picture, but in steps. So the third step makes paused dragging smooth: as fingers start moving a video, photo or GIF layer over a paused frame, the editor copies the frame on screen (`PixelCopy`), the preview leaves that layer out of its frames, and the editor draws the layer's pixels from the copy under the overlays, where the fingers put it, as often as the screen draws. When the fingers let go, the layer goes back into the frames, and the copy stays until a frame drawn after that is on screen: the controller counts the frames it asks for and the ones the player shows. Needs a try on a phone: whether dragging feels smooth, how long the layer shows at its old place as a drag starts, and that it doesn't jump or flicker when the fingers let go. |
+| Easier editing | **Built; unit- and screenshot-tested.** What got in the way of quick edits: the tool bar was one long row, so half the tools were out of sight; the preview changed size each time a panel's tab was taller or a note appeared; sizing or turning an overlay took two fingers; changing a text's words, or making another like it, took a trip through its panel; and bars on the timeline snapped to the playhead only. Now the tools sit in two rows; an open panel never gets shorter, and notes show over the preview; one finger pulls an overlay's corner to size and turn it; a tap on a selected text opens its words; Duplicate copies an overlay; and bars snap to cuts, to each other's ends and to the playhead, with a line and a tick. Each step of a drag on the preview also takes about a third less work, measured on a computer, as the timeline and the tools aren't composed again for it. Needs a try on a phone: whether each gesture feels right under a finger. |
 
 ### What exists
 The plain-Kotlin core is its own Gradle module, `:core`, not packages inside `:app` as first sketched below. The
@@ -97,7 +98,7 @@ The video editor (`feature.videoeditor` in `:app`), built in M4:
 | `timeline.Timeline` | A fixed playhead in the middle, a ruler, and thumbnails from Coil. Drag to scrub (with fling), pinch to zoom, tap the ruler to jump. Tap a clip to select it, drag its handles to trim, long-press and drag to reorder. Thumbnails are frames on a grid of round source times, so zooming and trimming reuse loaded frames; only tiles near the screen are composed. Playback moves the strip during drawing and layout, without recomposing it. |
 | `timeline.TimelineGeometry` | The timeline's pixel math, in plain Kotlin: positions, hit tests, thumbnail tiles, ruler steps, reorder slots. |
 | `SpeedPanel`, `VolumePanel` | Speed from 0.125× to 4× on a slider that works in doublings and snaps to 1×, presets, and how slow the footage stays smooth at its frame rate. Clip volume with mute. |
-| `EditorToolbar` | Add clips, split, replay and freeze frame; with a clip selected also speed, volume, duplicate and delete (the last clip can't be deleted). |
+| `EditorToolbar` | Add clips, split, replay and freeze frame; with a clip selected also speed, volume, duplicate and delete (the last clip can't be deleted). In two rows since Easier editing. |
 
 Trimming a clip's start keeps the footage under the playhead still: the playhead moves back by as much as the clip
 got shorter, so the handle follows the finger and nothing else on screen moves.
@@ -126,10 +127,10 @@ Sports overlays, built in M6:
 | `core.render.OverlayPlacement` | Keeps overlays on the canvas and in a sensible size (center 0–1, scale 0.2× to 5×, any turn), snaps dragged overlays to the middle lines and turns to quarter turns, and moves a new overlay fully onto the canvas. |
 | `core.timeline.OverlayLanes` | Sorts overlays into timeline lanes, each in the first lane where it overlaps nothing. |
 | `render.OverlayRenderer` | Draws overlays with Android's canvas, at any canvas size: text (`TextLayout`), tennis and points scoreboards (`ScoreboardLayout`), stats as a bar, a card or one big number (`StatsLayout`), the race clock (`ClockLayout`), badges and stickers (`BadgeLayout`). Layouts are kept for the scenes drawn last, so playback doesn't lay out text on every frame. `OverlayFonts` loads the five bundled fonts; `OverlayIcons` turns Material icons into canvas paths; `OverlayStrings` holds the words drawn into videos, in the app's language. |
-| `feature.videoeditor.overlay.OverlayLayer` | The overlays over the preview, drawn by the same renderer at the playhead. Tap to select, drag to move, pinch and turn with two fingers; each gesture is one undo step. Playback redraws it without recomposing. |
+| `feature.videoeditor.overlay.OverlayLayer` | The overlays over the preview, drawn by the same renderer at the playhead. Tap to select, drag to move, pull a corner to size and turn, or pinch and turn with two fingers; each gesture is one undo step. Playback redraws it without recomposing. |
 | `media.effects.OverlayTimelineLayer` | The overlays in an export, through M3's `TimelineOverlay`: the same renderer, drawing a frame again only when its scene changed. |
 | `OverlayPanel`, `OverlayDialogs` | A panel per kind of overlay in place of the tool bar. Text: words, font, color, outline, shadow, box, capitals, alignment. Scoreboard: +1 for either side at the playhead (playback can go on meanwhile), undo the last point, players' names and colors, tennis rules or a points board. Stats: values typed in the overlay's units and kept in metric, up to six stats, title, layout, units, accent. Race clock: "set the time here", a label, the format. Badges and stickers: which one, and its color. |
-| `timeline.OverlayBars`, `Timeline` | Overlay lanes under the clips, a colored bar per overlay with its name, and each point of a scoreboard as a dot in the color of the side that won it. Tap a bar to select it, drag the selected bar's ends to change when it shows, long-press to move it; ends snap to the playhead. Beyond four lanes, lanes get thinner rather than the timeline taller. |
+| `timeline.OverlayBars`, `Timeline` | Overlay lanes under the clips, a colored bar per overlay with its name, and each point of a scoreboard as a dot in the color of the side that won it. Tap a bar to select it, drag the selected bar's ends to change when it shows, long-press to move it; it snaps to the playhead, cuts and other bars' ends. Beyond four lanes, lanes get thinner rather than the timeline taller. |
 | `StickerSheetContent`, `OverlayPlacer` | The sheet of badges and sport icons, and the placement of new overlays: measured as a 1080p export draws them, then moved onto the canvas if they stick out. |
 
 Looks, canvas and music, built in M7:
@@ -299,6 +300,16 @@ Voice-over, built in M19:
 | `media.CompositionFactory`, `PreviewController` | A sound-only track for each track of takes: silence, then a take, cut to what plays, and so on to the end. The preview can play without sound while a take records. |
 | `feature.videoeditor` (the Voice tool, `VoiceRecordPanel`, `VoicePanel`, the voice-over lane) | The record button asks for the microphone the first time, seeks to the playhead, plays without sound and starts the microphone once the video plays, so the take lines up with the picture. A red bar grows on the timeline while it records. Pausing, Stop, Back or the end of the video keeps the take, in one undo step; a take too short to keep is let go. Nothing else changes while it records. A take on the lane is selected with a tap and moved with a long press; its panel sets its volume or deletes it. |
 
+Easier editing, in the video editor:
+
+| Part | What it does |
+|---|---|
+| `EditorToolbar` | Two rows of tools of one width, what you add on top and what you do at the playhead below it; with a clip selected, its tools. They fill the screen's width when they fit; when they don't, both rows scroll together and half a tool shows at the edge. |
+| `VideoEditorScreen` (`BottomTools`, `WorkNote`) | Keeps the preview still: an open panel keeps the height of the tallest tab opened so far, the timeline's lanes come and go in one step, and what the editor is busy with shows in a note over the preview. |
+| `overlay.OverlayLayer`, `core.render.OverlayPlacement.pulled` | One finger on a corner of the selected overlay sizes and turns it around its middle, the corner staying under the finger; a second finger turns the pull into a pinch. A tap on a text that's already selected opens its words, in the photo editor too. |
+| `core.timeline.VideoEdits.duplicateOverlay` | A copy of an overlay on top, showing at the same time, a little lower or higher than the first, its keyframes and animations with it. Not for scoreboards: their points belong to one. |
+| `timeline.SnapMoments`, `Timeline` | What a dragged bar or voice-over snaps to: the playhead, the cuts, the video's start and end, and where the other bars and voices start and end. A line shows where it caught, and the phone ticks. While a bar is dragged, its lanes don't shrink away under the finger. |
+
 **Waiting on a device:** the tests in `app/src/androidTest` (`TimestampProbeTest`, `ExportSmokeTest`,
 `FrameGrabberTest`, `MediaProbeDeviceTest`, `GallerySaverTest`, which saves photos as well as videos) need an emulator
 or a phone. The CI job runs them, but GitHub hasn't started any job for this repository yet: it reports that the
@@ -349,7 +360,7 @@ The probe checks exactly that; if it fails, that function is the one place to ch
 - **Import:** pick videos and photos with the system Photo Picker, which needs no storage permission. The app keeps
   persistent access to each file. If a file goes missing, its clip shows a placeholder with a "Relink" action.
 - **Editor layout:** the preview on top. Below it, a timeline with a fixed center playhead, pinch-to-zoom, thumbnail
-  strips, overlay lanes and a music lane. Undo, redo and autosave.
+  strips, overlay lanes and a music lane, then two rows of tools. Undo, redo and autosave.
 - **Clip tools:** trim with handles, split at the playhead, long-press drag to reorder, duplicate, delete, and
   volume or mute.
 - **Speed:** 0.25× to 4×. The panel shows the source frame rate, for example "240 fps, stays smooth down to 0.125×".
@@ -379,7 +390,8 @@ The probe checks exactly that; if it fails, that function is the one place to ch
 - **Race clock:** the real race time, which stays right during slow motion. It comes from each clip's recording time
   minus the race start ("gun") time, or from a time set by hand.
 - **Badges and stickers:** REPLAY, SLOW-MO, PB, FINISH and WIN, plus sport icons: run, bike, tennis, trophy, timer.
-- **Placement:** drag and pinch overlays on the preview. Set when they start and end with handles on the timeline.
+- **Placement:** drag and pinch overlays on the preview, or pull a corner with one finger. Set when they start and end
+  with handles on the timeline, which snap to cuts and to other overlays. Duplicate copies one.
 - **Motion (M15, video):** keyframes for where an overlay is, its size, its turn and how solid it is, with easing;
   animations in and out, typewriter text, and movements that repeat.
 - **Clip keyframes (M16, video):** zoom and pan on the preview with camera-move presets, and keyframes for a clip's
@@ -556,6 +568,10 @@ After each milestone, `assembleDebug`, the unit tests and lint must pass before 
   - A layer being moved over a paused frame drawn by the editor from a copy of the frame, until the preview has it.
 - **GIF layers:** built (see Status, M18); a try on a phone comes next.
   - GIFs read in the core, and played as layers in the preview and in exports.
+- **Easier editing:** built (see Status); a try on a phone comes next.
+  - Tools in two rows, and a preview that holds still.
+  - One-finger sizing and turning, a tap to change a text's words, and copies of overlays.
+  - Snapping to cuts and to other bars on the timeline.
 - **Next:** trying M12 to M19 on a phone, with [PHONE_TEST.md](PHONE_TEST.md), in the optimized build.
 
 ## Verification
@@ -611,5 +627,5 @@ After each milestone, `assembleDebug`, the unit tests and lint must pass before 
   - Drawing or spotlights on freeze frames. Templates already cut on the beat (M10); beat marks on the timeline would
     bring that to editing by hand. Transitions came in M11.
   - Side-by-side comparison, more video templates, a logo watermark, and more languages.
-- **Phase 3, release:** release signing, R8 and baseline profiles, Play Console setup (including the foreground-service
+- **Phase 3, release:** release signing, a baseline profile measured on a phone, Play Console setup (including the foreground-service
   declaration), the store listing, and optional crash reporting.

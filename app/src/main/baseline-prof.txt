@@ -1,0 +1,4 @@
+# What the phone compiles before it's needed instead of while the app runs, so the editor doesn't stutter the first
+# times each part of it is used: all of the app's own code and the core's. The libraries bring profiles of their own.
+HSPLio/github/sophanitkeo/editingapp/**->**(**)**
+Lio/github/sophanitkeo/editingapp/**;

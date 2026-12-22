@@ -1321,6 +1321,31 @@ class VideoEditorViewModelTest {
     }
 
     @Test
+    fun `a copy of an overlay is selected, beside the first one, in one undo step`() = runTest(dispatcher) {
+        val vm = editor()
+        vm.addText("Go")
+        val text = vm.uiState.value.selectedOverlay!!
+
+        vm.duplicateSelectedOverlay()
+        val state = vm.uiState.value
+        val copy = state.selectedOverlay as TextOverlay
+        assertEquals(listOf(text.id, copy.id), state.project!!.overlays.map { it.id })
+        assertEquals("Go", copy.text)
+        assertEquals(text.startUs to text.endUs, copy.startUs to copy.endUs)
+        assertTrue(copy.transform != text.transform)
+
+        vm.undo()
+        assertEquals(listOf(text), vm.uiState.value.project!!.overlays)
+
+        // A scoreboard has no copy: it stays selected.
+        vm.addScoreboard()
+        val board = vm.uiState.value.selectedOverlayId
+        vm.duplicateSelectedOverlay()
+        assertEquals(board, vm.uiState.value.selectedOverlayId)
+        assertEquals(2, vm.uiState.value.project!!.overlays.size)
+    }
+
+    @Test
     fun `deleting the selected overlay lets go of it, and undo brings it back`() = runTest(dispatcher) {
         val vm = editor()
         vm.addBadge(Badge.FINISH)

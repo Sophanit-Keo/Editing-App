@@ -33,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -100,6 +101,7 @@ import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.ChoiceChip
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.ColorDot
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.ColorSwatches
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.GroupLabel
+import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.LocalOverlayCopy
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.LocalSharedTab
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.OverlayPanelFrame
 import io.github.sophanitkeo.editingapp.feature.videoeditor.panels.SharedTab
@@ -119,6 +121,8 @@ class OverlayPanelActions(
     val onChange: (OverlayItem) -> Unit = {},
     val onChangeFinished: () -> Unit = {},
     val onDelete: () -> Unit = {},
+    /** On a video, makes a copy of the selected overlay. */
+    val onDuplicate: () -> Unit = {},
     val onDone: () -> Unit = {},
     val onScorePoint: (Player) -> Unit = {},
     val onUndoPoint: () -> Unit = {},
@@ -158,24 +162,57 @@ sealed interface OverlayContext {
     class Photo(override val sport: Sport, override val activity: ActivityLink? = null) : OverlayContext
 }
 
-/** The tools for the selected overlay, shown instead of the tool bar. On a video, every overlay can also be animated. */
+/**
+ * Whether the words of the text overlay [overlayId] are being typed, in the dialog its panel shows then. The panel opens
+ * it, and so does a tap on the text in the preview once it's selected.
+ */
+@Composable
+fun rememberTypingWords(overlayId: String?): MutableState<Boolean> = rememberSaveable(overlayId) { mutableStateOf(false) }
+
+/**
+ * What a tap in the preview does: [onSelect] gets the overlay tapped, or null for none. When that's the [selected] one
+ * already and it's a text, its words can be typed instead.
+ */
+fun selectOrType(
+    selected: OverlayItem?,
+    typingWords: MutableState<Boolean>,
+    onSelect: (String?) -> Unit,
+): (String?) -> Unit = { id ->
+    if (selected is TextOverlay && selected.id == id) typingWords.value = true else onSelect(id)
+}
+
+/**
+ * The tools for the selected overlay, shown instead of the tool bar. On a video, every overlay can also be animated, and
+ * all but scoreboards copied.
+ */
 @Composable
 fun OverlayPanel(
     overlay: OverlayItem,
     context: OverlayContext,
     actions: OverlayPanelActions,
     modifier: Modifier = Modifier,
+    typingWords: MutableState<Boolean> = rememberTypingWords(overlay.id),
 ) {
-    val animate = (context as? OverlayContext.Video)?.let { video ->
-        SharedTab(R.string.panel_tab_animate, key = overlay.id) { MotionTab(overlay, video.playheadUs, actions.motion) }
+    val video = context as? OverlayContext.Video
+    val animate = video?.let {
+        SharedTab(R.string.panel_tab_animate, key = overlay.id) { MotionTab(overlay, it.playheadUs, actions.motion) }
     }
-    CompositionLocalProvider(LocalSharedTab provides animate) { PanelFor(overlay, context, actions, modifier) }
+    CompositionLocalProvider(
+        LocalSharedTab provides animate,
+        LocalOverlayCopy provides actions.onDuplicate.takeIf { video != null && overlay !is ScoreboardOverlay },
+    ) { PanelFor(overlay, context, actions, typingWords, modifier) }
 }
 
 @Composable
-private fun PanelFor(overlay: OverlayItem, context: OverlayContext, actions: OverlayPanelActions, modifier: Modifier) {
+private fun PanelFor(
+    overlay: OverlayItem,
+    context: OverlayContext,
+    actions: OverlayPanelActions,
+    typingWords: MutableState<Boolean>,
+    modifier: Modifier,
+) {
     when (overlay) {
-        is TextOverlay -> TextPanel(overlay, actions, modifier)
+        is TextOverlay -> TextPanel(overlay, actions, typingWords, modifier)
         is ScoreboardOverlay -> ScoreboardPanel(overlay, context, actions, modifier)
         is StatsOverlay -> StatsPanel(overlay, context.sport, context.hasActivity, actions, modifier)
         is RaceClockOverlay -> when (context) {
@@ -210,9 +247,9 @@ private fun PanelFor(overlay: OverlayItem, context: OverlayContext, actions: Ove
 // ---- Text ---------------------------------------------------------------------------------------
 
 @Composable
-private fun TextPanel(overlay: TextOverlay, actions: OverlayPanelActions, modifier: Modifier) {
+private fun TextPanel(overlay: TextOverlay, actions: OverlayPanelActions, typingWords: MutableState<Boolean>, modifier: Modifier) {
     var tab by rememberSaveable(overlay.id) { mutableIntStateOf(0) }
-    var editing by rememberSaveable(overlay.id) { mutableStateOf(false) }
+    var editing by typingWords
     val style = overlay.style
     val update = { newStyle: TextStyle -> actions.onUpdate(overlay.copy(style = newStyle)) }
     OverlayPanelFrame(

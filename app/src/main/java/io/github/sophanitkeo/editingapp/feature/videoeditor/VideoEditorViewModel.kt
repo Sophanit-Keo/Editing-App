@@ -1315,6 +1315,13 @@ class VideoEditorViewModel(
         editContinuously { VideoEdits.setOverlayTiming(it, overlayId, startUs, endUs) }
     }
 
+    /** Adds a copy of the selected overlay, a little beside it, and selects the copy. One undo step. */
+    fun duplicateSelectedOverlay() {
+        val overlayId = _uiState.value.selectedOverlayId ?: return
+        val newId = factory.id()
+        if (edit { VideoEdits.duplicateOverlay(it, overlayId, newId) }) selectOverlay(newId)
+    }
+
     fun deleteSelectedOverlay() {
         val overlayId = _uiState.value.selectedOverlayId ?: return
         edit { VideoEdits.removeOverlay(it, overlayId) }

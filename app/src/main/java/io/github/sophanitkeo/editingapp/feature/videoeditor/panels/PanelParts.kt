@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -116,7 +117,13 @@ internal class SharedTab(@StringRes val label: Int, val key: Any, val content: @
 /** The [SharedTab] overlay panels show, if any. */
 internal val LocalSharedTab = compositionLocalOf<SharedTab?> { null }
 
-/** The frame of an overlay's panel: [PanelFrame] with Delete, and the [LocalSharedTab] after the panel's own tabs. */
+/** Makes a copy of the overlay whose panel is open. Null where it can't have one: there's no button for it then. */
+internal val LocalOverlayCopy = compositionLocalOf<(() -> Unit)?> { null }
+
+/**
+ * The frame of an overlay's panel: [PanelFrame] with Duplicate, as [LocalOverlayCopy] has it, and Delete, and the
+ * [LocalSharedTab] after the panel's own tabs.
+ */
 @Composable
 internal fun OverlayPanelFrame(
     @StringRes tabs: List<Int>,
@@ -140,6 +147,11 @@ internal fun OverlayPanelFrame(
         onDone = onDone,
         modifier = modifier,
         actions = {
+            LocalOverlayCopy.current?.let { copy ->
+                IconButton(onClick = copy) {
+                    Icon(Icons.Filled.ContentCopy, contentDescription = stringResource(R.string.action_duplicate_overlay))
+                }
+            }
             IconButton(onClick = onDelete) {
                 Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_delete_overlay))
             }

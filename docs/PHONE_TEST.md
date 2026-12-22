@@ -53,6 +53,22 @@ different key: uninstall the old app first. That deletes its projects.
       Play it from the start: it doesn't stall or stutter where a photo starts or ends. Scrub onto a photo: it shows
       at once.
 
+### Easier editing
+- [ ] The tools sit in two rows. With nothing selected, swipe them: both rows move together. Select a clip: all of its
+      tools show at once.
+- [ ] Open a text's panel and go through its tabs: the preview gets smaller at most once or twice, for a taller tab,
+      and never grows back and forth. Tap Freeze: "Grabbing the frame…" shows over the picture, which stays where it is.
+- [ ] Pull a corner of a text with one finger: it grows, shrinks and turns around its middle, the corner staying under
+      your finger. Put a second finger down: it goes on as a pinch. The same with a sticker, a video layer, and a
+      text on a photo.
+- [ ] Tap a text on the preview, then tap it again: its words can be typed. Drag it instead: it moves, and nothing
+      opens.
+- [ ] Duplicate, by the bin in an overlay's panel: a copy shows a little lower or higher, selected, at the same time as
+      the first. One Undo takes it away. A scoreboard has no Duplicate.
+- [ ] Drag the end of a text's bar near a cut, then near another bar's end, then near the playhead: it catches on each,
+      with a small buzz and a bright line down the timeline. Long-press a bar and drag it: its start and its end catch
+      in the same way. So do voice-overs.
+
 ### Transitions
 - [ ] Each cut between two clips has a small white button on the timeline. Tap one: the Transition panel opens, and
       the cut is ringed.

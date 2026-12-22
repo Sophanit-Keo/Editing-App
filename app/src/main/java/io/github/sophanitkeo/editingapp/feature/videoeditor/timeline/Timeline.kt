@@ -3,7 +3,6 @@ package io.github.sophanitkeo.editingapp.feature.videoeditor.timeline
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.DecayAnimationSpec
 import androidx.compose.animation.core.animateDecay
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.Canvas
@@ -109,7 +108,7 @@ private val LanesMaxHeight = LanePitch * 4
 private val BarHandleWidth = 12.dp
 private val MinBarTouchWidth = 24.dp
 
-/** How close to the playhead a dragged overlay end snaps to it. */
+/** How close a dragged end comes to a moment to snap to it (see [SnapMoments]), and the playhead to a keyframe. */
 private val SnapDistance = 8.dp
 private val ClipGap = 1.dp
 private val HandleWidth = 14.dp
@@ -153,9 +152,9 @@ private const val RULER_LABEL_CACHE = 32
  * - Tap a clip or an overlay to select it; tap empty space to deselect.
  * - Tap the button on a cut between two clips to choose its transition. A transition shows as a band over the part
  *   of the clips it plays on.
- * - Drag the handles of the selected clip to trim it, or of the selected overlay to change when it shows. Overlay
- *   ends snap to the playhead.
+ * - Drag the handles of the selected clip to trim it, or of the selected overlay to change when it shows.
  * - Long-press a clip, then drag, to move it; long-press an overlay or a voice-over, then drag, to move it in time.
+ * - The ends of overlays and voice-overs snap to the playhead, to cuts and to each other's ends. A line shows where.
  * - Tap the music lane to edit the song, or to choose one. Tap a voice-over to select it.
  *
  * Clips whose file is in [missingMedia] show as striped gaps marked "missing". The cut after the clip
@@ -198,26 +197,30 @@ fun Timeline(
     val density = LocalDensity.current
     var dpPerSecond by rememberSaveable { mutableFloatStateOf(DEFAULT_DP_PER_SECOND) }
     var reorder by remember { mutableStateOf<ReorderLayout?>(null) }
+    // While a finger drags an overlay's bar, and the moment one of its ends, or of a voice-over's, has snapped to.
+    var draggingBar by remember { mutableStateOf(false) }
+    var snappedToUs by remember { mutableStateOf<Long?>(null) }
     val description = stringResource(R.string.timeline_description)
-    val laneCount = remember(overlayBars) { overlayBars.maxOfOrNull { it.lane + 1 } ?: 0 }
+    // A bar dragged past others needs a lane of its own only here and there: the lanes that takes stay until the
+    // finger lifts, so the timeline doesn't jump up and down under it.
+    val laneCount = rememberMostWhile(draggingBar, remember(overlayBars) { overlayBars.maxOfOrNull { it.lane + 1 } ?: 0 })
     val voiceLane = voices.isNotEmpty() || recordingFromUs != null
-    val height by animateDpAsState(timelineHeight(laneCount, voiceLane), label = "timeline height")
     val lanes = remember(laneCount, density) {
         with(density) {
             val pitch = lanePitch(laneCount)
             LaneLayout(laneCount, LanesTop.toPx(), pitch.toPx(), (pitch - LaneGap).toPx())
         }
     }
-    // The music lane moves down with the timeline's bottom as overlay lanes come and go.
-    val musicTop by animateDpAsState(musicLaneTop(laneCount), label = "music lane")
-    val musicTopPx = with(density) { musicTop.toPx() }
+    val musicTopPx = with(density) { musicLaneTop(laneCount).toPx() }
     val musicBarPx = with(density) { (LanePitch - LaneGap).toPx() }
     val voiceTopPx = musicTopPx + with(density) { LanePitch.toPx() }
 
     BoxWithConstraints(
         modifier
             .fillMaxWidth()
-            .height(height)
+            // Lanes come and go in one step: the preview gets the room that's left, and giving its video another
+            // size on every frame of an animation would stutter.
+            .height(timelineHeight(laneCount, voiceLane))
             .clipToBounds()
             .semantics { contentDescription = description },
     ) {
@@ -250,6 +253,8 @@ fun Timeline(
             voiceTopPx = voiceTopPx.takeIf { voiceLane },
             voices = voices,
             voiceActions = voiceActions,
+            onDraggingBar = { draggingBar = it },
+            onSnappedTo = { snappedToUs = it },
         )
 
         Box(
@@ -271,8 +276,17 @@ fun Timeline(
                 ReorderStrip(clips, reorderNow)
             }
             Playhead()
+            snappedToUs?.let { SnapLine(geometry, it, playheadUs) }
         }
     }
+}
+
+/** [count], or while [hold], the most it has been since that began. */
+@Composable
+private fun rememberMostWhile(hold: Boolean, count: Int): Int {
+    val most = remember { IntArray(1) }
+    most[0] = if (hold) maxOf(most[0], count) else count
+    return most[0]
 }
 
 /** What the overlay bars on the timeline can ask for. Defaults do nothing. */
@@ -768,6 +782,16 @@ private fun Playhead() {
     }
 }
 
+/** A line across the clips and lanes where something being dragged has snapped to: what it now lines up with. */
+@Composable
+private fun SnapLine(geometry: TimelineGeometry, momentUs: Long, playheadUs: () -> Long) {
+    val accent = MaterialTheme.colorScheme.primary
+    Canvas(Modifier.fillMaxSize()) {
+        val x = geometry.xOf(momentUs, playheadUs())
+        drawLine(accent, Offset(x, TrackTop.toPx()), Offset(x, size.height), 2.dp.toPx())
+    }
+}
+
 @Composable
 private fun ReorderStrip(clips: List<Clip>, layout: ReorderLayout) {
     val slots = layout.slots()
@@ -840,6 +864,8 @@ private fun rememberTimelineGestures(
     voiceTopPx: Float?,
     voices: List<VoiceBar>,
     voiceActions: VoiceLaneActions,
+    onDraggingBar: (Boolean) -> Unit,
+    onSnappedTo: (Long?) -> Unit,
 ): TimelineGestures {
     val scope = rememberCoroutineScope()
     val decay = rememberSplineBasedDecay<Float>()
@@ -872,6 +898,8 @@ private fun rememberTimelineGestures(
         voiceTopPx = voiceTopPx,
         voices = voices,
         voice = voiceActions,
+        onDraggingBar = onDraggingBar,
+        onSnappedTo = onSnappedTo,
     )
     val latest by rememberUpdatedState(state)
     return remember(scope, decay, density) {
@@ -908,6 +936,10 @@ private class TimelineGestureState(
     val voiceTopPx: Float?,
     val voices: List<VoiceBar>,
     val voice: VoiceLaneActions,
+    /** A finger began to drag an overlay's bar or one of its ends, or let go of it. */
+    val onDraggingBar: (Boolean) -> Unit,
+    /** What's being dragged has an end on this moment now, or on none. */
+    val onSnappedTo: (Long?) -> Unit,
 ) {
     /** When the selected overlay's keyframes are, or the selected clip's. */
     fun selectedKeyframes(): List<Long> =
@@ -1082,7 +1114,7 @@ private class TimelineGestures(
         current().onTrimEnd()
     }
 
-    /** Drags one end of the selected overlay's bar. The end snaps to the playhead. */
+    /** Drags one end of the selected overlay's bar. The end snaps to moments near it. */
     private suspend fun AwaitPointerEventScope.retimeBar(
         down: PointerInputChange,
         bar: OverlayBar,
@@ -1091,30 +1123,37 @@ private class TimelineGestures(
         playheadUs: Long,
     ) {
         down.consume()
-        val snapUs = (SnapDistance.px() / geometry.pxPerUs).roundToLong()
-        var snapped = false
+        val moments = SnapMoments.of(geometry, current().bars, current().voices, playheadUs, bar.id)
+        val reachUs = (SnapDistance.px() / geometry.pxPerUs).roundToLong()
+        val snap = SnapFeedback()
         var last: Pair<Long, Long>? = null
-        while (true) {
-            val event = awaitPointerEvent()
-            val change = event.changes.firstOrNull { it.id == down.id }
-            if (change == null || !change.pressed) break
-            val deltaUs = ((change.position.x - down.position.x) / geometry.pxPerUs).roundToLong()
-            val moved = (if (edge == TrimEdge.START) bar.startUs else bar.endUs) + deltaUs
-            val snapNow = abs(moved - playheadUs) <= snapUs
-            if (snapNow && !snapped) current().onSnap()
-            snapped = snapNow
-            val end = if (snapNow) playheadUs else moved
-            val timing = if (edge == TrimEdge.START) end to bar.endUs else bar.startUs to end
-            if (timing != last) {
-                last = timing
-                current().overlay.onTiming(bar.id, timing.first, timing.second)
+        current().onDraggingBar(true)
+        try {
+            while (true) {
+                val event = awaitPointerEvent()
+                val change = event.changes.firstOrNull { it.id == down.id }
+                if (change == null || !change.pressed) break
+                val deltaUs = ((change.position.x - down.position.x) / geometry.pxPerUs).roundToLong()
+                val moved = (if (edge == TrimEdge.START) bar.startUs else bar.endUs) + deltaUs
+                // An end doesn't snap to what's past the bar's other end.
+                val moment = moments.near(moved, reachUs)?.takeIf { if (edge == TrimEdge.START) it < bar.endUs else it > bar.startUs }
+                snap.at(moment)
+                val end = moment ?: moved
+                val timing = if (edge == TrimEdge.START) end to bar.endUs else bar.startUs to end
+                if (timing != last) {
+                    last = timing
+                    current().overlay.onTiming(bar.id, timing.first, timing.second)
+                }
+                change.consume()
             }
-            change.consume()
+            current().overlay.onTimingEnd()
+        } finally {
+            snap.at(null)
+            current().onDraggingBar(false)
         }
-        current().overlay.onTimingEnd()
     }
 
-    /** Moves an overlay's bar in time, keeping its length. Either end snaps to the playhead. */
+    /** Moves an overlay's bar in time, keeping its length. Either end snaps to moments near it. */
     private suspend fun AwaitPointerEventScope.moveBar(
         down: PointerInputChange,
         bar: OverlayBar,
@@ -1124,13 +1163,18 @@ private class TimelineGestures(
         current().onLongPress()
         current().overlay.onGrab(bar.id)
         val length = bar.endUs - bar.startUs
-        dragInTime(down, bar.startUs, length, geometry, playheadUs) { start ->
-            current().overlay.onTiming(bar.id, start, start + length)
+        current().onDraggingBar(true)
+        try {
+            dragInTime(down, bar.id, bar.startUs, length, geometry, playheadUs) { start ->
+                current().overlay.onTiming(bar.id, start, start + length)
+            }
+            current().overlay.onTimingEnd()
+        } finally {
+            current().onDraggingBar(false)
         }
-        current().overlay.onTimingEnd()
     }
 
-    /** Moves a voice-over in time. Either end snaps to the playhead. */
+    /** Moves a voice-over in time. Either end snaps to moments near it. */
     private suspend fun AwaitPointerEventScope.moveVoice(
         down: PointerInputChange,
         voice: VoiceBar,
@@ -1139,47 +1183,60 @@ private class TimelineGestures(
     ) {
         current().onLongPress()
         current().voice.onGrab(voice.id)
-        dragInTime(down, voice.startUs, voice.endUs - voice.startUs, geometry, playheadUs) { start ->
+        dragInTime(down, voice.id, voice.startUs, voice.endUs - voice.startUs, geometry, playheadUs) { start ->
             current().voice.onMove(voice.id, start)
         }
         current().voice.onMoveEnd()
     }
 
     /**
-     * Follows the finger from [down], moving something [lengthUs] long that started at [startUs]: [onMove] gets each
-     * new start, as far as it stays in the video. Either end snaps to the playhead.
+     * Follows the finger from [down], moving the overlay or voice-over [id], [lengthUs] long, that started at
+     * [startUs]: [onMove] gets each new start, as far as it stays in the video. Either end snaps to moments near it.
      */
     private suspend fun AwaitPointerEventScope.dragInTime(
         down: PointerInputChange,
+        id: String,
         startUs: Long,
         lengthUs: Long,
         geometry: TimelineGeometry,
         playheadUs: Long,
         onMove: (Long) -> Unit,
     ) {
+        val moments = SnapMoments.of(geometry, current().bars, current().voices, playheadUs, id)
         val latestStart = (geometry.totalUs - lengthUs).coerceAtLeast(0)
-        val snapUs = (SnapDistance.px() / geometry.pxPerUs).roundToLong()
-        var snapped = false
+        val reachUs = (SnapDistance.px() / geometry.pxPerUs).roundToLong()
+        val snap = SnapFeedback()
         var last = startUs
-        while (true) {
-            val event = awaitPointerEvent()
-            val change = event.changes.firstOrNull { it.id == down.id }
-            if (change == null || !change.pressed) break
-            val deltaUs = ((change.position.x - down.position.x) / geometry.pxPerUs).roundToLong()
-            val moved = startUs + deltaUs
-            val start = when {
-                abs(moved - playheadUs) <= snapUs -> playheadUs
-                abs(moved + lengthUs - playheadUs) <= snapUs -> playheadUs - lengthUs
-                else -> moved
-            }.coerceIn(0, latestStart)
-            val snapNow = start == playheadUs || start + lengthUs == playheadUs
-            if (snapNow && !snapped) current().onSnap()
-            snapped = snapNow
-            if (start != last) {
-                last = start
-                onMove(start)
+        try {
+            while (true) {
+                val event = awaitPointerEvent()
+                val change = event.changes.firstOrNull { it.id == down.id }
+                if (change == null || !change.pressed) break
+                val deltaUs = ((change.position.x - down.position.x) / geometry.pxPerUs).roundToLong()
+                val start = moments.startFor(startUs + deltaUs, lengthUs, reachUs).coerceIn(0, latestStart)
+                // Not before the finger has moved it: where it was, it may line up with something already.
+                snap.at(if (start == startUs && last == startUs) null else moments.touching(start, start + lengthUs))
+                if (start != last) {
+                    last = start
+                    onMove(start)
+                }
+                change.consume()
             }
-            change.consume()
+        } finally {
+            snap.at(null)
+        }
+    }
+
+    /** Tells a finger, with a tick, and the eye, with a line, when something dragged snaps to a moment. */
+    private inner class SnapFeedback {
+        private var shown: Long? = null
+
+        /** What's dragged is on [momentUs] now, or on no moment (null). */
+        fun at(momentUs: Long?) {
+            if (momentUs == shown) return
+            shown = momentUs
+            if (momentUs != null) current().onSnap()
+            current().onSnappedTo(momentUs)
         }
     }
 

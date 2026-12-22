@@ -1,11 +1,15 @@
 package io.github.sophanitkeo.editingapp.core.timeline
 
 import io.github.sophanitkeo.editingapp.core.SEC
+import io.github.sophanitkeo.editingapp.core.model.Animation
+import io.github.sophanitkeo.editingapp.core.model.AnimationKind
 import io.github.sophanitkeo.editingapp.core.model.Badge
 import io.github.sophanitkeo.editingapp.core.model.ClipTime
+import io.github.sophanitkeo.editingapp.core.model.Keyframe
 import io.github.sophanitkeo.editingapp.core.model.MediaInfo
 import io.github.sophanitkeo.editingapp.core.model.MediaKind
 import io.github.sophanitkeo.editingapp.core.model.MediaOverlay
+import io.github.sophanitkeo.editingapp.core.model.Motion
 import io.github.sophanitkeo.editingapp.core.model.MusicTrack
 import io.github.sophanitkeo.editingapp.core.model.Player
 import io.github.sophanitkeo.editingapp.core.model.ScoreEvent
@@ -60,6 +64,39 @@ class OverlayEditsTest {
 
         assertTrue(VideoEdits.removeOverlay(added, "t").overlays.isEmpty())
         assertSame(added, VideoEdits.removeOverlay(added, "missing"))
+    }
+
+    @Test
+    fun `a copy of an overlay looks and moves the same, a little beside it`() {
+        val moving = text.copy(
+            transform = Transform(centerX = 0.3f, centerY = 0.4f, scale = 1.5f),
+            motion = Motion(
+                keyframes = listOf(Keyframe(0, Transform(centerX = 0.3f, centerY = 0.2f)), Keyframe(SEC, Transform(centerX = 0.6f, centerY = 0.95f))),
+                enter = Animation(AnimationKind.POP),
+            ),
+        )
+        val withText = VideoEdits.addOverlay(p, moving)
+        val copied = VideoEdits.duplicateOverlay(withText, "t", "copy")
+        assertEquals(listOf("t", "copy"), copied.overlays.map { it.id }, "the copy is on top")
+        assertEquals(moving, copied.overlays.first())
+        val copy = assertIs<TextOverlay>(copied.overlays.last())
+        assertEquals("GO", copy.text)
+        assertEquals(moving.startUs to moving.endUs, copy.startUs to copy.endUs)
+        assertEquals(Transform(centerX = 0.3f, centerY = 0.4f + VideoEdits.COPY_DISTANCE, scale = 1.5f), copy.transform)
+        assertEquals(moving.motion.enter, copy.motion.enter)
+        // Its keyframes go along, as far as the frame's edge.
+        assertEquals(listOf(0.2f + VideoEdits.COPY_DISTANCE, 1f), copy.motion.keyframes.map { it.transform.centerY })
+
+        // In the lower half there's more room above.
+        val low = VideoEdits.addOverlay(p, text.copy(transform = Transform(centerY = 0.9f)))
+        assertEquals(0.9f - VideoEdits.COPY_DISTANCE, VideoEdits.duplicateOverlay(low, "t", "copy").overlays.last().transform.centerY)
+        assertSame(withText, VideoEdits.duplicateOverlay(withText, "missing", "copy"))
+    }
+
+    @Test
+    fun `a scoreboard has no copy`() {
+        val withBoard = VideoEdits.addOverlay(p, ScoreboardOverlay(id = "sb", startUs = 0, endUs = 15 * SEC))
+        assertSame(withBoard, VideoEdits.duplicateOverlay(withBoard, "sb", "copy"))
     }
 
     @Test
